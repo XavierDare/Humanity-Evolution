@@ -40,7 +40,11 @@ function save(quiet = false) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); if (!quiet) toast('Game saved.'); } catch { if (!quiet) toast('Could not save: browser storage is unavailable.', false); }
 }
 
-document.body.innerHTML = `
+// Build the UI inside its own root: never replace <body>, because hosts may put our <style> tags there.
+const appRoot = document.createElement('div');
+appRoot.id = 'app';
+document.body.appendChild(appRoot);
+appRoot.innerHTML = `
   <div id="viewport"><div id="labels"></div></div>
   <div id="topbar"></div><div id="strip"></div>
   <div id="leftcol"><div id="tracker" class="frame" data-act="screen" data-id="tech"></div><div id="objective" class="frame" data-act="screen" data-id="objectives"></div></div>
