@@ -7,7 +7,7 @@ import { FACTIONS, FACTION_MAP } from '../data/factions';
 import { BODY_KIND_INFO, bodyDistance, getSurface, lanePath, tileAt } from '../world/gen';
 import { TERRAIN, FEATURE_INFO } from '../world/terrain';
 import { canAfford, getMods, hasTech, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
-import { canFoundStation, canPlace, canTrain, footprint, maxModules, STATION_COST } from '../sim/economy';
+import { canFoundStation, canImprove, canPlace, canTrain, cityCap, cityUsed, engineerBusy, footprint, improvementOwner, improvementSpots, maxModules, STATION_COST } from '../sim/economy';
 import { canFoundAt, colonyTechFor, ftlLegTurns, unitLabel } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
 import { envoyCost } from '../sim/diplomacy';
@@ -98,11 +98,11 @@ export function outliner(s: GameState, sel: Sel, collapsed: Set<string>) {
   };
   const unitRow = (u: Unit) => `<div class="oi${sel?.kind === 'unit' && sel.id === u.id ? ' sel' : ''}" data-act="selunit" data-id="${u.id}">${icon(catIcon(u), '', 14)}${esc(unitLabel(s, u))}<span class="r">${esc(where(u))}</span><span class="hpb"><div style="width:${u.hp * 10}%;background:${hpColor(u.hp)}"></div></span></div>`;
   const sts = mine(s).map(st => `<div class="oi${sel?.kind === 'settlement' && sel.id === st.id ? ' sel' : ''}" data-act="selst" data-id="${st.id}">${icon(st.orbital ? 'station' : st.id === s.hq ? 'star' : 'city', '', 14)}${esc(st.name)}<span class="r">${fmt(st.pop, 1)}k${st.stats.starving ? ' ⚠' : ''}${st.queue.length ? ' ' + icon('build', '', 11) : ''}</span></div>`);
-  const mil = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'combat' && u.escortOf == null);
+  const mil = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'combat');
   const armies = mil.filter(u => u.loc.k === 'surf').map(unitRow);
   const fleets = mil.filter(u => u.loc.k !== 'surf').map(unitRow);
   const civ = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role !== 'combat' && u.route == null).map(unitRow);
-  const convoys = s.routes.map(r => { const c = unitById(s, r.convoy); return `<div class="oi" data-act="${c ? 'selunit' : 'screen'}" data-id="${c ? c.id : 'logistics'}">${icon('route', '', 14)}${esc(r.name)}<span class="r ${c ? '' : 'bad'}">${c ? (r.phase === 'out' ? 'outbound' : 'returning') : 'no convoy'}</span></div>`; });
+  const convoys = s.routes.map(r => { const c = unitById(s, r.convoy); return `<div class="oi" data-act="${c ? 'findconvoy' : 'screen'}" data-id="${c ? r.id : 'logistics'}">${icon('route', '', 14)}${esc(r.name)}<span class="r ${c ? '' : 'bad'}">${c ? (r.phase === 'out' ? 'outbound' : 'returning') : 'no convoy'}</span></div>`; });
   return `<div class="head">${icon('menu', '', 14)} Outliner</div><div class="scroll">${group('st', 'city', 'Settlements', sts)}${group('ar', 'infantry', 'Armies', armies)}${group('fl', 'ftl', 'Fleets', fleets)}${group('cv', 'transport', 'Civilian units', civ)}${group('rt', 'route', 'Supply routes', convoys)}</div>`;
 }
 
@@ -150,15 +150,28 @@ function unitPanel(s: GameState, u: Unit) {
   const cargo = Object.entries(u.cargo).filter(([, v]) => v).map(([k, v]) => `<span class="stat">${resIco(k as Res, 13)}${fmt(v as number)}</span>`).join('');
   let actions = '', hint = '';
   if (own) {
-    if (u.route != null) hint = `Running supply route: ${esc(s.routes.find(r => r.id === u.route)?.name ?? '')}`;
-    else if (u.escortOf != null) { hint = 'Escorting a convoy.'; actions = act('unescort', 'disband', 'Release from escort duty', '', { id: u.id }); }
+    if (u.route != null) hint = `Supply convoy run by its settlement: ${esc(s.routes.find(r => r.id === u.route)?.name ?? '')}. Manage it from the Logistics screen.`;
     else if (l.k === 'surf') {
-      hint = u.mp > 0 ? 'Click a highlighted hex to move, a red hex to attack. Distant targets become multi-turn orders.' : 'No movement left this turn.';
+      const orders = (u.dest ? 1 : 0) + (u.waypoints?.length ?? 0);
+      hint = u.auto === 'explore' ? 'Exploring automatically. Give any order to take back control.'
+        : engineerBusy(s, u) ? 'Building an improvement here. Moving away pauses construction.'
+        : orders ? `Following orders: ${orders} waypoint${orders > 1 ? 's' : ''} queued. Shift+click to add more.`
+        : u.mp > 0 ? 'Click a hex to move, a red hex to attack. Shift+click queues waypoints.' : 'No movement left this turn. Orders given now start next turn.';
       if (d.role === 'colony') actions += act('found', 'found', 'Found outpost here', 'F', { id: u.id, cls: 'gold', dis: canFoundAt(s, l.body, l.c, l.r) });
+      if (d.role !== 'worker') actions += act('explore', 'explore', u.auto === 'explore' ? 'Auto-exploring (click to stop)' : 'Auto-explore', 'E', { id: u.id, cls: u.auto === 'explore' ? 'on' : '' });
       actions += act('fortify', 'fortify', u.fortified ? 'Fortified (click to wake)' : 'Fortify / sentry: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
       actions += act('skip', 'skip', 'Skip this turn', 'K', { id: u.id });
-      if (u.dest) actions += act('cancelmove', 'disband', 'Cancel move order', 'C', { id: u.id });
+      if (u.dest || u.waypoints?.length) actions += act('cancelmove', 'close', 'Cancel all move orders', 'C', { id: u.id });
       actions += act('disband', 'disband', 'Disband unit', 'Del', { id: u.id, cls: 'red' });
+      if (d.role === 'worker') {
+        const opts = BUILDINGS.filter(B => B.kind === 'improvement' && (!B.tech || hasTech(s, B.tech)));
+        const owner = (B: BuildingDef) => improvementOwner(s, B, l.body, l.c, l.r);
+        hint += `<div class="cat" style="margin-top:6px">Build improvement here</div><div class="stats">${opts.map(B => {
+          const err = canImprove(s, u, B.id), st = owner(B);
+          return btn('improve', `${icon('engineer', '', 13)} ${esc(B.name)} <span class="dim">${B.turns}t</span>`, { id: u.id, arg: B.id, cls: 'sm' + (err ? '' : ' gold'),
+            dis: err, tip: `<h4>${esc(B.name)}</h4>${esc(B.desc)}<br>${esc(bLine(B))}<br>Cost: ${costText(B.cost)}${st ? ` from ${esc(st.name)}` : ''}` });
+        }).join('')}</div>`;
+      }
     } else if (l.k === 'orbit') {
       const b = U.bodies[l.body], sys = U.systems[b.system];
       hint = `In orbit of ${esc(b.name)}.${d.survey && b.w ? (s.surveyed.includes(b.id) ? ' This world is mapped.' : ' Stay one turn to map it from orbit.') : ''}`;
@@ -258,12 +271,14 @@ export function endTurnCluster(p: Prompt, busy: boolean) {
 
 // ------------------------------------------------------------ city drawer (Civ city screen)
 const CATS: [string, string[]][] = [
-  ['Survival', ['hab', 'hydro', 'reclaimer']], ['Extraction', ['scavyard', 'mine', 'rare_ext', 'salvageyard', 'derrick', 'exotictap']],
-  ['Industry', ['recycler', 'smelter', 'fabricator', 'refinery']], ['Power', ['solar', 'geothermal', 'fission', 'fusion', 'zpt']],
+  ['Survival', ['hab', 'hydro', 'reclaimer']],
+  ['Industry', ['recycler', 'smelter', 'fabricator', 'refinery']], ['Power', ['solar', 'fission', 'fusion', 'zpt']],
   ['Science', ['lab', 'xenolab', 'observatory']], ['Logistics', ['warehouse', 'depot', 'distcenter']],
-  ['Military & yards', ['barracks', 'vehiclebay', 'navaldock', 'launch', 'turret', 'sensor']], ['Station modules', ['ring', 'orbitalyard', 'foldyard', 'tether']],
-  ['Megaprojects', ['terraformer']],
+  ['Military & yards', ['barracks', 'vehiclebay', 'navaldock', 'launch']], ['Station modules', ['ring', 'orbitalyard', 'foldyard', 'tether', 'turret']],
+  ['Defenses (placed on a hex)', ['turret', 'missile', 'fence', 'sensor']],
+  ['Wonders (placed on a hex)', ['archive', 'monument', 'terraformer']],
 ];
+const costText = (c: Stock) => Object.entries(c).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', ') || 'free';
 function bLine(b: BuildingDef) {
   const p: string[] = [];
   if (b.inputs) p.push(Object.entries(b.inputs).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', ') + ' →');
@@ -290,32 +305,41 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
   let body = '';
   if (tab === 'build') {
     const fp = footprint(s, st);
+    if (!st.orbital) body += `<div class="small dim" style="margin:2px 0 4px">City space ${cityUsed(st)}/${cityCap(st)}: grows with population.</div>`;
     for (const [cat, ids] of CATS) {
+      if (st.orbital ? cat.startsWith('Defenses') : cat === 'Station modules') continue;
       const opts = ids.map(id => BUILDING_MAP[id]).filter(B => B && B.buildable !== false && (!B.tech || hasTech(s, B.tech)) && (st.orbital ? B.where !== 'surface' : B.where !== 'orbital'));
       if (!opts.length) continue;
       body += `<div class="cat">${cat}</div>`;
       for (const B of opts) {
-        const spots = st.orbital ? (canPlace(s, st, B, 0, 0) ? 0 : 1) : fp.filter(h => !canPlace(s, st, B, h.c, h.r)).length;
+        const special = !st.orbital && B.kind === 'special';
+        const placeErr = st.orbital || !special ? canPlace(s, st, B, st.c, st.r) : (fp.some(h => !canPlace(s, st, B, h.c, h.r)) ? null : canPlace(s, st, B, -99, -99) === 'Outside the settlement footprint' ? 'No free hex in the footprint' : canPlace(s, st, B, -99, -99));
         const n = st.buildings.filter(x => x.type === B.id).length;
-        const why = !spots ? (st.orbital ? canPlace(s, st, B, 0, 0) : B.max && n >= B.max ? 'Limit reached' : B.needFeature ? `No ${B.needFeature.map(f => FEATURE_INFO[f].name).join('/')} inside the footprint` : B.coastal ? 'No coastal hex in the footprint' : 'No free hex: grow the population to expand the footprint')
-          : !canAfford(st.stock, B.cost) ? 'Not enough materials stored here' : null;
+        const why = placeErr ?? (!canAfford(st.stock, B.cost) ? 'Not enough materials stored here' : null);
         const img = buildingPortrait(B.model, '#5fd3e6');
         body += `<div class="opt${why ? ' dis' : ''}" ${why ? tip(`<h4>${B.name}</h4>${esc(why)}`) : `data-act="place" data-id="${st.id}" data-arg="${B.id}"${tip(`<h4>${B.name}</h4>${esc(B.desc)}`)}`}>
           ${img ? `<img src="${img}" alt="">` : ''}<div class="t"><b>${esc(B.name)}${n ? ` <span class="dim tiny">×${n}</span>` : ''}</b><span>${esc(bLine(B))}</span></div>
           <div class="c">${costHtml(B.cost, st.stock)}<div class="dim">${B.turns} turns</div></div></div>`;
       }
     }
+    if (!st.orbital) {
+      const imps = BUILDINGS.filter(B => B.kind === 'improvement' && (!B.tech || hasTech(s, B.tech)));
+      const built = st.buildings.filter(b => BUILDING_MAP[b.type].kind === 'improvement');
+      body += `<div class="cat">Tile improvements (built by Engineers)</div><div class="small dim" style="margin-bottom:4px">Train an Engineer Crew (Units tab), move it onto a site inside the footprint and choose an improvement from its panel.</div>`
+        + imps.map(B => { const sites = improvementSpots(s, st, B).length, have = built.filter(b => b.type === B.id).length;
+          return `<div class="q"${tip(`<h4>${B.name}</h4>${esc(B.desc)}<br>${esc(bLine(B))}<br>Cost: ${costText(B.cost)}`)}>${icon('engineer', '', 13)} ${esc(B.name)}${have ? ` <span class="dim">×${have}</span>` : ''}<span class="sp"></span><span class="small ${sites ? 'good' : 'dim'}">${B.anywhere ? 'any land' : sites ? `${sites} site${sites > 1 ? 's' : ''}` : 'no site'}</span></div>`; }).join('');
+    }
   } else if (tab === 'units') {
     const groups: [string, string][] = [['infantry', 'Infantry'], ['land', 'Land vehicles'], ['water', 'Naval'], ['space', 'Sub-light craft'], ['ftl', 'FTL craft']];
     if (st.queue.length) body += `<div class="cat">Production queue</div>` + st.queue.map((q, i) => { const d = UNIT_MAP[q.unit]; const waiting = q.left === d.turns && !canAfford(st.stock, d.cost);
       return `<div class="q">${esc(d.name)}${waiting ? `<span class="small bad">waiting for ${costHtml(d.cost, st.stock)}</span>` : `<div class="pbar"><div style="width:${(1 - q.left / d.turns) * 100}%"></div></div><span class="small">${q.left}t</span>`}${btn('cancelq', icon('close', '', 12), { id: st.id, arg: String(i), cls: 'sm' })}</div>`; }).join('');
     for (const [cat, title] of groups) {
-      const us = UNITS.filter(x => x.human && x.cat === cat && !canTrain(s, st, x.id));
+      const us = UNITS.filter(x => x.human && !x.routeOnly && x.cat === cat && !canTrain(s, st, x.id));
       if (!us.length) continue;
       body += `<div class="cat">${title}</div>`;
       for (const x of us) {
         const img = unitPortrait(x.model, '#4fe3ff');
-        const line = x.role === 'transport' ? `cargo ${x.cargo}` : x.role === 'combat' ? `attack ${x.atk}/${x.nrg} · defense ${x.def}` : x.role;
+        const line = x.role === 'combat' ? `attack ${x.atk}/${x.nrg} · defense ${x.def}` : x.role === 'worker' ? 'builds improvements' : x.role;
         body += `<div class="opt" data-act="train" data-id="${st.id}" data-arg="${x.id}"${tip(`<h4>${x.name}</h4>${esc(x.desc)}`)}>${img ? `<img src="${img}" alt="">` : ''}<div class="t"><b>${esc(x.name)}</b><span>${line} · move ${x.mp} · sight ${x.sight}</span></div><div class="c">${costHtml(x.cost, st.stock)}<div class="dim">${x.turns} turns</div></div></div>`;
       }
     }
@@ -396,16 +420,15 @@ function techTree(s: GameState) {
 
 function logistics(s: GameState) {
   if (!s.routes.length) return '<p class="dim">No supply routes yet. Every settlement keeps its own stockpile: nothing moves unless a convoy carries it. Click <b>New route</b>.</p>';
-  return `<table class="tbl"><tr><th>Route</th><th>Type</th><th>Convoy</th><th>Escorts</th><th>Outbound</th><th>Return</th><th>Aboard</th><th>Record</th><th></th></tr>${s.routes.map(r => {
+  return `<table class="tbl"><tr><th>Route</th><th>Type</th><th>Convoy</th><th>Outbound</th><th>Return</th><th>Aboard</th><th>Record</th><th></th></tr>${s.routes.map(r => {
     const c = unitById(s, r.convoy);
-    const escs = r.escorts.map(e => unitById(s, e)).filter(Boolean) as Unit[];
     const man = (l: typeof r.out) => l.map(m => `<span class="cost">${resIco(m.res, 13)}≤${m.target}</span>`).join('') || '<span class="dim">—</span>';
     return `<tr><td><b>${esc(r.name)}</b>${r.active ? '' : ' <span class="warn small">paused</span>'}</td><td>${r.kind}</td>
-      <td>${c ? `${c.count}× ${esc(UNIT_MAP[r.transport].name)} <span class="dim">(${r.phase === 'out' ? 'outbound' : 'returning'})</span>` : `<span class="bad">destroyed</span> ${btn('refill', 'Reassign', { id: r.id, cls: 'sm' })}`}</td>
-      <td>${escs.length ? escs.map(e => esc(UNIT_MAP[e.type].name)).join(', ') : '<span class="bad">none</span>'}</td><td>${man(r.out)}</td><td>${man(r.back)}</td>
+      <td>${c ? `${c.count}× ${esc(UNIT_MAP[r.transport].name)} <span class="dim">(${r.phase === 'out' ? 'outbound' : 'returning'})</span>` : `<span class="bad">destroyed</span> <span class="dim small">rebuilt when affordable</span> ${btn('refill', 'Rebuild now', { id: r.id, cls: 'sm' })}`}</td>
+      <td>${man(r.out)}</td><td>${man(r.back)}</td>
       <td>${c ? Object.entries(c.cargo).filter(([, v]) => v).map(([k, v]) => `<span class="cost">${resIco(k as Res, 13)}${fmt(v as number)}</span>`).join('') || '<span class="dim">empty</span>' : ''}</td>
       <td class="small">${r.stats.trips} trips · ${fmt(r.stats.delivered)} delivered${r.stats.stolen ? ` · <span class="bad">${fmt(r.stats.stolen)} stolen</span>` : ''}${r.stats.lost ? ` · <span class="bad">${r.stats.lost} lost</span>` : ''}</td>
-      <td style="white-space:nowrap">${btn('selconvoy', 'Find', { id: r.id, cls: 'sm', dis: c ? null : 'No convoy' })}${btn('editroute', 'Edit', { id: r.id, cls: 'sm' })}${btn('toggleroute', r.active ? 'Pause' : 'Resume', { id: r.id, cls: 'sm' })}${btn('delroute', icon('close', '', 12), { id: r.id, cls: 'sm red' })}</td></tr>`;
+      <td style="white-space:nowrap">${btn('findconvoy', 'Find', { id: r.id, cls: 'sm', dis: c ? null : 'No convoy' })}${btn('editroute', 'Edit', { id: r.id, cls: 'sm' })}${btn('toggleroute', r.active ? 'Pause' : 'Resume', { id: r.id, cls: 'sm' })}${btn('delroute', icon('close', '', 12), { id: r.id, cls: 'sm red' })}</td></tr>`;
   }).join('')}</table>`;
 }
 
@@ -435,8 +458,10 @@ function objectives(s: GameState) {
 const HELP = `<p>The Vharr burned Terra. From Cheyenne Deep, scout the wasteland, reverse-engineer alien wrecks, climb to orbit, settle the Sol system, fold space and face the fifteen civilizations beyond.</p>
 <h3 class="gold">Turns</h3><p>Give orders, then press the <b>End Turn</b> button (Enter). If something needs your attention the button shows it: <b>Choose research</b> or <b>Unit needs orders</b>. Click it to jump there, or press Shift+Enter to end the turn anyway. Fortify (H) units you don't want to be asked about. After your turn, every faction, raider band and creature moves, then the world updates.</p>
 <h3 class="gold">Maps</h3><p>Switch between <b>Galaxy, System, Orbit and Surface</b> with the buttons above the minimap. Left-drag pans, right-drag rotates, mouse wheel zooms, and WASD or the arrow keys also pan. Lenses show resources and supply routes.</p>
-<h3 class="gold">Settlements</h3><p>Click a city banner to open its management screen. Buildings go on hexes inside its footprint, which grows with population. Mines, salvage yards and derricks need the matching deposit underneath. Each settlement has its own stockpile, power and workforce.</p>
-<h3 class="gold">Logistics</h3><p>Supply routes run real convoys that drive, sail or fly the map. Raiders and beasts ambush them, so assign escorts and destroy raider camps. Use lifters to reach orbital stations, freighters between stations, and fold freighters between stars.</p>
+<h3 class="gold">Orders</h3><p>Select a unit and click (or right-click) a hex to move. Far targets become standing orders carried out over several turns; the gold path shows the route and a number marks where each turn ends. <b>Shift+click</b> adds a waypoint to the unit's queue so it walks a whole patrol or journey on its own. Scouts can <b>Auto-explore</b> (E): they pick their own way into unexplored ground and avoid known hostiles.</p>
+<h3 class="gold">Settlements</h3><p>Click a city banner to open its management screen. Most buildings are part of the city itself: no hex to pick, they share the settlement tile, and how many fit grows with population. Only <b>defenses</b> (gun and missile batteries, perimeters, sensor towers) and <b>wonders</b> are placed on a hex of their own inside the footprint. Each settlement has its own stockpile, power and workforce.</p>
+<h3 class="gold">Engineers and improvements</h3><p>Mines, salvage yards, derricks, wells, orchards, solar fields and roads are <b>tile improvements</b>. Train an Engineer Crew in any settlement, move it onto a deposit inside a footprint and choose what to build. The crew must stay on site until it is finished. New improvements are unlocked by research.</p>
+<h3 class="gold">Logistics</h3><p>Supply routes are run by your settlements: the origin pays for the trucks, barges or ships, and they drive the route by themselves. You can see them on the map but not command them. Raiders and beasts can still ambush them, so clear camps, guard roads with troops, build roads and research convoy armor. Lost convoys are rebuilt automatically when the origin can afford it.</p>
 <h3 class="gold">Victory</h3><p>Capture the Vharr Throne, sign Accords with five star-faring powers, or build five Atmospheric Terraformers on Terra.</p>`;
 
 // ------------------------------------------------------------ popups

@@ -8,10 +8,10 @@ import {
   type GameState, type Settlement,
 } from './state';
 import { getSurface } from '../world/gen';
-import { tickSettlement, validHexes, newSettlement, footprint } from './economy';
+import { tickSettlement, newSettlement, footprint, improvementSpots } from './economy';
 import { aiTurn, populateWorld, turretFire } from './ai';
 import { tickRoutes, continueFtlConvoys } from './logistics';
-import { advanceSpace, emit, moveCost, moveUnitTo, spawnUnit } from './units';
+import { advanceSpace, autoExplore, continueOrders, emit, moveCost, spawnUnit } from './units';
 import { hexesInRange } from '../world/hex';
 import { refreshExplored } from './fog';
 import { checkContacts, tickDiplomacy, discoverSystem } from './diplomacy';
@@ -27,11 +27,10 @@ export function newGame(seed = (Date.now() % 2147483647) || 7): GameState {
   home.pop = 12;
   home.stock = { food: 120, water: 120, scrap: 120, alloys: 100 };
   s.hq = home.id;
-  const place = (id: string) => {
-    const spots = validHexes(s, home, BUILDING_MAP[id]);
-    if (spots.length) home.buildings.push({ type: id, c: spots[0].c, r: spots[0].r, left: 0 });
-  };
-  for (const id of ['hydro', 'hydro', 'reclaimer', 'reclaimer', 'lab', 'scavyard', 'solar', 'barracks', 'vehiclebay']) place(id);
+  for (const id of ['hydro', 'hydro', 'reclaimer', 'reclaimer', 'lab', 'solar', 'barracks', 'vehiclebay']) home.buildings.push({ type: id, c: home.c, r: home.r, left: 0 });
+  // one scavenger yard already working the ruins nearby
+  const yard = improvementSpots(s, home, BUILDING_MAP.scavyard)[0];
+  if (yard) home.buildings.push({ type: 'scavyard', c: yard.c, r: yard.r, left: 0 });
   const tb = U.bodies['sol:terra'];
   const ring = hexesInRange(hq, 2, tb.w, tb.h).filter(h => (h.c !== hq.c || h.r !== hq.r));
   let k = 0;
@@ -41,8 +40,7 @@ export function newGame(seed = (Date.now() % 2147483647) || 7): GameState {
     const h = ring[k++] ?? hq;
     return spawnUnit(s, type, 'player', { k: 'surf', body: 'sol:terra', c: h.c, r: h.r }, { mp: UNIT_MAP[type].mp, acted: false });
   };
-  for (const t of ['recon', 'rover', 'marines', 'marines', 'guntruck', 'settler']) sp(t);
-  sp('hauler').count = 2;
+  for (const t of ['recon', 'rover', 'marines', 'marines', 'guntruck', 'settler', 'engineer']) sp(t);
   populateWorld(s);
   refreshExplored(s);
   for (const st of s.settlements) tickSettlement(s, st);
@@ -96,7 +94,7 @@ export const OBJECTIVES: Objective[] = [
     done: s => exploredCount(s, 'sol:terra') >= 150, reward: { scrap: 60 } },
   { title: 'Beyond the Blast Doors', text: 'Found a second settlement and complete a supply run to it.', hint: 'Drive the Settler Convoy to a good site and found an outpost. Then Logistics → New Route.',
     done: s => playerSettlements(s).length >= 2 && s.routes.some(r => r.stats.trips > 0), reward: { alloys: 50 } },
-  { title: 'Graveyard of Gods', text: 'Collect 30 Alien Salvage at your HQ.', hint: 'Clear the drones at a crash site, found an outpost there, build a Salvage Yard and haul salvage home.',
+  { title: 'Graveyard of Gods', text: 'Collect 30 Alien Salvage at your HQ.', hint: 'Clear the drones at a crash site, found an outpost there, have an Engineer build a Salvage Yard on the wreck and route the salvage home.',
     done: s => (hqOf(s).stock.salvage ?? 0) >= 30 || hasTech(s, 'x_analysis') },
   { title: 'Know Your Enemy', text: 'Research Xeno-Material Analysis.', hint: 'Research tab → Alien Reverse-Engineering.', done: s => hasTech(s, 'x_analysis'), reward: { components: 10 } },
   { title: 'Touch the Sky', text: 'Research Sub-Light Thrusters.', hint: 'Xeno-Analysis Labs speed this up enormously.', done: s => hasTech(s, 'p_thrusters') },
@@ -171,8 +169,10 @@ function upkeep(s: GameState) {
     const inCity = u.loc.k === 'surf' && s.settlements.some(x => x.owner === 'player' && !x.orbital && x.body === (u.loc as any).body && x.c === (u.loc as any).c && x.r === (u.loc as any).r);
     if (!u.acted || inCity) u.hp = Math.min(10, u.hp + (inCity ? 3 : 1));
     u.mp = UNIT_MAP[u.type].mp; u.acted = false;
-    if (u.route != null || u.escortOf != null) { u.mp = 0; continue; }
-    if (u.dest && u.loc.k === 'surf') moveUnitTo(s, u, u.dest);
+    if (u.route != null) { u.mp = 0; continue; }
+    if (u.loc.k !== 'surf') continue;
+    if (u.auto === 'explore') autoExplore(s, u);
+    else if (u.dest || u.waypoints?.length) continueOrders(s, u);
   }
   refreshExplored(s);
   checkObjectives(s);

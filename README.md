@@ -37,27 +37,35 @@ Survey Probes map whole worlds from orbit, and Fold Scouts chart new stars and m
 **Units by domain:**
 | Domain | Units |
 |---|---|
-| Infantry | Marine Squad, Recon Team, Exo-Troopers |
-| Land vehicles | Scout Rover, Armored Hauler, Settler Convoy, Gun-Truck, Railgun Tank |
-| Water | Patrol Boat, Cargo Barge, Hover APC (amphibious) |
-| Sub-light craft (in-system) | Survey Probe, Orbital Lifter, Colony Lander, Mass-Driver Corvette, Bulk Freighter, Torch Gunship |
-| FTL craft | Fold Scout, Fold Freighter, Fold Colony Ship, Fold Frigate, Dreadnought |
+| Infantry | Marine Squad, Recon Team, Exo-Troopers, Engineer Crew |
+| Land vehicles | Scout Rover, Settler Convoy, Gun-Truck, Railgun Tank |
+| Water | Patrol Boat, Hover APC (amphibious) |
+| Sub-light craft (in-system) | Survey Probe, Colony Lander, Mass-Driver Corvette, Torch Gunship |
+| FTL craft | Fold Scout, Fold Colony Ship, Fold Frigate, Dreadnought |
+| Supply vehicles (run by routes) | Armored Hauler, Cargo Barge, Orbital Lifter, Bulk Freighter, Fold Freighter |
 
 Hostiles include Scavenger Bands (they hunt convoys from raider camps), Ash Stalkers and xeno beasts
 (from nests), derelict Vharr Sentinel Drones guarding crash sites, Leviathans at sea, xeno armies and
 starships, and Vharr raid fleets that fold into Sol once you reach orbit.
 
-**Settlements.** Each has its own stockpile, power grid and workforce. Buildings are placed on hexes
-inside its footprint, which grows with population. Mines, salvage yards, derricks and extractors need the
-matching deposit under them, and naval docks need a coast. Launch Complexes let you found **orbital
+**Orders.** Click a hex to move; far targets become standing orders and the path shows a number where
+each turn ends. Shift+click queues waypoints. Scouts can auto-explore (E).
+
+**Settlements.** Each has its own stockpile, power grid and workforce. Most buildings are part of the city
+itself and share its tile; how many fit grows with population. Only defenses (gun and missile batteries,
+defensive perimeters, sensor towers) and wonders (Deep Archive, Memorial of the Fallen, Atmospheric
+Terraformer) go on a hex of their own inside the footprint. **Tile improvements** (mines, salvage yards,
+derricks, extractors, wells, xeno-orchards, solar fields, roads) are built by Engineer Crews standing on the
+site, and more are unlocked by research. Naval docks need a coastal city. Launch Complexes let you found **orbital
 stations** above a world, which then grow with modules (Habitat Ring, Orbital Shipyard, Fold Drive Yard,
 Orbital Tether).
 
-**Logistics.** Routes run real convoy units that drive, sail or fly the map on a loop, following a
+**Logistics.** Routes are run by the settlements: the origin pays for the vehicles, which then drive, sail
+or fly the map on a loop by themselves (visible, but not commanded), following a
 manifest ("keep the destination stocked to N, never take the origin below R"). The route type depends
 on the two ends: ground, sea, lift (surface↔station), tether (instant, unraidable), in-system space, or
-interstellar. Raiders, beasts and hostile fleets attack convoys and steal cargo, so assign escorts and
-clear the camps.
+interstellar. Raiders, beasts and hostile fleets attack convoys and steal cargo, so clear the camps, guard
+the roads with troops and research convoy armor. A destroyed convoy is rebuilt when the origin can afford it.
 
 **Weapons.** Human units fight with kinetic mass drivers that improve along the Mass Driver research
 line. Energy weapons come from reverse-engineered alien tech and are better against shielded enemies.

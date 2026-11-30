@@ -2,6 +2,9 @@ import type { Mods, Res, Stock } from '../data/types';
 import { BASE_MODS } from '../data/types';
 import { TECH_MAP } from '../data/techs';
 import { FACTIONS } from '../data/factions';
+import { BUILDINGS } from '../data/buildings';
+import { UNITS } from '../data/units';
+const UNITS_ROUTE_ONLY = new Set(UNITS.filter(u => u.routeOnly).map(u => u.id));
 import { generateUniverse, type Universe } from '../world/gen';
 import type { Hex } from '../world/hex';
 
@@ -24,9 +27,11 @@ export interface Unit {
   count: number;       // stacked transports in a convoy
   cargo: Stock;
   route?: number;      // convoy of this route
-  escortOf?: number;   // escorting this convoy unit
+  escortOf?: number;   // legacy (v2 saves): escorting this convoy unit
   home?: Hex;          // AI leash point (camp, nest, capital)
   dest?: Hex;          // multi-turn surface move order
+  waypoints?: Hex[];   // queued move orders after dest
+  auto?: 'explore';    // automated behaviour
   surveyed?: string;   // body surveyed last turn
   fortified?: boolean; // player sentry: don't ask for orders
   name?: string;
@@ -69,7 +74,8 @@ export interface Route {
   transport: string;
   n: number;
   convoy: number | null;      // unit id
-  escorts: number[];          // unit ids
+  escorts: number[];          // legacy, always empty
+  down?: number;              // turns since the convoy was lost
   out: ManifestItem[];
   back: ManifestItem[];
   active: boolean;
@@ -91,7 +97,7 @@ export interface FactionState {
 export interface LogEntry { turn: number; text: string; kind: 'info' | 'good' | 'bad' | 'combat' | 'story'; at?: { body: string; c: number; r: number } }
 
 export interface GameState {
-  version: 2;
+  version: 3;
   seed: number;
   turn: number;
   rng: number;
@@ -205,11 +211,26 @@ export function makeFactionStates(): Record<string, FactionState> {
 
 export function baseState(seed: number): GameState {
   return {
-    version: 2, seed, turn: 1, rng: seed || 1, hq: 0, units: [], settlements: [], routes: [], nextId: 1,
+    version: 3, seed, turn: 1, rng: seed || 1, hq: 0, units: [], settlements: [], routes: [], nextId: 1,
     research: { current: null, progress: 0, done: [], queue: [] }, credits: 0, factions: makeFactionStates(),
     explored: {}, surveyed: [], knownSystems: ['sol'], exploredSystems: ['sol'], cleared: [],
     log: [], objective: 0, victory: null, defeat: false,
   };
+}
+
+/** Upgrade an older save in place. Returns null if it can't be used. */
+export function migrate(g: any): GameState | null {
+  if (!g || typeof g !== 'object') return null;
+  if (g.version === 3) return g;
+  if (g.version !== 2) return null;
+  // v2 → v3: city buildings move onto the settlement tile, escorts and player-commanded supply trucks are retired.
+  const KIND: Record<string, string> = Object.fromEntries(BUILDINGS.map(b => [b.id, b.kind ?? 'city']));
+  for (const st of g.settlements) if (!st.orbital) for (const b of st.buildings) if ((KIND[b.type] ?? 'city') === 'city') { b.c = st.c; b.r = st.r; }
+  for (const r of g.routes) r.escorts = [];
+  g.units = g.units.filter((u: Unit) => u.route != null || !(UNITS_ROUTE_ONLY.has(u.type) && u.owner === 'player'));
+  for (const u of g.units) delete u.escortOf;
+  g.version = 3;
+  return g;
 }
 
 export const START_YEAR = 2031;

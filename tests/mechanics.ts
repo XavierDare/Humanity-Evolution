@@ -2,8 +2,10 @@
 import assert from 'node:assert/strict';
 import { newGame, endTurn, hqOf } from '../src/sim/turn';
 import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
-import { foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo } from '../src/sim/units';
-import { placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement } from '../src/sim/economy';
+import { foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
+import { placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
+import { deleteRoute } from '../src/sim/logistics';
+import { isExplored } from '../src/sim/fog';
 import { createRoute } from '../src/sim/logistics';
 import { signAccord } from '../src/sim/diplomacy';
 import { BUILDING_MAP } from '../src/data/buildings';
@@ -14,6 +16,7 @@ import { TERRAIN } from '../src/world/terrain';
 const ok = (m: string) => console.log('✔ ' + m);
 const turns = (s: GameState, n: number) => { for (let i = 0; i < n; i++) endTurn(s); };
 const grant = (s: GameState, ...t: string[]) => { for (const x of t) if (!s.research.done.includes(x)) s.research.done.push(x); };
+const hexDist2 = (a: { c: number; r: number }, b: { c: number; r: number }) => { const q = (h: { c: number; r: number }) => { const x = h.c - (h.r - (h.r & 1)) / 2; return [x, h.r, -x - h.r]; }; const A = q(a), B = q(b); return Math.max(Math.abs(A[0] - B[0]), Math.abs(A[1] - B[1]), Math.abs(A[2] - B[2])); };
 const finish = (s: GameState) => { for (const st of s.settlements) for (const b of st.buildings) b.left = 0; };
 
 const s = newGame(2024);
@@ -29,13 +32,100 @@ assert.equal(foundSettlement(s, settler, 'sol:terra', site.c, site.r, 'Ironvale'
 const outpost = s.settlements.find(x => x.name === 'Ironvale')!;
 ok(`outpost founded at ${site.c},${site.r}`);
 
-// 2. ground route with real convoy completes trips
-hq.stock.alloys = 400; hq.stock.food = 400;
-const r = createRoute(s, hq.id, outpost.id, { transport: 'hauler', n: 2, escorts: [], out: [{ res: 'alloys', target: 100, reserve: 50 }], back: [] });
+// 2. ground route: the origin pays for the trucks, which then drive themselves
+hq.stock.alloys = 400; hq.stock.food = 400; hq.stock.scrap = 400;
+const scrapBefore = hq.stock.scrap;
+const r = createRoute(s, hq.id, outpost.id, { transport: 'hauler', n: 2, out: [{ res: 'alloys', target: 100, reserve: 50 }], back: [] });
 assert.ok(typeof r !== 'string', String(r));
+assert.equal(scrapBefore - hq.stock.scrap!, 40, 'two haulers cost 40 scrap');
+assert.ok(s.units.some(u => u.route === (r as any).id), 'convoy unit on the map');
 turns(s, 12);
 assert.ok((r as any).stats.trips >= 1 || (r as any).stats.delivered > 0, 'convoy should deliver');
 ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stats.delivered)} delivered, ${(r as any).stats.stolen} stolen`);
+
+// 2b. lost convoys are rebuilt by the origin
+{
+  const cv = s.units.find(u => u.route === (r as any).id)!;
+  s.units = s.units.filter(u => u !== cv); (r as any).convoy = null;
+  turns(s, 3);
+  assert.ok(s.units.some(u => u.route === (r as any).id), 'convoy rebuilt');
+  ok('destroyed convoy rebuilt automatically by its settlement');
+}
+
+// 2c. city buildings need no hex; specials do; improvements need an engineer on site
+{
+  hq.pop = Math.max(hq.pop, 14);
+  Object.assign(hq.stock, { scrap: 500, alloys: 500 });
+  const n0 = hq.buildings.length;
+  assert.equal(placeBuilding(s, hq, 'hab', 0, 0), null);
+  const hab = hq.buildings[hq.buildings.length - 1];
+  assert.ok(hab.c === hq.c && hab.r === hq.r && hq.buildings.length === n0 + 1, 'hab built in the city tile');
+  const tspot = validHexes(s, hq, BUILDING_MAP.turret)[0];
+  assert.ok(tspot && (tspot.c !== hq.c || tspot.r !== hq.r), 'turret gets its own hex');
+  assert.equal(placeBuilding(s, hq, 'turret', tspot.c, tspot.r), null);
+  assert.ok(canPlace(s, hq, BUILDING_MAP.mine, 0, 0), 'mines are not placed from the city');
+  // engineer builds an improvement on a deposit
+  const eng = s.units.find(u => u.type === 'engineer' && u.owner === 'player') ?? spawnUnit(s, 'engineer', 'player', { k: 'surf', body: 'sol:terra', c: hq.c, r: hq.r });
+  let def = 'scavyard';
+  let sites = improvementSpots(s, hq, BUILDING_MAP[def]);
+  for (const id of ['mine', 'salvageyard', 'derrick', 'rare_ext', 'geothermal', 'scavyard']) { const sp = improvementSpots(s, hq, BUILDING_MAP[id]); if (sp.length) { def = id; sites = sp; break; } }
+  assert.ok(sites.length, 'an improvement site exists near HQ');
+  eng.loc = { k: 'surf', body: 'sol:terra', c: sites[0].c, r: sites[0].r }; eng.mp = 2;
+  assert.equal(startImprovement(s, eng, def), null);
+  const imp = hq.buildings.find(b => b.type === def && b.c === sites[0].c && b.r === sites[0].r)!;
+  const left = imp.left;
+  turns(s, 1);
+  assert.equal(imp.left, Math.max(0, left - 1), 'construction advances with the crew on site');
+  eng.loc = { k: 'surf', body: 'sol:terra', c: hq.c, r: hq.r };
+  const l2 = imp.left;
+  turns(s, 1);
+  if (l2 > 0) assert.equal(imp.left, l2, 'construction pauses without the crew');
+  ok(`city building on the city tile, turret on its own hex, engineer built a ${BUILDING_MAP[def].name}`);
+}
+
+// 2d. order queue: two waypoints walked over several turns (quiet world: hostiles removed)
+{
+  const q = newGame(77);
+  q.units = q.units.filter(u => u.owner === 'player');
+  const qt = getSurface(uni(q), 'sol:terra');
+  const rover = q.units.find(u => u.type === 'rover')!;
+  const rl = rover.loc as any;
+  const near = hexesInRange(rl, 7, qt.w, qt.h).filter(h => hexDist2(h, rl) >= 5 && (pathTo(q, rover, h)?.length ?? 99) <= 9);
+  const a = near[0];
+  const b = hexesInRange(a, 5, qt.w, qt.h).find(h => hexDist2(h, a) >= 3 && hexDist2(h, rl) >= 5 && (pathTo(q, rover, h)?.length ?? 99) <= 12)!;
+  rover.mp = 0;
+  assert.equal(queueMove(q, rover, a), null);
+  assert.equal(queueMove(q, rover, b, true), null);
+  assert.ok(rover.dest && rover.waypoints?.length === 1, 'two orders queued');
+  let visitedA = false;
+  for (let i = 0; i < 10 && (rover.dest || rover.waypoints); i++) { turns(q, 1); q.units = q.units.filter(u => u.owner === 'player'); if (!rover.waypoints) visitedA = true; }
+  const at = rover.loc as any;
+  assert.ok(visitedA && !rover.dest && at.c === b.c && at.r === b.r, `rover reached the second waypoint (at ${at.c},${at.r}, wanted ${b.c},${b.r})`);
+  ok('queued waypoints followed across turns');
+}
+
+// 2e. auto-explore reveals new ground
+{
+  const recon = s.units.find(u => u.type === 'recon')!;
+  const count = () => (s.explored['sol:terra'] ?? '').split('').filter(x => x === '1').length;
+  const before = count();
+  recon.auto = 'explore'; recon.mp = 3; autoExplore(s, recon);
+  turns(s, 6);
+  assert.ok(count() > before, 'more of Terra explored');
+  ok(`auto-explore: ${count() - before} new hexes revealed`);
+  recon.auto = undefined;
+}
+
+// 2f. a defensive perimeter blocks hostile ground units
+{
+  const fspot = validHexes(s, hq, BUILDING_MAP.fence)[0];
+  assert.equal(placeBuilding(s, hq, 'fence', fspot.c, fspot.r), null);
+  finish(s); turns(s, 1);
+  const raid = spawnUnit(s, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', c: hq.c, r: hq.r });
+  assert.equal(moveCost(s, raid, 'sol:terra', fspot.c, fspot.r), Infinity);
+  s.units = s.units.filter(u => u !== raid);
+  ok('defensive perimeter blocks hostile movement');
+}
 
 // 3. combat: marines attack an adjacent raider
 const marine = s.units.find(u => u.type === 'marines')!;
@@ -51,9 +141,7 @@ ok(`marines hit raider (raider HP ${s.units.includes(raider) ? raider.hp : 'dead
 grant(s, 'x_analysis', 'x_drive', 'p_thrusters', 'p_orbital', 'c_hab', 'c_luna');
 Object.assign(hq.stock, { alloys: 2000, components: 600, fuel: 400, scrap: 500, food: 500, water: 500 });
 hq.pop = 30; hq.radius = 3;
-const spot = validHexes(s, hq, BUILDING_MAP.launch)[0];
-assert.ok(spot, 'launch complex spot');
-assert.equal(placeBuilding(s, hq, 'launch', spot.c, spot.r), null);
+assert.equal(placeBuilding(s, hq, 'launch', hq.c, hq.r), null);
 finish(s); turns(s, 1);
 assert.equal(enqueueUnit(s, hq, 'probe'), null);
 turns(s, 2);
@@ -66,9 +154,9 @@ ok('survey probe mapped Luna');
 assert.equal(foundStation(s, hq, 'Haven Station'), null);
 const haven = s.settlements.find(x => x.orbital)!;
 turns(s, 1);
-enqueueUnit(s, hq, 'lifter'); enqueueUnit(s, hq, 'lander');
+enqueueUnit(s, hq, 'lander');
 turns(s, 6);
-const lr = createRoute(s, hq.id, haven.id, { transport: 'lifter', n: 1, escorts: [], out: [{ res: 'food', target: 80, reserve: 50 }, { res: 'colonists', target: 6, reserve: 10 }], back: [] });
+const lr = createRoute(s, hq.id, haven.id, { transport: 'lifter', n: 1, out: [{ res: 'food', target: 80, reserve: 50 }, { res: 'colonists', target: 6, reserve: 10 }], back: [] });
 assert.ok(typeof lr !== 'string', String(lr));
 turns(s, 6);
 assert.ok((lr as any).stats.delivered > 0, 'lifter delivered to station');
@@ -134,5 +222,5 @@ turns(s2, 150);
 assert.ok(!s2.defeat || s2.turn > 0);
 const owners: Record<string, number> = {}; for (const u of s2.units) owners[u.owner] = (owners[u.owner] ?? 0) + 1;
 ok(`150 idle turns ran (turn ${s2.turn}, ${s2.units.length} units, raiders ${owners.raiders ?? 0}, wild ${owners.wild ?? 0})`);
-void newSettlement;
+void newSettlement; void deleteRoute; void isExplored; void moveUnitTo;
 if (process.env.SAVE) (await import('node:fs')).writeFileSync(process.env.SAVE, JSON.stringify(s));

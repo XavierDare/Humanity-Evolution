@@ -7,7 +7,7 @@ import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { KEY_LIGHT, SKY_BOUNCE, GROUND_BOUNCE } from './palette';
 import { UNIT_MAP } from '../data/units';
-import { BUILDING_MAP } from '../data/buildings';
+import { BUILDING_MAP, bkind } from '../data/buildings';
 import { FACTION_MAP, laneId } from '../data/factions';
 import { TERRAIN, FEATURE_INFO } from '../world/terrain';
 import { bodyPos, getSurface, tileAt, type Universe } from '../world/gen';
@@ -19,7 +19,7 @@ import { isExplored, tileVisible, unitVisible } from '../sim/fog';
 import { buildingModel, mat, unitModel } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
-import { findPath } from '../world/hex';
+import { findPath, neighbors } from '../world/hex';
 import { settlementById } from '../sim/state';
 
 export type ViewKind = 'galaxy' | 'system' | 'orbit' | 'surface';
@@ -68,7 +68,16 @@ function waterMaterial() {
 }
 
 interface Seg { phase: number; pts: THREE.Vector3[] }
-interface UnitVis { obj: THREE.Group; segs: Seg[]; t: number; dying?: number; pos: THREE.Vector3; key: string }
+interface UnitVis {
+  obj: THREE.Group; segs: Seg[]; t: number; dying?: number; pos: THREE.Vector3; key: string;
+  cat: string; models: THREE.Object3D[]; yaw: number; moving: number; lunge?: { dir: THREE.Vector3; t: number; dist: number }; shake?: number; flash?: number;
+}
+/** A short-lived effect: returns false when finished. */
+type Anim = (dt: number) => boolean;
+const CITY_SLOTS: [number, number][] = [
+  ...[0, 1, 2, 3, 4, 5].map(i => [Math.cos(i * Math.PI / 3 + Math.PI / 6) * 0.5, Math.sin(i * Math.PI / 3 + Math.PI / 6) * 0.5] as [number, number]),
+  ...[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11].map(i => [Math.cos(i * Math.PI / 6) * 0.79, Math.sin(i * Math.PI / 6) * 0.79] as [number, number]),
+];
 
 export class Engine {
   renderer: THREE.WebGLRenderer;
@@ -96,7 +105,7 @@ export class Engine {
   phaseOwners: string[] = [];
   phaseTimer = 0;
   onPhase: (owner: string | null) => void = () => {};
-  onPick: (p: Pick | null, button: number) => void = () => {};
+  onPick: (p: Pick | null, button: number, shift?: boolean) => void = () => {};
   onHover: (p: Pick | null) => void = () => {};
   selectedUnit: number | null = null;
   flags = new Map<number, HTMLElement>();
@@ -147,7 +156,7 @@ export class Engine {
     el.addEventListener('pointerdown', e => { this.down = { x: e.clientX, y: e.clientY, b: e.button }; });
     el.addEventListener('pointerup', e => {
       if (Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 6) return;
-      this.onPick(this.pickAt(e.clientX, e.clientY), e.button);
+      this.onPick(this.pickAt(e.clientX, e.clientY), e.button, e.shiftKey);
     });
     el.addEventListener('contextmenu', e => e.preventDefault());
     let last = 0;
@@ -182,7 +191,7 @@ export class Engine {
     for (const f of this.flags.values()) f.remove();
     this.flags.clear();
     this.clearGroup(this.lensGroup);
-    this.pickables = []; this.tileMesh = null; this.capMesh = null; this.waterMesh = null; this.animScan = 0; this.fogSig = ''; this.buildSig = '';
+    this.pickables = []; this.tileMesh = null; this.capMesh = null; this.waterMesh = null; this.animScan = 0; this.anims = []; this.clearRoute('path'); this.clearRoute('orders'); this.reachSig = ''; this.pathSig = ''; this.ordersSig = ''; this.fogSig = ''; this.buildSig = '';
     this.setLabels([]);
     const c = this.controls;
     c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
@@ -197,15 +206,19 @@ export class Engine {
 
   private clearGroup(g: THREE.Group) { while (g.children.length) g.remove(g.children[0]); }
 
+  private staticLabels: { el: HTMLElement; pos: THREE.Vector3 }[] = [];
+  /** Replace the view's static labels (names, banners); transient ones (damage, turn numbers) and unit flags stay. */
   private setLabels(items: { text: string; pos: THREE.Vector3; cls?: string; html?: boolean }[]) {
-    this.labelsEl.innerHTML = '';
-    this.labels = items.map(it => {
+    for (const l of this.staticLabels) l.el.remove();
+    this.labels = this.labels.filter(l => !this.staticLabels.includes(l));
+    this.staticLabels = items.map(it => {
       const el = document.createElement('div');
       el.className = 'lbl ' + (it.cls ?? '');
       if (it.html) el.innerHTML = it.text; else el.textContent = it.text;
       this.labelsEl.appendChild(el);
       return { el, pos: it.pos };
     });
+    this.labels.push(...this.staticLabels);
   }
 
   // ------------------------------------------------------------ galaxy
@@ -450,7 +463,7 @@ export class Engine {
       if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.3, y, p.z + (r() - 0.5) * 0.3), 0.55 + r() * 0.3]);
       if (t.t === 'hills') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z), 0.25]);
       if (t.t === 'ruins') for (let k = 0; k < 3; k++) ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
-      if (t.f && !s.cleared.includes(`${bodyId}:${c}:${rr}`) && !s.settlements.some(st => st.body === bodyId && st.buildings.some(bl => bl.c === c && bl.r === rr))) {
+      if (t.f && !s.cleared.includes(`${bodyId}:${c}:${rr}`) && !s.settlements.some(st => st.body === bodyId && st.buildings.some(bl => bl.c === c && bl.r === rr && bl.type !== 'road' && bkind(bl.type) !== 'city'))) {
         const fm = this.featureModel(t.f);
         fm.position.set(p.x + 0.35, y, p.z + 0.3);
         this.decorations.add(fm);
@@ -473,6 +486,29 @@ export class Engine {
     const rg = new THREE.BoxGeometry(0.22, 0.4, 0.22); rg.translate(0, 0.2, 0);
     inst(rg, mat('#5e5a58'), ruins, () => new THREE.Vector3(1, 0.5 + Math.random() * 1.6, 1));
     this.root.add(this.decorations);
+  }
+
+  /** A road piece: a pad on the hex and a strip toward every neighbouring road or settlement. */
+  private roadModel(c: number, r: number, roads: Set<string>, building: boolean) {
+    const surf = getSurface(this.U, this.view.id);
+    const g = new THREE.Group();
+    const p = hexToWorld(c, r), y = tileTop(tileAt(surf, c, r).e) + 0.012;
+    const asphalt = mat(building ? '#8a7a5a' : '#3b3834', { rough: 0.95, metal: 0 }), paint = mat('#d8c48a', { rough: 0.8 });
+    const pad = new THREE.Mesh(new THREE.CylinderGeometry(0.2, 0.2, 0.02, 6), asphalt); pad.position.set(p.x, y, p.z); pad.receiveShadow = true; g.add(pad);
+    for (const n of neighbors(c, r, surf.w, surf.h)) {
+      if (!roads.has(`${n.c},${n.r}`)) continue;
+      const q = hexToWorld(n.c, n.r);
+      const dx = q.x - p.x, dz = q.z - p.z, len = Math.hypot(dx, dz) / 2;
+      const ny = tileTop(tileAt(surf, n.c, n.r).e) + 0.012;
+      const strip = new THREE.Mesh(new THREE.BoxGeometry(len, 0.02, 0.24), asphalt);
+      strip.position.set(p.x + dx / 4, (y + (y + ny) / 2) / 2, p.z + dz / 4);
+      strip.rotation.y = Math.atan2(-dz, dx); strip.rotation.z = Math.atan2(((y + ny) / 2 - y), len);
+      strip.receiveShadow = true; g.add(strip);
+      const line = new THREE.Mesh(new THREE.BoxGeometry(len * 0.8, 0.022, 0.025), paint);
+      line.position.copy(strip.position); line.position.y += 0.002; line.rotation.copy(strip.rotation); g.add(line);
+    }
+    g.userData.road = true;
+    return g;
   }
 
   private featureModel(f: string): THREE.Group {
@@ -508,24 +544,54 @@ export class Engine {
     this.clearGroup(this.ambient);
     const surf = getSurface(this.U, bodyId);
     const labels: Parameters<Engine['setLabels']>[0] = [];
+    // hexes with roads or settlement centres, so road pieces can join up
+    const roadKeys = new Set<string>();
+    for (const st of list) { roadKeys.add(`${st.c},${st.r}`); for (const b of st.buildings) if (b.type === 'road' && !b.left) roadKeys.add(`${b.c},${b.r}`); }
+    const ghost = (model: THREE.Object3D, size: number) => {
+      model.traverse(o => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = mat('#9fb8d0', { opacity: 0.35 }); });
+      const scaffold = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(size, size * 0.8, size)), new THREE.LineBasicMaterial({ color: '#ffd166' }));
+      scaffold.position.y = size * 0.4; model.add(scaffold);
+    };
     for (const st of list) {
       if (st.owner !== 'player' && !isExplored(s, bodyId, st.c, st.r)) continue;
       const color = OWNER_COLOR(st.owner);
-      for (const bl of st.buildings) {
-        const t = tileAt(surf, bl.c, bl.r);
-        const p = hexToWorld(bl.c, bl.r);
-        const model = buildingModel(BUILDING_MAP[bl.type].model, color);
-        model.position.set(p.x, tileTop(t.e), p.z);
-        model.rotation.y = (hashStr(`${bl.c},${bl.r}`) % 6) * (Math.PI / 3);
-        if (bl.left) {
-          model.traverse(o => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = mat('#9fb8d0', { opacity: 0.35 }); });
-          const scaffold = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 0.8, 1)), new THREE.LineBasicMaterial({ color: '#ffd166' }));
-          scaffold.position.y = 0.4; model.add(scaffold);
-        }
+      const spots: THREE.Vector3[] = [];
+      const centre = hexToWorld(st.c, st.r), cy = tileTop(tileAt(surf, st.c, st.r).e);
+      let slot = 0;
+      const add = (model: THREE.Object3D) => {
         model.userData.building = true;
         model.traverse(o => { o.userData.pick = { kind: 'settlement', id: st.id }; });
         this.root.add(model); this.pickables.push(model);
+      };
+      for (const bl of st.buildings) {
+        const def = BUILDING_MAP[bl.type];
+        const kind = bkind(bl.type);
+        if (bl.type === 'road') { add(this.roadModel(bl.c, bl.r, roadKeys, !!bl.left)); continue; }
+        const model = buildingModel(def.model, color);
+        if (kind === 'city') {
+          // everything that is part of the city shares its tile: the centre structure in the middle, the rest packed around it
+          if (def.buildable === false) { model.scale.setScalar(0.62); model.position.set(centre.x, cy, centre.z); }
+          else {
+            const sl = CITY_SLOTS[slot++ % CITY_SLOTS.length];
+            const sc = slot > CITY_SLOTS.length ? 0.22 : 0.3;
+            model.scale.setScalar(sc);
+            model.position.set(centre.x + sl[0], cy, centre.z + sl[1]);
+            model.rotation.y = Math.atan2(-sl[1], sl[0]) + Math.PI;
+            spots.push(model.position.clone());
+          }
+          if (bl.left) ghost(model, 1);
+          add(model);
+          continue;
+        }
+        const t = tileAt(surf, bl.c, bl.r);
+        const p = hexToWorld(bl.c, bl.r);
+        model.position.set(p.x, tileTop(t.e), p.z);
+        model.rotation.y = (hashStr(`${bl.c},${bl.r}`) % 6) * (Math.PI / 3);
+        if (bl.left) ghost(model, 1);
+        spots.push(model.position.clone());
+        add(model);
       }
+      if (spots.length < 2) spots.push(new THREE.Vector3(centre.x + 0.3, cy, centre.z), new THREE.Vector3(centre.x - 0.3, cy, centre.z));
       // footprint outline
       if (st.owner === 'player') {
         const ring = new THREE.Group(); ring.userData.footprint = true;
@@ -535,7 +601,7 @@ export class Engine {
           e.position.set(p.x, tileTop(tileAt(surf, bl.c, bl.r).e) + 0.02, p.z); ring.add(e);
         }
         this.root.add(ring);
-        this.spawnCitizens(st);
+        this.spawnCitizens(st, spots);
       }
       const p = hexToWorld(st.c, st.r);
       const bc = OWNER_COLOR(st.owner);
@@ -558,9 +624,7 @@ export class Engine {
   }
 
   /** Little people and carts walking between a settlement's buildings. */
-  private spawnCitizens(st: GameState['settlements'][number]) {
-    const surf = getSurface(this.U, st.body);
-    const spots = st.buildings.filter(b => !b.left).map(b => { const p = hexToWorld(b.c, b.r); return new THREE.Vector3(p.x, tileTop(tileAt(surf, b.c, b.r).e), p.z); });
+  private spawnCitizens(st: GameState['settlements'][number], spots: THREE.Vector3[]) {
     if (spots.length < 2) return;
     const n = Math.min(24, Math.round(st.pop * 0.8) + 2);
     const r = mulberry(st.id * 7919);
@@ -640,7 +704,12 @@ export class Engine {
         const obj = new THREE.Group();
         const model = unitModel(d.model, OWNER_COLOR(u.owner));
         const copies = Math.min(3, u.count);
-        for (let i = 0; i < copies; i++) { const m = i ? model.clone() : model; m.position.set(-i * 0.18, 0, i * 0.18); obj.add(m); }
+        const models: THREE.Object3D[] = [];
+        for (let i = 0; i < copies; i++) {
+          const m = i ? model.clone() : model;
+          const holder = new THREE.Group(); holder.position.set(-i * 0.18, 0, i * 0.18); holder.add(m); holder.userData.phase = i * 1.7 + u.id;
+          obj.add(holder); models.push(holder);
+        }
         if (this.view.kind === 'surface') {
           const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.02, 20), mat('#0c1016', { opacity: 0.55 }));
           disc.position.y = 0.01; obj.add(disc);
@@ -650,7 +719,7 @@ export class Engine {
         obj.scale.setScalar(scale);
         obj.traverse(o => { o.userData.pick = { kind: 'unit', id: u.id }; (o as THREE.Mesh).castShadow = true; });
         this.unitLayer.add(obj);
-        uv = { obj, segs: [], t: 0, pos: pos.clone(), key };
+        uv = { obj, segs: [], t: 0, pos: pos.clone(), key, cat: d.cat, models, yaw: 0, moving: 0 };
         obj.position.copy(pos);
         this.unitVis.set(u.id, uv);
       }
@@ -661,7 +730,7 @@ export class Engine {
         if (!f) {
           f = document.createElement('div');
           f.className = 'lbl uflag';
-          f.dataset.act = 'selunit'; f.dataset.id = String(u.id);
+          if (u.route == null) { f.dataset.act = 'selunit'; f.dataset.id = String(u.id); } else f.classList.add('convoy');
           this.labelsEl.appendChild(f); this.flags.set(u.id, f);
         }
         const catIcon = ({ infantry: 'infantry', land: 'vehicle', water: 'boat', space: 'space', ftl: 'ftl' } as Record<string, string>)[d.cat];
@@ -695,13 +764,14 @@ export class Engine {
         if (uv) uv.segs.push({ phase, pts });
         else this.pendingSegs.push({ unit: e.unit, seg: { phase, pts } });
       }
-      if (e.k === 'battle') this.fxQueue.push({ phase, e });
+      if (e.k === 'battle' || e.k === 'shot') this.fxQueue.push({ phase, e });
     }
     this.maxPhase = phase;
     if (EVENTS.length < this.eventCursor) this.eventCursor = EVENTS.length;
   }
   private pendingSegs: { unit: number; seg: Seg }[] = [];
-  private fxQueue: { phase: number; e: Extract<SimEvent, { k: 'battle' }> }[] = [];
+  private fxQueue: { phase: number; e: Extract<SimEvent, { k: 'battle' | 'shot' }> }[] = [];
+  private anims: Anim[] = [];
 
   /** Is the engine still playing back AI turns? */
   get busy() { return this.phase < this.maxPhase; }
@@ -711,7 +781,99 @@ export class Engine {
     this.fxQueue = []; this.phase = this.maxPhase; this.onPhase(null);
   }
 
-  private spawnBattleFx(e: Extract<SimEvent, { k: 'battle' }>) {
+  private uvPos(id: number | null) {
+    if (id == null) return null;
+    const uv = this.unitVis.get(id);
+    return uv ? uv.obj.position.clone() : null;
+  }
+  /** Glowing bolt from A to B; calls onHit on arrival. */
+  private bolt(A: THREE.Vector3, B: THREE.Vector3, color: string, delay: number, size: number, onHit: () => void, arc = 0) {
+    const m = new THREE.Mesh(new THREE.CapsuleGeometry(size, size * 6, 2, 6), new THREE.MeshBasicMaterial({ color }));
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.scale.setScalar(size * 9); m.add(glow);
+    m.visible = false; this.fx.add(m);
+    const dir = B.clone().sub(A); const len = dir.length();
+    const dur = Math.max(0.16, len * 0.05) * (arc ? 2.2 : 1);
+    let t = -delay;
+    this.anims.push(dt => {
+      t += dt;
+      if (t < 0) return true;
+      const k = Math.min(1, t / dur);
+      m.visible = true;
+      const p = A.clone().lerp(B, k); p.y += Math.sin(k * Math.PI) * arc;
+      const ahead = A.clone().lerp(B, Math.min(1, k + 0.05)); ahead.y += Math.sin(Math.min(1, k + 0.05) * Math.PI) * arc;
+      m.position.copy(p); m.lookAt(ahead); m.rotateX(Math.PI / 2);
+      if (k >= 1) { this.fx.remove(m); onHit(); return false; }
+      return true;
+    });
+  }
+  /** Expanding flash + debris at a point. */
+  private burst(p: THREE.Vector3, color: string, size: number, debris = 0) {
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sp.position.copy(p); this.fx.add(sp);
+    const bits: { m: THREE.Mesh; v: THREE.Vector3 }[] = [];
+    for (let i = 0; i < debris; i++) {
+      const m = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.06, 0.06), mat(i % 2 ? '#3a3f46' : '#ff8a3d', i % 2 ? {} : { emissive: '#ff6a20', glow: 2 }));
+      m.position.copy(p); this.fx.add(m);
+      bits.push({ m, v: new THREE.Vector3((Math.random() - 0.5) * 3, 1.5 + Math.random() * 2, (Math.random() - 0.5) * 3) });
+    }
+    let t = 0;
+    this.anims.push(dt => {
+      t += dt;
+      sp.scale.setScalar(size * (0.4 + t * 5));
+      (sp.material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - t / 0.45);
+      for (const b of bits) { b.v.y -= 6 * dt; b.m.position.addScaledVector(b.v, dt); b.m.rotation.x += dt * 8; b.m.rotation.z += dt * 6; }
+      if (t > 0.9) { this.fx.remove(sp); for (const b of bits) this.fx.remove(b.m); return false; }
+      return true;
+    });
+  }
+  private damageLabel(p: THREE.Vector3, text: string, cls = '') {
+    const el = document.createElement('div');
+    el.className = 'lbl dmg ' + cls; el.textContent = text;
+    this.labelsEl.appendChild(el);
+    const entry = { el, pos: p.clone().add(new THREE.Vector3(0, 0.7, 0)) };
+    this.labels.push(entry);
+    let t = 0;
+    this.anims.push(dt => {
+      t += dt; entry.pos.y += dt * 0.6; el.style.opacity = String(Math.max(0, 1 - Math.max(0, t - 0.6) / 0.6));
+      if (t > 1.2) { el.remove(); this.labels = this.labels.filter(x => x !== entry); return false; }
+      return true;
+    });
+  }
+
+  private spawnBattleFx(e: Extract<SimEvent, { k: 'battle' | 'shot' }>) {
+    if (e.k === 'shot') return this.spawnShotFx(e);
+    // ---- surface battles: the attacker lunges, fires a volley, the defender recoils
+    if (e.body && this.view.kind === 'surface' && e.body === this.view.id) {
+      if (!tileVisible(this.s, e.body, e.c, e.r) && !this.s.units.some(u => u.id === e.attacker && u.owner === 'player')) return;
+      const D = this.uvPos(e.defender) ?? this.hexPos(e.body, { c: e.c, r: e.r });
+      const auv = this.unitVis.get(e.attacker);
+      const A = auv ? auv.obj.position.clone() : D.clone().add(new THREE.Vector3(0.8, 0, 0));
+      const atk = this.s.units.find(u => u.id === e.attacker);
+      const ad = atk ? UNIT_MAP[atk.type] : null;
+      const melee = !!atk && (atk.owner === 'wild' && atk.type !== 'drone');
+      const energy = !!ad && ad.nrg > ad.atk;
+      const dir = D.clone().sub(A).setY(0);
+      if (auv) { auv.lunge = { dir: dir.clone().normalize(), t: 0, dist: melee ? Math.min(0.75, dir.length() * 0.6) : 0.18 }; auv.yaw = Math.atan2(-dir.z, dir.x); }
+      const duv = e.defender != null ? this.unitVis.get(e.defender) : undefined;
+      const hit = () => { if (duv) { duv.shake = 0.35; duv.flash = 0.25; } };
+      const up = new THREE.Vector3(0, 0.35, 0);
+      if (melee) {
+        this.anims.push(((t = 0, done = false) => (dt: number) => { t += dt; if (t > 0.18 && !done) { done = true; hit(); this.burst(D.clone().add(up), '#ff5040', 0.9); } return t < 0.3; })());
+      } else {
+        const shots = ad && ad.atk + ad.nrg >= 10 ? 4 : 3;
+        for (let i = 0; i < shots; i++) {
+          const last = i === shots - 1;
+          const jitter = new THREE.Vector3((Math.random() - 0.5) * 0.25, Math.random() * 0.15, (Math.random() - 0.5) * 0.25);
+          this.burst(A.clone().add(up).addScaledVector(dir.clone().normalize(), 0.3), energy ? '#9fe8ff' : '#ffd080', 0.35);
+          this.bolt(A.clone().add(up), D.clone().add(up).add(jitter), energy ? '#6fe8ff' : '#ffb347', i * 0.09, 0.025,
+            () => { hit(); this.burst(D.clone().add(up).add(jitter), energy ? '#6fd8ff' : '#ff9a40', last && e.killed.length ? 1.6 : 0.6, last && e.killed.length ? 10 : 2); });
+        }
+      }
+      setTimeout(() => this.damageLabel(D, e.killed.includes(e.defender ?? -1) || (e.defender == null && e.killed.length === 0 && false) ? 'DESTROYED' : `-${e.dmgD}`, e.killed.includes(e.defender ?? -1) ? 'kill' : ''), 250);
+      if (e.dmgA > 0 && auv) setTimeout(() => { auv.shake = 0.25; this.damageLabel(A, `-${e.dmgA}`, 'back'); }, 420);
+      return;
+    }
     let p: THREE.Vector3 | null = null;
     if (e.body && this.view.kind === 'surface' && e.body === this.view.id) {
       if (!tileVisible(this.s, e.body, e.c, e.r) && !this.s.units.some(u => u.id === e.attacker && u.owner === 'player')) return;
@@ -729,9 +891,29 @@ export class Engine {
     sp.userData.label = el;
   }
 
+  /** Turret, missile battery and xeno capital fire. */
+  private spawnShotFx(e: Extract<SimEvent, { k: 'shot' }>) {
+    if (this.view.kind !== 'surface' || e.body !== this.view.id) return;
+    if (!tileVisible(this.s, e.body, e.to.c, e.to.r) && !tileVisible(this.s, e.body, e.from.c, e.from.r)) return;
+    const A = this.hexPos(e.body, e.from).add(new THREE.Vector3(0, e.heavy ? 0.5 : 0.35, 0));
+    const B = this.uvPos(e.target) ?? this.hexPos(e.body, e.to);
+    const up = new THREE.Vector3(0, 0.3, 0);
+    const tuv = this.unitVis.get(e.target);
+    if (e.heavy) {
+      this.burst(A, '#ffe0a0', 0.8);
+      this.bolt(A, B.clone().add(up), '#ffcf70', 0, 0.045, () => { if (tuv) tuv.shake = 0.4; this.burst(B.clone().add(up), '#ff7a30', 1.8, e.killed ? 12 : 6); this.damageLabel(B, e.killed ? 'DESTROYED' : `-${e.dmg}`, e.killed ? 'kill' : ''); }, 1.6);
+    } else {
+      for (let i = 0; i < 3; i++) this.bolt(A, B.clone().add(up), '#ffb347', i * 0.08, 0.022, () => { if (tuv) tuv.shake = 0.25; this.burst(B.clone().add(up), '#ff9a40', i === 2 && e.killed ? 1.4 : 0.5, i === 2 && e.killed ? 8 : 0); if (i === 2) this.damageLabel(B, e.killed ? 'DESTROYED' : `-${e.dmg}`, e.killed ? 'kill' : ''); });
+    }
+  }
+
   // ------------------------------------------------------------ selection overlays
+  private reachSig = '';
   showReach(hexes: Hex[], attackable: Hex[], body: string) {
-    this.clearGroup(this.overlay);
+    const sig = body + JSON.stringify(hexes) + JSON.stringify(attackable) + this.view.id;
+    if (sig === this.reachSig && this.overlay.children.some(o => o.userData.reach)) return;
+    this.reachSig = sig;
+    for (const o of [...this.overlay.children]) if (!o.userData.path && !o.userData.orders) this.overlay.remove(o);
     if (this.view.kind !== 'surface' || this.view.id !== body) return;
     const geo = new THREE.CylinderGeometry(0.9, 0.9, 0.04, 6);
     const add = (list: Hex[], color: string, op: number) => {
@@ -739,19 +921,86 @@ export class Engine {
       const im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false }), list.length);
       const m = new THREE.Matrix4();
       list.forEach((h, i) => { const p = this.hexPos(body, h); m.makeTranslation(p.x, p.y + 0.03, p.z); im.setMatrixAt(i, m); });
+      im.userData.reach = true;
       this.overlay.add(im);
     };
     add(hexes, '#4fe3ff', 0.22); add(attackable, '#ff4040', 0.45);
   }
-  showPath(path: Hex[] | null, body: string) {
-    for (const o of [...this.overlay.children]) if (o.userData.path) this.overlay.remove(o);
+
+  // ---- movement path indicators: a glowing ribbon with travelling chevrons, turn numbers and a beacon at the goal
+  private pathAnims: { curve: THREE.CatmullRomCurve3; chevrons: THREE.Object3D[]; tag: 'path' | 'orders' }[] = [];
+  private pathLabels: { el: HTMLElement; pos: THREE.Vector3; tag: string }[] = [];
+  private ordersSig = '';
+  private drawRoute(path: Hex[], body: string, marks: { i: number; turn: number }[], tag: 'path' | 'orders', stops: number[] = []) {
+    const lift = new THREE.Vector3(0, 0.16, 0);
+    const pts = path.map(h => this.hexPos(body, h).add(lift));
+    const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.3);
+    const main = tag === 'path' ? '#ffd166' : '#5fe0ff';
+    const g = new THREE.Group(); g.userData[tag] = true;
+    const tube = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(8, pts.length * 10), tag === 'path' ? 0.055 : 0.04, 6, false),
+      mat(main, { emissive: main, glow: tag === 'path' ? 1.6 : 1.1, opacity: tag === 'path' ? 0.95 : 0.7 }));
+    const under = new THREE.Mesh(new THREE.TubeGeometry(curve, Math.max(8, pts.length * 10), 0.12, 6, false), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.35, depthWrite: false }));
+    under.position.y = -0.05;
+    g.add(under, tube);
+    // chevrons that travel along the path
+    const chevGeo = new THREE.ConeGeometry(0.11, 0.26, 3); chevGeo.rotateZ(-Math.PI / 2);
+    const chevrons: THREE.Object3D[] = [];
+    const n = Math.max(2, Math.round(curve.getLength() * 1.2));
+    for (let i = 0; i < n; i++) { const c = new THREE.Mesh(chevGeo, mat('#ffffff', { emissive: main, glow: 2.4 })); c.userData.k = i / n; g.add(c); chevrons.push(c); }
+    // goal beacon: pulsing ring + light column
+    const end = pts[pts.length - 1].clone().sub(lift);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.55, 0.05, 6, 32), mat(main, { emissive: main, glow: 2.2 }));
+    ring.rotation.x = Math.PI / 2; ring.position.copy(end).add(new THREE.Vector3(0, 0.08, 0)); ring.userData.pulse = { speed: 1.4 };
+    const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.12, 1.6, 8, 1, true), new THREE.MeshBasicMaterial({ color: main, transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+    beam.position.copy(end).add(new THREE.Vector3(0, 0.85, 0));
+    const disc = new THREE.Mesh(new THREE.CircleGeometry(0.5, 6), new THREE.MeshBasicMaterial({ color: main, transparent: true, opacity: 0.25, depthWrite: false }));
+    disc.rotation.x = -Math.PI / 2; disc.rotation.z = Math.PI / 6; disc.position.copy(end).add(new THREE.Vector3(0, 0.05, 0));
+    g.add(ring, beam, disc);
+    // waypoint pins
+    for (const i of stops.slice(0, -1)) {
+      const pin = new THREE.Mesh(new THREE.OctahedronGeometry(0.14), mat(main, { emissive: main, glow: 2 }));
+      pin.position.copy(pts[i]).add(new THREE.Vector3(0, 0.35, 0)); pin.userData.spin = { speed: 2, axis: 'y' };
+      g.add(pin);
+    }
+    this.overlay.add(g);
+    this.pathAnims.push({ curve, chevrons, tag });
+    this.animScan = 0;
+    // turn numbers where each turn's movement ends (Civ-style)
+    for (const m of marks) {
+      if (m.i <= 0 || m.i >= pts.length) continue;
+      const el = document.createElement('div');
+      el.className = `lbl turnmark ${tag}`; el.textContent = String(m.turn);
+      this.labelsEl.appendChild(el);
+      const entry = { el, pos: pts[m.i].clone().add(new THREE.Vector3(0, 0.45, 0)), tag };
+      this.pathLabels.push(entry); this.labels.push(entry);
+    }
+  }
+  private clearRoute(tag: 'path' | 'orders') {
+    for (const o of [...this.overlay.children]) if (o.userData[tag]) this.overlay.remove(o);
+    this.pathAnims = this.pathAnims.filter(p => p.tag !== tag);
+    for (const l of this.pathLabels.filter(x => x.tag === tag)) { l.el.remove(); this.labels = this.labels.filter(x => x !== l); }
+    this.pathLabels = this.pathLabels.filter(x => x.tag !== tag);
+  }
+  private pathSig = '';
+  showPath(path: Hex[] | null, body: string, marks: { i: number; turn: number }[] = []) {
+    const sig = path ? body + JSON.stringify(path) + JSON.stringify(marks) : '';
+    if (sig === this.pathSig) return;
+    this.pathSig = sig;
+    this.clearRoute('path');
     if (!path || path.length < 2 || this.view.kind !== 'surface') return;
-    const pts = path.map(h => this.hexPos(body, h).add(new THREE.Vector3(0, 0.12, 0)));
-    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#ffd166' }));
-    line.userData.path = true; this.overlay.add(line);
+    this.drawRoute(path, body, marks, 'path');
+  }
+  /** The selected unit's standing orders (dest + queued waypoints). */
+  showOrders(path: Hex[] | null, body: string, marks: { i: number; turn: number }[], stops: number[]) {
+    const sig = path ? body + JSON.stringify(path) + JSON.stringify(marks) : '';
+    if (sig === this.ordersSig) return;
+    this.ordersSig = sig;
+    this.clearRoute('orders');
+    if (!path || path.length < 2 || this.view.kind !== 'surface') return;
+    this.drawRoute(path, body, marks, 'orders', stops);
   }
   showPlacement(hexes: Hex[], body: string) {
-    this.clearGroup(this.overlay);
+    this.clearGroup(this.overlay); this.reachSig = ''; this.pathSig = ''; this.ordersSig = ''; this.clearRoute('path'); this.clearRoute('orders');
     const geo = new THREE.CylinderGeometry(0.85, 0.85, 0.05, 6);
     if (!hexes.length) return;
     const im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: '#8fd16a', transparent: true, opacity: 0.45, depthWrite: false }), hexes.length);
@@ -774,6 +1023,42 @@ export class Engine {
     this.ingestEvents();
     for (const p of [...this.pendingSegs]) { const uv = this.unitVis.get(p.unit); if (uv) { uv.segs.push(p.seg); this.pendingSegs.splice(this.pendingSegs.indexOf(p), 1); } }
     if (this.pendingSegs.length > 200) this.pendingSegs = [];
+  }
+
+  /** Walk cycles, idle sway, attack lunges and hit recoil for a unit on the surface. */
+  private unitMotion(uv: UnitVis, t: number, dt: number) {
+    const mv = uv.moving;
+    // attack lunge (along the unit's facing, which was turned toward the target) and hit recoil, in local space
+    let ox = 0, oz = 0;
+    if (uv.lunge) {
+      uv.lunge.t += dt;
+      const k = uv.lunge.t / 0.45;
+      if (k >= 1) uv.lunge = undefined;
+      else ox += Math.sin(k * Math.PI) * uv.lunge.dist / Math.max(0.1, uv.obj.scale.x);
+    }
+    if (uv.shake && uv.shake > 0) {
+      uv.shake -= dt;
+      const a = Math.max(0, uv.shake) * 0.3;
+      ox += (Math.random() - 0.5) * a - a * 0.3; oz += (Math.random() - 0.5) * a;
+    }
+    for (const h of uv.models) {
+      const ph = t + (h.userData.phase ?? 0);
+      const base = (h.userData.base ??= { x: h.position.x, z: h.position.z }) as { x: number; z: number };
+      h.position.x = base.x + ox; h.position.z = base.z + oz;
+      if (uv.cat === 'infantry') {
+        h.position.y = Math.abs(Math.sin(ph * 9)) * 0.045 * mv + Math.sin(ph * 1.8) * 0.004 * (1 - mv);
+        h.rotation.z = -0.12 * mv + Math.sin(ph * 9) * 0.04 * mv;       // lean into the march
+        h.rotation.x = Math.sin(ph * 4.5) * 0.05 * mv;
+        h.scale.y = 1 + Math.sin(ph * 2) * 0.012 * (1 - mv);           // breathing at rest
+      } else if (uv.cat === 'land') {
+        h.position.y = Math.abs(Math.sin(ph * 16)) * 0.012 * mv;
+        h.rotation.z = -0.05 * mv + Math.sin(ph * 11) * 0.015 * mv;     // nose lifts under power, chassis judders
+        h.rotation.x = Math.sin(ph * 7) * 0.02 * mv;
+      } else if (uv.cat === 'water') {
+        h.rotation.x = Math.sin(ph * 1.6) * 0.06;                       // rolls on the swell
+        h.rotation.z = Math.sin(ph * 1.1) * 0.03 - 0.06 * mv;
+      }
+    }
   }
 
   /** Drive the userData animation hooks set by models.ts (spin, blink, bob, pulse, rock, smoke). */
@@ -829,7 +1114,7 @@ export class Engine {
     // phase playback
     while (this.phase < this.maxPhase) {
       const next = this.phase + 1;
-      const active = [...this.unitVis.values()].some(uv => uv.segs.some(sg => sg.phase <= next));
+      const active = [...this.unitVis.values()].some(uv => uv.dying === undefined && uv.segs.some(sg => sg.phase <= next));
       const fx = this.fxQueue.filter(f => f.phase <= next);
       if (!active && !fx.length && this.phaseTimer === 0) { this.phase = next; if (this.phase >= this.maxPhase) this.onPhase(null); continue; }
       if (this.phaseTimer === 0) {
@@ -839,32 +1124,47 @@ export class Engine {
         if (active || fx.length) this.onPhase(owner);
       }
       this.phaseTimer += dt;
-      if ((!active && this.phaseTimer > (fx.length ? 0.6 : 0)) || this.phaseTimer > 6) { this.phase = next; this.phaseTimer = 0; if (this.phase >= this.maxPhase) this.onPhase(null); }
+      if ((!active && this.phaseTimer > (fx.length ? 1.1 : 0)) || this.phaseTimer > 16) { this.phase = next; this.phaseTimer = 0; if (this.phase >= this.maxPhase) this.onPhase(null); }
       break;
     }
+    // the player's own attacks play immediately
+    const now = this.fxQueue.filter(f => f.phase <= this.phase);
+    if (now.length) { for (const f of now) this.spawnBattleFx(f.e); this.fxQueue = this.fxQueue.filter(f => f.phase > this.phase); }
     for (const [id, uv] of this.unitVis) {
       if (uv.dying !== undefined) {
+        uv.segs = [];
         uv.dying += dt;
         uv.obj.scale.multiplyScalar(0.94);
         if (uv.dying > 0.8) { this.unitLayer.remove(uv.obj); this.unitVis.delete(id); }
         continue;
       }
       const seg = uv.segs[0];
+      let moving = false;
       if (seg && seg.phase <= this.phase + 1 && (seg.phase <= this.phase || this.phase < this.maxPhase)) {
-        uv.t += dt * 5;
+        // one hex every ~0.45 s, eased within each step so troops accelerate and settle
+        uv.t += dt * (uv.cat === 'infantry' ? 2.0 : 2.6);
         const i = Math.floor(uv.t);
         if (i >= seg.pts.length - 1) { uv.segs.shift(); uv.t = 0; uv.obj.position.copy(seg.pts[seg.pts.length - 1]); }
         else {
           const a = seg.pts[i], b = seg.pts[i + 1];
-          uv.obj.position.lerpVectors(a, b, uv.t - i);
-          uv.obj.rotation.y = Math.atan2(-(b.z - a.z), b.x - a.x);
+          const f = uv.t - i, e = f * f * (3 - 2 * f);
+          uv.obj.position.lerpVectors(a, b, i === 0 || i === seg.pts.length - 2 ? e : f);
+          uv.yaw = Math.atan2(-(b.z - a.z), b.x - a.x);
+          moving = true;
         }
       } else if (seg) {
         uv.obj.position.copy(seg.pts[0]);
       } else {
-        uv.obj.position.lerp(uv.pos, Math.min(1, dt * 6));
+        uv.obj.position.lerp(uv.pos, Math.min(1, dt * 4));
+        if (uv.obj.position.distanceToSquared(uv.pos) > 0.01) moving = true;
       }
-      if (this.view.kind !== 'surface') uv.obj.rotation.y += dt * 0.3;
+      uv.moving += ((moving ? 1 : 0) - uv.moving) * Math.min(1, dt * 8);
+      if (this.view.kind === 'surface') {
+        // turn smoothly toward the heading
+        let dy = uv.yaw - uv.obj.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+        uv.obj.rotation.y += dy * Math.min(1, dt * 7);
+        this.unitMotion(uv, t, dt);
+      } else uv.obj.rotation.y += dt * 0.3;
       const sel = this.selectedUnit === id;
       const ring = uv.obj.userData.ring as THREE.Mesh | undefined;
       if (sel && !ring) {
@@ -884,7 +1184,16 @@ export class Engine {
       m.rotation.y = Math.atan2(-(B.z - A.z), B.x - A.x);
     }
     this.animate(dt, t);
+    this.anims = this.anims.filter(a => a(dt));
+    for (const pa of this.pathAnims) for (const c of pa.chevrons) {
+      const k = (c.userData.k + t * (pa.tag === 'path' ? 0.35 : 0.2) / Math.max(1, pa.curve.getLength() * 0.25)) % 1;
+      c.position.copy(pa.curve.getPointAt(k));
+      const tan = pa.curve.getTangentAt(k);
+      c.rotation.set(0, Math.atan2(-tan.z, tan.x), 0);
+      const sc = Math.min(1, k * 8, (1 - k) * 8); c.scale.setScalar(Math.max(0.01, sc));
+    }
     for (const sp of [...this.fx.children]) {
+      if (sp.userData.life === undefined) continue;
       sp.userData.life += dt;
       const l = sp.userData.life;
       sp.scale.setScalar(0.5 + l * 3);

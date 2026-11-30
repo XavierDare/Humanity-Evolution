@@ -3,8 +3,10 @@
 import { newGame, endTurn, startResearch, researchable, OBJECTIVES, hqOf, totalPop } from '../src/sim/turn';
 import { uni, unitById, isHostile, type GameState, type Settlement, type Unit } from '../src/sim/state';
 import { spaceAttack, moveUnitTo, attackHex, foundSettlement, canFoundAt, pathTo, orderTransit, orderJump, reachableHexes } from '../src/sim/units';
-import { placeBuilding, validHexes, enqueueUnit, canTrain, foundStation, canFoundStation } from '../src/sim/economy';
-import { createRoute, idleEscorts, idleUnits, reassignConvoy, routeKind } from '../src/sim/logistics';
+import { placeBuilding, validHexes, enqueueUnit, canTrain, foundStation, canFoundStation, improvementSpots, startImprovement, engineerBusy } from '../src/sim/economy';
+import { createRoute, reassignConvoy, routeKind, convoyCost } from '../src/sim/logistics';
+import { canAfford } from '../src/sim/state';
+import { queueMove } from '../src/sim/units';
 import { sendEnvoy, signAccord } from '../src/sim/diplomacy';
 import { isExplored } from '../src/sim/fog';
 import { BUILDING_MAP } from '../src/data/buildings';
@@ -32,11 +34,30 @@ const tile = (h: Hex) => tileAt(surf, h.c, h.r);
 function build(st: Settlement, id: string, n = 1, prefer?: (h: Hex) => number) {
   const have = st.buildings.filter(b => b.type === id).length;
   if (have >= n) return;
-  const spots = validHexes(s, st, BUILDING_MAP[id]);
-  if (st.orbital) { placeBuilding(s, st, id, 0, 0); return; }
+  const def = BUILDING_MAP[id];
+  if (st.orbital || (def.kind ?? 'city') === 'city') { placeBuilding(s, st, id, st.c, st.r); return; }
+  if (def.kind === 'improvement') { improve(st, id, prefer); return; }
+  const spots = validHexes(s, st, def);
   if (!spots.length) return;
   if (prefer) spots.sort((a, b) => prefer(b) - prefer(a));
   placeBuilding(s, st, id, spots[0].c, spots[0].r);
+}
+/** Send an idle engineer to build an improvement in this settlement's footprint. */
+function improve(st: Settlement, id: string, prefer?: (h: Hex) => number) {
+  const spots = improvementSpots(s, st, BUILDING_MAP[id]);
+  if (!spots.length) return;
+  if (prefer) spots.sort((a, b) => prefer(b) - prefer(a));
+  const crew = units('engineer').filter(u => u.loc.k === 'surf' && u.loc.body === st.body && !engineerBusy(s, u) && !(u as any).job);
+  if (!crew.length) { train(st, 'engineer', units('engineer').length + 1); return; }
+  const e = crew.sort((a, b) => hexDist(a.loc as Hex, spots[0]) - hexDist(b.loc as Hex, spots[0]))[0];
+  (e as any).job = { id, c: spots[0].c, r: spots[0].r };
+}
+function runEngineers() {
+  for (const e of units('engineer')) {
+    const j = (e as any).job; if (!j || e.loc.k !== 'surf') continue;
+    if (e.loc.c === j.c && e.loc.r === j.r) { if (startImprovement(s, e, j.id) && !engineerBusy(s, e)) (e as any).job = null; else if (engineerBusy(s, e)) (e as any).job = null; }
+    else if (queueMove(s, e, { c: j.c, r: j.r })) (e as any).job = null;
+  }
 }
 function train(st: Settlement, id: string, want: number) {
   const have = units(id).reduce((a, u) => a + u.count, 0) + s.settlements.reduce((a, x) => a + x.queue.filter(q => q.unit === id).length, 0);
@@ -128,7 +149,7 @@ for (let t = 0; t < TURNS && !s.victory && !s.defeat; t++) {
   build(C, 'depot', 1); build(C, 'xenolab', 1); build(C, 'fabricator', 1); build(C, 'rare_ext', 1); build(C, 'recycler', 2);
   build(C, 'fission', 1); build(C, 'lab', 3); build(C, 'turret', 1); build(C, 'smelter', 1); build(C, 'hab', 4); build(C, 'xenolab', 2);
   build(C, 'fabricator', 2); build(C, 'launch', 1); build(C, 'refinery', 1); build(C, 'derrick', 1); build(C, 'fission', 2); build(C, 'solar', 4);
-  train(C, 'marines', s.turn > 30 ? 5 : 3); train(C, 'guntruck', s.turn > 40 ? 4 : 2); train(C, 'hauler', s.turn > 60 ? 8 : 4); train(C, 'recon', 2);
+  train(C, 'marines', s.turn > 30 ? 5 : 3); train(C, 'guntruck', s.turn > 40 ? 4 : 2); train(C, 'recon', 2); train(C, 'engineer', s.turn > 40 ? 3 : 2);
   if (mine().filter(x => !x.orbital && x.body === 'sol:terra').length < (s.turn > 80 ? 5 : 4) && s.turn > 10) train(C, 'settler', 1);
   if (s.turn > 60) train(C, 'tank', 3);
 
@@ -140,7 +161,7 @@ for (let t = 0; t < TURNS && !s.victory && !s.defeat; t++) {
   }
   // --- units
   for (const u of units()) {
-    if (u.route != null || u.escortOf != null) continue;
+    if (u.route != null || u.type === 'engineer') continue;
     const d = UNIT_MAP[u.type];
     if (u.loc.k === 'surf' && (d.role === 'scout')) scout(u);
     else if (u.loc.k === 'surf' && d.role === 'combat') {
@@ -162,20 +183,19 @@ for (let t = 0; t < TURNS && !s.victory && !s.defeat; t++) {
       else if (moveUnitTo(s, u, site)) (u as any).target = null;
     }
   }
+  runEngineers();
   // --- routes from HQ to outposts (bring back salvage/ore/rare/exotics, send supplies)
   for (const st of mine().filter(x => !x.orbital && x.body === 'sol:terra' && x.id !== C.id)) {
     const existing = s.routes.find(r => r.to === st.id);
-    const free = idleUnits(s, 'hauler', C, 'ground').reduce((a, u) => a + u.count, 0);
-    if (existing) { if (existing.convoy == null && free >= 1) reassignConvoy(s, existing, 1); continue; }
-    if (free < 1) continue;
-    const esc = idleEscorts(s, C, 'ground').filter(u => u.type === 'guntruck').slice(0, 1).map(u => u.id);
-    createRoute(s, C.id, st.id, { transport: 'hauler', n: Math.min(2, free), escorts: esc,
+    if (existing) continue; // lost convoys are rebuilt by the origin automatically
+    if (!canAfford(C.stock, convoyCost('hauler', 2))) continue;
+    createRoute(s, C.id, st.id, { transport: 'hauler', n: 2,
       out: [{ res: 'food', target: 60, reserve: 80 }, { res: 'water', target: 60, reserve: 80 }, { res: 'scrap', target: 80, reserve: 60 }, { res: 'alloys', target: 80, reserve: 60 }, { res: 'colonists', target: 10, reserve: 14 }],
       back: [{ res: 'salvage', target: 400, reserve: 0 }, { res: 'exotics', target: 200, reserve: 0 }, { res: 'ore', target: 300, reserve: 0 }, { res: 'rare', target: 200, reserve: 0 }, { res: 'fuel', target: 200, reserve: 0 }, { res: 'alloys', target: 400, reserve: 40 }] });
   }
   // --- space programme
   if (s.research.done.includes('p_thrusters')) {
-    train(C, 'probe', 2); train(C, 'lifter', 4); train(C, 'corvette', 4);
+    train(C, 'probe', 2); train(C, 'corvette', 4);
     for (const cv of units('corvette')) if (cv.loc.k === 'orbit') { const foe = s.units.find(o => o.loc.k === 'orbit' && (o.loc as any).body === (cv.loc as any).body && isHostile(s, 'player', o.owner)); if (foe) { cv.acted = false; spaceAttack(s, cv, foe); } }
     for (const p of units('probe')) if (p.loc.k === 'orbit' && s.surveyed.includes(p.loc.body)) {
       const next = ['sol:luna', 'sol:mars', 'sol:venus', 'sol:mercury', 'sol:ceres', 'sol:europa', 'sol:ganymede', 'sol:titan'].find(b => !s.surveyed.includes(b) && !units('probe').some(o => (o.loc as any).to === b || (o.loc as any).body === b));
@@ -186,9 +206,9 @@ for (let t = 0; t < TURNS && !s.victory && !s.defeat; t++) {
   const haven = mine().find(x => x.orbital);
   if (haven) {
     build(haven, 'turret', 2); build(haven, 'ring', 1); build(haven, 'orbitalyard', 1); build(haven, 'foldyard', 1); build(haven, 'lab', 2); build(haven, 'hydro', 2); build(haven, 'reclaimer', 1);
-    if (!s.routes.some(r => r.to === haven.id) && idleUnits(s, 'lifter', C, 'lift').length) {
+    if (!s.routes.some(r => r.to === haven.id) && canAfford(C.stock, convoyCost('lifter', 1))) {
       createRoute(s, C.id, haven.id, { transport: 'lifter', n: 1, escorts: [], out: [{ res: 'food', target: 120, reserve: 100 }, { res: 'water', target: 150, reserve: 100 }, { res: 'colonists', target: 20, reserve: 12 }, { res: 'alloys', target: 400, reserve: 100 }, { res: 'components', target: 200, reserve: 40 }, { res: 'exotics', target: 60, reserve: 0 }], back: [] });
-    } else { const r = s.routes.find(x => x.to === haven.id); if (r && idleUnits(s, 'lifter', C, 'lift').length) reassignConvoy(s, r, 1); }
+    }
     if (s.research.done.includes('c_hab')) train(C, 'lander', mine().some(x => x.body === 'sol:luna') ? 0 : 1);
     for (const l of units('lander')) if (l.loc.k === 'orbit') {
       if (l.loc.body !== 'sol:luna') orderTransit(s, l, 'sol:luna');

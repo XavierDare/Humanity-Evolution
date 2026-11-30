@@ -36,7 +36,7 @@ export const FACTIONS: FactionDef[] = [
   { id: 'drenn', name: 'Drenn Brood', species: 'Insectoid swarm', system: 'cinder', starfaring: true, temperament: 'aggressive',
     defense: 1600, baseRelation: -40, wants: ['food'], offers: ['ore', 'rare'], color: '#c0ff40',
     desc: 'An expanding brood that sees other life as biomass. Can be bargained with, if you feed it.',
-    tech: { id: 'f_drenn', name: 'Bio-Adaptive Hulls', desc: '+50% hull, -30% escort losses.', mods: { hullMult: 0.5, escortLossMult: -0.3 } } },
+    tech: { id: 'f_drenn', name: 'Bio-Adaptive Hulls', desc: '+50% hull, convoys take 30% less damage.', mods: { hullMult: 0.5, escortLossMult: -0.3 } } },
   { id: 'aelith', name: 'Aelith Remnant', species: 'Fading energy-beings', system: 'halcyon', starfaring: true, temperament: 'neutral',
     defense: 2000, baseRelation: 0, wants: ['rare', 'components'], offers: ['exotics'], color: '#e0b0ff',
     desc: 'The last of a precursor-era civilization, slowly dissipating. They mourn more than they act.',

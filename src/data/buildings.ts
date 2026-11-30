@@ -10,6 +10,23 @@ export interface BuildingDef {
   turns: number;
   /** surface = placed on a hex in a settlement's footprint; orbital = a station module */
   where: 'surface' | 'orbital' | 'both';
+  /**
+   * city: part of the settlement itself (no hex to choose).
+   * improvement: built on a tile by an Engineer crew; the settlement whose footprint holds it works it.
+   * special: defensive works and wonders, placed on a chosen hex in the footprint.
+   */
+  kind?: 'city' | 'improvement' | 'special';
+  /** improvement that may be built anywhere on a world where we have a settlement (roads) */
+  anywhere?: boolean;
+  /** one per empire */
+  wonder?: boolean;
+  /** turret reach in hexes and damage per shot */
+  range?: number;
+  dmg?: number;
+  /** hostile ground units cannot enter this hex */
+  wall?: boolean;
+  /** movement cost multiplier on this hex */
+  moveMult?: number;
   needFeature?: Feature[];
   needTerrain?: Terrain[];
   coastal?: boolean;
@@ -47,23 +64,23 @@ export const BUILDINGS: BuildingDef[] = [
   // --------------- survival
   { id: 'hab', name: 'Hab Block', desc: 'Shielded housing for 8k people.', cost: { scrap: 35, alloys: 10 }, turns: 2, where: 'both',
     workers: 0, energy: -1, housing: 8, model: 'hab' },
-  { id: 'hydro', name: 'Hydroponics Farm', desc: 'Sealed grow-domes. Doubled on fertile soil.', cost: { scrap: 25, alloys: 5 }, turns: 2, where: 'both',
-    workers: 1, energy: -2, inputs: { water: 2 }, outputs: { food: 12 }, featureBonus: { flora: 2 }, model: 'farm' },
-  { id: 'reclaimer', name: 'Water Reclaimer', desc: 'Purifies water. Much better on an aquifer or ice.', cost: { scrap: 20 }, turns: 1, where: 'both',
-    workers: 1, energy: -1, outputs: { water: 10 }, featureBonus: { aquifer: 2.5 }, model: 'reclaimer' },
+  { id: 'hydro', name: 'Hydroponics Farm', desc: 'Sealed grow-domes inside the settlement.', cost: { scrap: 25, alloys: 5 }, turns: 2, where: 'both',
+    workers: 1, energy: -2, inputs: { water: 2 }, outputs: { food: 12 }, model: 'farm' },
+  { id: 'reclaimer', name: 'Water Reclaimer', desc: 'Purifies and recycles water.', cost: { scrap: 20 }, turns: 1, where: 'both',
+    workers: 1, energy: -1, outputs: { water: 10 }, model: 'reclaimer' },
 
   // --------------- extraction (feature-bound)
-  { id: 'scavyard', name: 'Scavenger Yard', desc: 'Strips ruins and scrap fields. In city ruins it also turns up fragments of alien debris (salvage).', cost: { scrap: 10 }, turns: 1, where: 'surface',
+  { id: 'scavyard', kind: 'improvement', name: 'Scavenger Yard', desc: 'Strips ruins and scrap fields. In city ruins it also turns up fragments of alien debris (salvage).', cost: { scrap: 10 }, turns: 1, where: 'surface',
     needFeature: ['scrap'], needTerrain: ['ruins'], workers: 2, energy: 0, outputs: { scrap: 12 }, featureBonus: { scrap: 1.5 }, model: 'scavyard' },
-  { id: 'mine', name: 'Strip Mine', desc: 'Excavates an ore seam.', cost: { scrap: 30, alloys: 10 }, turns: 2, where: 'surface',
+  { id: 'mine', kind: 'improvement', name: 'Strip Mine', desc: 'Excavates an ore seam.', cost: { scrap: 30, alloys: 10 }, turns: 2, where: 'surface',
     needFeature: ['ore'], workers: 2, energy: -2, outputs: { ore: 12 }, model: 'mine' },
-  { id: 'rare_ext', name: 'Rare Earth Extractor', desc: 'Leaches lanthanides.', cost: { scrap: 30, alloys: 20 }, turns: 2, where: 'surface',
+  { id: 'rare_ext', kind: 'improvement', name: 'Rare Earth Extractor', desc: 'Leaches lanthanides.', cost: { scrap: 30, alloys: 20 }, turns: 2, where: 'surface',
     needFeature: ['rare'], workers: 2, energy: -3, outputs: { rare: 5 }, model: 'extractor' },
-  { id: 'salvageyard', name: 'Salvage Yard', desc: 'Cuts apart alien wreckage. Once drive cores are understood it also recovers traces of exotic matter (much more on the Mothership anomaly).', cost: { scrap: 25, alloys: 5 }, turns: 2, where: 'surface',
+  { id: 'salvageyard', kind: 'improvement', name: 'Salvage Yard', desc: 'Cuts apart alien wreckage. Once drive cores are understood it also recovers traces of exotic matter (much more on the Mothership anomaly).', cost: { scrap: 25, alloys: 5 }, turns: 2, where: 'surface',
     needFeature: ['salvage', 'exotic'], workers: 2, energy: -1, outputs: { salvage: 5 }, model: 'salvageyard' },
-  { id: 'derrick', name: 'Fuel Derrick', desc: 'Pumps fuel from a deposit.', cost: { scrap: 30, alloys: 10 }, turns: 2, where: 'surface',
+  { id: 'derrick', kind: 'improvement', name: 'Fuel Derrick', desc: 'Pumps fuel from a deposit.', cost: { scrap: 30, alloys: 10 }, turns: 2, where: 'surface',
     needFeature: ['fuel'], workers: 2, energy: -2, outputs: { fuel: 6 }, model: 'derrick' },
-  { id: 'exotictap', name: 'Exotic Matter Tap', desc: 'Siphons exotic particles from an anomaly.', cost: { alloys: 80, components: 40, rare: 20 }, turns: 4, where: 'surface',
+  { id: 'exotictap', kind: 'improvement', name: 'Exotic Matter Tap', desc: 'Siphons exotic particles from an anomaly.', cost: { alloys: 80, components: 40, rare: 20 }, turns: 4, where: 'surface',
     needFeature: ['exotic'], tech: 'e_exotic', workers: 2, energy: -10, outputs: { exotics: 3 }, model: 'exotictap' },
 
   // --------------- refining
@@ -79,7 +96,7 @@ export const BUILDINGS: BuildingDef[] = [
   // --------------- power
   { id: 'solar', name: 'Solar Array', desc: 'Output depends on distance from the star.', cost: { scrap: 15, alloys: 5 }, turns: 1, where: 'both',
     workers: 0, energy: 5, solar: true, model: 'solar' },
-  { id: 'geothermal', name: 'Geothermal Plant', desc: 'Taps a vent for steady power.', cost: { scrap: 30, alloys: 10 }, turns: 2, where: 'surface',
+  { id: 'geothermal', kind: 'improvement', name: 'Geothermal Plant', desc: 'Taps a vent for steady power.', cost: { scrap: 30, alloys: 10 }, turns: 2, where: 'surface',
     needFeature: ['geo'], workers: 1, energy: 14, model: 'geothermal' },
   { id: 'fission', name: 'Fission Plant', desc: 'Restored pre-war reactor.', cost: { scrap: 30, alloys: 50 }, turns: 3, where: 'both',
     tech: 'e_fission', workers: 1, energy: 18, model: 'reactor' },
@@ -109,13 +126,34 @@ export const BUILDINGS: BuildingDef[] = [
   { id: 'navaldock', name: 'Naval Dock', desc: 'Builds boats and barges. Must be on the coast.', cost: { scrap: 40, alloys: 25 }, turns: 3, where: 'surface',
     coastal: true, tech: 's_naval', workers: 2, energy: -2, facility: 'naval', max: 1, model: 'navaldock' },
   { id: 'launch', name: 'Launch Complex', desc: 'Pads and gantries: builds probes, lifters, landers and corvettes; lifters land here.', cost: { alloys: 120, components: 25, fuel: 20 }, turns: 5, where: 'surface',
-    needTerrain: ['plains', 'ash', 'desert', 'glass', 'rock', 'tundra', 'grass', 'crater'], tech: 'p_thrusters', workers: 3, energy: -5, docks: 2, facility: 'launch', max: 1, model: 'launch' },
-  { id: 'turret', name: 'Mass-Driver Battery', desc: 'Automated coilgun emplacement. Shoots hostiles within 2 hexes every turn.', cost: { scrap: 25, alloys: 20 }, turns: 2, where: 'both',
-    workers: 0, energy: -1, defense: 8, model: 'turret' },
-  { id: 'sensor', name: 'Sensor Tower', desc: 'Extends vision 5 hexes.', cost: { scrap: 20, alloys: 15 }, turns: 1, where: 'surface', workers: 0, energy: -1, sight: 5, max: 1, model: 'sensor' },
+    tech: 'p_thrusters', workers: 3, energy: -5, docks: 2, facility: 'launch', max: 1, model: 'launch' },
+  { id: 'turret', kind: 'special', name: 'Mass-Driver Battery', desc: 'Automated coilgun emplacement on a chosen hex. Shoots a hostile within 2 hexes every turn.', cost: { scrap: 25, alloys: 20 }, turns: 2, where: 'both',
+    workers: 0, energy: -1, defense: 8, range: 2, dmg: 3, model: 'turret' },
+  { id: 'sensor', kind: 'special', name: 'Sensor Tower', desc: 'Extends vision 5 hexes.', cost: { scrap: 20, alloys: 15 }, turns: 1, where: 'surface', workers: 0, energy: -1, sight: 5, max: 1, model: 'sensor' },
 
-  { id: 'terraformer', name: 'Atmospheric Terraformer', desc: 'Scrubber tower and seed bank. Five of them on Terra restore the planet (victory).',
+  { id: 'terraformer', kind: 'special', name: 'Atmospheric Terraformer', desc: 'Scrubber tower and seed bank. Five of them on Terra restore the planet (victory).',
     cost: { alloys: 400, components: 200, exotics: 20, food: 200 }, turns: 10, where: 'surface', tech: 's_restore', workers: 4, energy: -20, model: 'terraformer' },
+
+  { id: 'fence', kind: 'special', name: 'Defensive Perimeter', desc: 'Razor-wire, tank traps and hardened revetments. Hostile ground units cannot enter the hex, and our units holding it fight 50% harder.',
+    cost: { scrap: 20 }, turns: 1, where: 'surface', workers: 0, energy: 0, defense: 2, wall: true, model: 'fence' },
+  { id: 'missile', kind: 'special', name: 'Missile Battery', desc: 'Long-range guided missiles. Strikes a hostile within 3 hexes every turn for heavy damage.',
+    cost: { alloys: 40, components: 15 }, turns: 3, where: 'surface', tech: 'w_md2', workers: 1, energy: -2, defense: 12, range: 3, dmg: 5, model: 'missile' },
+
+  // --------------- wonders (one per empire)
+  { id: 'archive', kind: 'special', wonder: true, name: 'Deep Archive', desc: 'Wonder. A vault holding everything humanity still knows, cross-indexed with alien data. +25 research.',
+    cost: { alloys: 200, components: 60, salvage: 40 }, turns: 8, where: 'surface', tech: 'x_analysis', workers: 3, energy: -6, research: 25, max: 1, model: 'archive' },
+  { id: 'monument', kind: 'special', wonder: true, name: 'Memorial of the Fallen', desc: 'Wonder. A spire of fused glass carrying the names of the dead. People gather to it: +12 housing, +6 defense.',
+    cost: { alloys: 150, scrap: 150, food: 60 }, turns: 6, where: 'surface', tech: 's_medical', workers: 1, energy: -1, housing: 12, defense: 6, max: 1, model: 'monument' },
+
+  // --------------- tile improvements built by Engineers
+  { id: 'well', kind: 'improvement', name: 'Deep Well', desc: 'Bores into an aquifer for clean water.', cost: { scrap: 20, alloys: 5 }, turns: 2, where: 'surface',
+    needFeature: ['aquifer'], tech: 's_purify', workers: 1, energy: -1, outputs: { water: 16 }, model: 'well' },
+  { id: 'grove', kind: 'improvement', name: 'Xeno-Orchard', desc: 'Tames wild alien flora into an edible harvest.', cost: { scrap: 15 }, turns: 2, where: 'surface',
+    needFeature: ['flora'], tech: 's_hydro', workers: 1, energy: 0, outputs: { food: 14 }, model: 'grove' },
+  { id: 'solarfield', kind: 'improvement', name: 'Solar Field', desc: 'Rows of salvaged panels across open ground. Output depends on distance from the star.', cost: { scrap: 15, alloys: 10 }, turns: 2, where: 'surface',
+    needTerrain: ['plains', 'ash', 'desert', 'glass', 'rock', 'tundra', 'grass', 'crater'], tech: 'e_solar', workers: 0, energy: 7, solar: true, model: 'solarfield' },
+  { id: 'road', kind: 'improvement', anywhere: true, name: 'Road', desc: 'Graded and cleared road. Halves movement cost on this hex for everyone, convoys included.', cost: { scrap: 6 }, turns: 1, where: 'surface',
+    tech: 'l_convoy', workers: 0, energy: 0, moveMult: 0.5, model: 'road' },
 
   // --------------- orbital modules
   { id: 'ring', name: 'Habitat Ring', desc: 'Rotating ring for 40k people.', cost: { alloys: 300, components: 80, water: 100 }, turns: 6, where: 'orbital',
@@ -129,4 +167,7 @@ export const BUILDINGS: BuildingDef[] = [
 ];
 
 export const BUILDING_MAP: Record<string, BuildingDef> = Object.fromEntries(BUILDINGS.map(b => [b.id, b]));
+export const bkind = (id: string) => BUILDING_MAP[id]?.kind ?? 'city';
+/** Buildings that stand on their own hex (improvements and special works); everything else is inside the city. */
+export const onOwnHex = (id: string) => bkind(id) !== 'city';
 export const resList = (s: Stock) => Object.entries(s) as [Res, number][];

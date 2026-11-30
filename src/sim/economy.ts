@@ -1,12 +1,12 @@
 import type { Mods, Res, Stock } from '../data/types';
-import { BUILDING_MAP, type BuildingDef } from '../data/buildings';
+import { BUILDING_MAP, bkind, type BuildingDef } from '../data/buildings';
 import { UNIT_MAP } from '../data/units';
 import { TERRAIN } from '../world/terrain';
 import { getSurface, tileAt } from '../world/gen';
 import { hexDist, hexesInRange, neighbors, type Hex } from '../world/hex';
 import {
   add, canAfford, emptyStats, getMods, hasTech, log, pay, uni, unitsAt,
-  type GameState, type Owner, type Settlement,
+  type GameState, type Owner, type Settlement, type Unit,
 } from './state';
 import { spawnUnit, moveCost } from './units';
 import { isExplored, refreshExplored } from './fog';
@@ -58,6 +58,10 @@ export function settlementRadius(st: Settlement) {
 }
 
 export const maxModules = (st: Settlement) => 6 + Math.floor(st.pop / 5);
+/** City buildings share the settlement tile; how many fit grows with population. */
+export const cityCap = (st: Settlement) => 6 + Math.floor(st.pop / 2);
+export const cityUsed = (st: Settlement) => st.buildings.filter(b => bkind(b.type) === 'city' && BUILDING_MAP[b.type].buildable !== false).length;
+const wonderBuilt = (s: GameState, id: string) => s.settlements.some(x => x.owner === 'player' && x.buildings.some(b => b.type === id));
 
 export function solarFactor(s: GameState, body: string) {
   const U = uni(s);
@@ -75,6 +79,9 @@ function isCoastal(s: GameState, body: string, c: number, r: number) {
 export function canPlace(s: GameState, st: Settlement, def: BuildingDef, c: number, r: number): string | null {
   if (def.buildable === false) return 'Cannot be built';
   if (def.tech && !hasTech(s, def.tech)) return 'Requires research';
+  const kind = def.kind ?? 'city';
+  if (kind === 'improvement') return 'Built in the field by an Engineer crew';
+  if (def.wonder && wonderBuilt(s, def.id)) return 'Wonder already built';
   const nOf = st.buildings.filter(b => b.type === def.id).length;
   if (def.max && nOf >= def.max) return 'Limit reached';
   if (st.orbital) {
@@ -83,8 +90,14 @@ export function canPlace(s: GameState, st: Settlement, def: BuildingDef, c: numb
     return null;
   }
   if (def.where === 'orbital') return 'Station module';
+  if (kind === 'city') {
+    if (cityUsed(st) >= cityCap(st)) return 'No room left in the settlement: grow the population';
+    if (def.coastal && !isCoastal(s, st.body, st.c, st.r)) return 'The settlement must be next to water';
+    return null;
+  }
   if (hexDist(st, { c, r }) > st.radius) return 'Outside the settlement footprint';
-  if (st.buildings.some(b => b.c === c && b.r === r)) return 'Hex already built on';
+  if (c === st.c && r === st.r) return 'That is the settlement itself';
+  if (structureOnHex(s, st.body, c, r, true)) return 'Hex already built on';
   const tile = tileAt(getSurface(uni(s), st.body), c, r);
   const T = TERRAIN[tile.t];
   if (T.water) return 'Cannot build on water';
@@ -100,10 +113,82 @@ export function canPlace(s: GameState, st: Settlement, def: BuildingDef, c: numb
   return null;
 }
 
-/** Hexes in the footprint where `def` could be placed. */
+/** Hexes in the footprint where a special building could be placed. */
 export function validHexes(s: GameState, st: Settlement, def: BuildingDef): Hex[] {
   return footprint(s, st).filter(h => !canPlace(s, st, def, h.c, h.r));
 }
+
+/** Is there a structure on this hex (roads ignored unless asked)? */
+export function structureOnHex(s: GameState, body: string, c: number, r: number, ignoreRoads = false) {
+  return s.settlements.some(x => !x.orbital && x.body === body && x.buildings.some(b => b.c === c && b.r === r && bkind(b.type) !== 'city' && !(ignoreRoads && b.type === 'road')));
+}
+
+// ------------------------------------------------------------ tile improvements (Engineers)
+/** The player settlement that would own an improvement on this hex. */
+export function improvementOwner(s: GameState, def: BuildingDef, body: string, c: number, r: number): Settlement | undefined {
+  const mine = s.settlements.filter(x => x.owner === 'player' && !x.orbital && x.body === body);
+  const inside = mine.filter(x => hexDist(x, { c, r }) <= x.radius).sort((a, b) => hexDist(a, { c, r }) - hexDist(b, { c, r }))[0];
+  if (inside || !def.anywhere) return inside;
+  return mine.sort((a, b) => hexDist(a, { c, r }) - hexDist(b, { c, r }))[0];
+}
+
+export function improveSiteError(s: GameState, def: BuildingDef, body: string, c: number, r: number): string | null {
+  if (def.tech && !hasTech(s, def.tech)) return 'Requires research';
+  const st = improvementOwner(s, def, body, c, r);
+  if (!st) return def.anywhere ? 'We have no settlement on this world' : 'Must be inside one of our settlements\' footprint';
+  if (c === st.c && r === st.r) return 'That is the settlement itself';
+  if (s.settlements.some(x => !x.orbital && x.body === body && x.c === c && x.r === r)) return 'A settlement stands here';
+  if (def.id === 'road' ? s.settlements.some(x => x.body === body && x.buildings.some(b => b.type === 'road' && b.c === c && b.r === r)) : structureOnHex(s, body, c, r, true)) return 'Already improved';
+  const tile = tileAt(getSurface(uni(s), body), c, r);
+  const T = TERRAIN[tile.t];
+  if (T.water) return 'Cannot build on water';
+  if (!isFinite(T.cost)) return 'Impassable terrain';
+  if (tile.t === 'mountains' && !def.needFeature) return 'Too steep';
+  if (tile.f && s.cleared.includes(`${body}:${c}:${r}`) && def.needFeature?.includes(tile.f as any)) return 'Deposit exhausted';
+  if (def.needFeature || def.needTerrain) {
+    const featOk = def.needFeature?.includes(tile.f as any) ?? false;
+    const terrOk = def.needTerrain?.includes(tile.t) ?? false;
+    if (!featOk && !terrOk) return def.needFeature ? `Needs a ${def.needFeature.join(' or ')} deposit` : 'Needs open, flat ground';
+  }
+  if (unitsAt(s, body, c, r).some(u => u.owner !== 'player')) return 'Hex occupied';
+  return null;
+}
+
+/** Footprint hexes where an improvement could go (used at game start and by the city screen). */
+export function improvementSpots(s: GameState, st: Settlement, def: BuildingDef): Hex[] {
+  return footprint(s, st).filter(h => !improveSiteError(s, def, st.body, h.c, h.r) && improvementOwner(s, def, st.body, h.c, h.r)?.id === st.id);
+}
+
+export function canImprove(s: GameState, u: Unit, id: string): string | null {
+  const def = BUILDING_MAP[id];
+  if (!def || def.kind !== 'improvement') return 'Not an improvement';
+  if (UNIT_MAP[u.type].role !== 'worker') return 'Only Engineer crews build improvements';
+  if (u.loc.k !== 'surf') return 'Must be on a planet surface';
+  const err = improveSiteError(s, def, u.loc.body, u.loc.c, u.loc.r); if (err) return err;
+  const st = improvementOwner(s, def, u.loc.body, u.loc.c, u.loc.r)!;
+  if (!canAfford(st.stock, def.cost)) return `${st.name} lacks the materials`;
+  return null;
+}
+
+export function startImprovement(s: GameState, u: Unit, id: string): string | null {
+  const err = canImprove(s, u, id); if (err) return err;
+  const def = BUILDING_MAP[id];
+  const l = u.loc as Extract<Unit['loc'], { k: 'surf' }>;
+  const st = improvementOwner(s, def, l.body, l.c, l.r)!;
+  pay(st.stock, def.cost);
+  st.buildings.push({ type: id, c: l.c, r: l.r, left: Math.max(1, Math.ceil(def.turns / getMods(s).constructionMult)) });
+  u.dest = undefined; u.waypoints = undefined; u.auto = undefined; u.fortified = false; u.mp = 0;
+  return null;
+}
+
+/** An engineer standing on an unfinished improvement is busy building it. */
+export function engineerBusy(s: GameState, u: Unit) {
+  if (UNIT_MAP[u.type].role !== 'worker' || u.loc.k !== 'surf') return false;
+  const l = u.loc;
+  return s.settlements.some(x => x.body === l.body && x.buildings.some(b => b.left > 0 && b.c === l.c && b.r === l.r && bkind(b.type) === 'improvement'));
+}
+const engineerOn = (s: GameState, body: string, c: number, r: number) =>
+  s.units.some(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'worker' && u.loc.k === 'surf' && u.loc.body === body && u.loc.c === c && u.loc.r === r);
 
 export function placeBuilding(s: GameState, st: Settlement, id: string, c: number, r: number): string | null {
   const def = BUILDING_MAP[id];
@@ -111,6 +196,7 @@ export function placeBuilding(s: GameState, st: Settlement, id: string, c: numbe
   if (!canAfford(st.stock, def.cost)) return `${st.name} lacks the materials (ship them in)`;
   pay(st.stock, def.cost);
   if (st.orbital) { c = st.buildings.length; r = 0; }
+  else if ((def.kind ?? 'city') === 'city') { c = st.c; r = st.r; }
   st.buildings.push({ type: id, c, r, left: Math.max(1, Math.ceil(def.turns / getMods(s).constructionMult)) });
   return null;
 }
@@ -130,6 +216,8 @@ export function canTrain(s: GameState, st: Settlement, unitId: string): string |
   const u = UNIT_MAP[unitId];
   if (!u.human) return 'Not buildable';
   if (u.tech && !hasTech(s, u.tech)) return 'Requires research';
+  if (u.routeOnly) return 'Supply vehicles are bought by supply routes';
+  if (u.facility === 'none') return st.orbital ? 'Surface settlements only' : null;
   if (!hasFacility(st, u.facility)) return `Needs a ${({ barracks: 'Barracks', vehiclebay: 'Vehicle Bay', naval: 'Naval Dock', launch: 'Launch Complex', orbitalyard: 'Orbital Shipyard', foldyard: 'Fold Drive Yard' } as Record<string, string>)[u.facility] ?? u.facility}`;
   return null;
 }
@@ -230,6 +318,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
 
   // construction
   for (const b of st.buildings) if (b.left > 0) {
+    if (isPlayer && bkind(b.type) === 'improvement' && !engineerOn(s, st.body, b.c, b.r)) continue; // needs a crew on site
     b.left--;
     if (!b.left && isPlayer) log(s, `${st.name}: ${BUILDING_MAP[b.type].name} completed.`, 'good', st.orbital ? undefined : { body: st.body, c: b.c, r: b.r });
   }

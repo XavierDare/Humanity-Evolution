@@ -179,6 +179,19 @@ export function unitModel(key: string, color: string): THREE.Group {
       return at(g, x, 0, z, x);
     }));
 
+    case 'engineer': {
+      const worker = (x: number, z: number, tool: 'drill' | 'case') => {
+        const w = soldier(PAL.hazard, x, z, { rifle: false, pack: tool === 'drill' });
+        w.add(P(sph(), M.hazard(), [0, 0.39, 0], [0.12, 0.07, 0.12]));                                                   // hard hat
+        if (tool === 'drill') w.add(P(cyl(6), M.gun(), [0.09, 0.2, 0.05], [0.035, 0.18, 0.035], { r: [0, 0, -1.1] }), P(cone(6), M.steel(), [0.17, 0.16, 0.05], [0.03, 0.06, 0.03], { r: [0, 0, -Math.PI / 2] }));
+        else w.add(P(rbox(0.2), M.team(c), [0.02, 0.1, 0.09], [0.12, 0.08, 0.05]));
+        return w;
+      };
+      const g = G(worker(0.1, 0.05, 'drill'), worker(-0.1, -0.08, 'case'));
+      g.add(at(G(P(rbox(0.15), M.hazard(), [0, 0.04, 0], [0.12, 0.06, 0.08]), P(rbox(0.15), M.dark(), [0, 0.08, 0], [0.1, 0.02, 0.06])), -0.02, 0, 0.16));   // toolbox
+      return g;
+    }
+
     // ---------- land vehicles
     case 'rover': {
       const g = G(
@@ -549,6 +562,81 @@ export function buildingModel(key: string, accent: string): THREE.Group {
       ...[[0, 0, 1.5], [0.38, 0.2, 0.95], [-0.32, 0.25, 1.05], [0.1, -0.38, 0.85], [-0.38, -0.2, 0.75], [0.4, -0.2, 0.6]].map(([x, z, h], i) =>
         G(P(cone(6), mat(A, { metal: 0.5, rough: 0.35 }), [x, h / 2 + 0.1, z], [0.32 - i * 0.02, h, 0.32 - i * 0.02]), pulse(P(sph(8, 6), M.teamGlow(A, 3), [x, h + 0.1, z], 0.05 + (i === 0 ? 0.06 : 0)), 0.8 + i * 0.2))),
       spin(at(P(torus(0.04, 36), M.teamGlow(A, 2), [0, 0, 0], 1.1, { r: [H, 0, 0] }), 0, 0.5, 0), 0.3, 'z'));
+
+    // ---------- defenses
+    case 'fence': {
+      const g = G();
+      for (let i = 0; i < 6; i++) {
+        const a0 = i * Math.PI / 3 + Math.PI / 6, a1 = a0 + Math.PI / 3, R = 0.72;
+        const x0 = Math.cos(a0) * R, z0 = Math.sin(a0) * R, x1 = Math.cos(a1) * R, z1 = Math.sin(a1) * R;
+        const len = Math.hypot(x1 - x0, z1 - z0), ang = Math.atan2(-(z1 - z0), x1 - x0);
+        if (i !== 1) g.add(at(G(P(taper(0.6, 1), mat('#8a8478', { rough: 0.9 }), [0, 0.09, 0], [len, 0.18, 0.12]), P(rbox(0.1), M.hazard(), [0, 0.19, 0], [len, 0.025, 0.13])), (x0 + x1) / 2, 0, (z0 + z1) / 2, ang));
+        g.add(P(cyl(6), M.steel(), [x0, 0.2, z0], [0.04, 0.4, 0.04]));
+        // coiled wire on top
+        if (i !== 1) g.add(at(P(torus(0.15, 10), M.steel(), [0, 0, 0], [0.12, 0.12, 0.12], { r: [0, Math.PI / 2, 0] }), (x0 + x1) / 2, 0.27, (z0 + z1) / 2, ang));
+      }
+      for (const [x, z] of [[0.2, 0.15], [-0.25, -0.1], [0.05, -0.3]]) g.add(...[0, 1, 2].map(k => P(rbox(0.05), M.gun(), [x, 0.1, z], [0.3, 0.04, 0.04], { r: [k ? 0.8 : 0, k * 2.1, k === 2 ? -0.8 : 0] })));   // tank traps
+      g.add(P(rbox(0.1), M.team(A), [0.62, 0.1, -0.36], [0.06, 0.2, 0.06]));
+      return g;
+    }
+    case 'missile': {
+      const launcher = G(P(rbox(0.12), M.olive(), [0, 0, 0], [0.42, 0.22, 0.34]),
+        ...[0, 1, 2].flatMap(i => [-1, 1].map(sd => P(cyl(8), M.gun(), [0.02, 0.08 + i * 0.0, sd * 0.08 + (i - 1) * 0.0], [0.07, 0.4, 0.07], { r: [0, 0, -0.9] }))),
+        ...[-1, 1].map(sd => P(cone(8), M.red(), [0.2, 0.25, sd * 0.08], [0.06, 0.1, 0.06], { r: [0, 0, -0.9] })),
+        P(rbox(0.1), M.team(A), [-0.05, 0.12, 0], [0.3, 0.02, 0.35]));
+      launcher.userData.spin = { speed: 0.2, axis: 'y' };
+      return G(P(hex(), mat('#55595e', { rough: 0.85 }), [0, 0.06, 0], [0.9, 0.12, 0.9]), P(cyl(10), M.gun(), [0, 0.2, 0], [0.22, 0.16, 0.22]), at(launcher, 0, 0.36, 0),
+        at(dish(0.12), -0.3, 0.12, 0.25), at(beacon(PAL.red, 0.035, 1.6), 0.32, 0.14, -0.28));
+    }
+
+    // ---------- wonders
+    case 'archive': {
+      const g = G(P(hex(), mat('#6a6e74', { rough: 0.8 }), [0, 0.06, 0], [1.5, 0.12, 1.5]), P(hex(), M.hull2(), [0, 0.2, 0], [1.1, 0.16, 1.1]));
+      for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3; g.add(P(rbox(0.1), M.hull(), [Math.cos(a) * 0.42, 0.55, Math.sin(a) * 0.42], [0.1, 0.6, 0.1])); }
+      g.add(P(cyl(6, 0.7), M.hull(), [0, 0.6, 0], [0.55, 0.7, 0.55]), P(cone(6), M.team(A), [0, 1.12, 0], [0.5, 0.35, 0.5]),
+        pulse(P(oct(), mat('#7fd0ff', { emissive: '#4fb0ff', glow: 3 }), [0, 1.45, 0], [0.2, 0.3, 0.2]), 0.9),
+        spin(at(P(torus(0.05, 30), mat('#7fd0ff', { emissive: '#3a90d0', glow: 2.2 }), [0, 0, 0], 0.9, { r: [Math.PI / 2, 0, 0] }), 0, 1.0, 0), 0.5, 'z'));
+      windowRow(g, 0.27, 0.55, 0, 3, 0.1);
+      return g;
+    }
+    case 'monument': {
+      const glass = mat('#b8e8ff', { emissive: '#3a7aa0', glow: 0.8, metal: 0.4, rough: 0.12, opacity: 0.85 });
+      const g = G(P(hex(), mat('#8a847a', { rough: 0.9 }), [0, 0.05, 0], [1.4, 0.1, 1.4]), P(hex(), mat('#a49c90', { rough: 0.9 }), [0, 0.14, 0], [0.9, 0.1, 0.9]),
+        P(cone(4), glass, [0, 1.05, 0], [0.32, 1.8, 0.32], { r: [0, Math.PI / 4, 0] }), P(cone(4), glass, [0.18, 0.55, 0.1], [0.14, 0.8, 0.14], { r: [0, 0.4, -0.12] }),
+        P(cone(4), glass, [-0.16, 0.45, -0.1], [0.12, 0.65, 0.12], { r: [0, 0.9, 0.15] }), pulse(P(sph(10, 8), mat('#fff0c8', { emissive: '#ffd890', glow: 3.4 }), [0, 1.96, 0], 0.08), 0.6));
+      for (let i = 0; i < 6; i++) { const a = i * Math.PI / 3 + 0.5; g.add(P(rbox(0.1), M.dark(), [Math.cos(a) * 0.55, 0.2, Math.sin(a) * 0.55], [0.14, 0.08, 0.05], { r: [0, -a, 0] }), at(beacon(PAL.lamp, 0.025, 0.4, i / 6), Math.cos(a) * 0.55, 0.27, Math.sin(a) * 0.55)); }
+      return g;
+    }
+
+    // ---------- tile improvements
+    case 'well': return G(pad(0.4, '#3a4a50'), P(cyl(12), mat('#7a8a90', { rough: 0.8 }), [0, 0.12, 0], [0.4, 0.2, 0.4]), P(cyl(12), mat('#4fa8e0', { emissive: '#1a5a8a', glow: 1, opacity: 0.85 }), [0, 0.225, 0], [0.32, 0.01, 0.32]),
+      ...[-1, 1].map(sd => P(rbox(0.1), M.steel(), [sd * 0.2, 0.45, 0], [0.04, 0.5, 0.04])), P(rbox(0.1), M.steel(), [0, 0.7, 0], [0.46, 0.05, 0.05]),
+      spin(at(P(cyl(10), M.hazard(), [0, 0, 0], [0.12, 0.08, 0.12], { r: [Math.PI / 2, 0, 0] }), 0, 0.7, 0), 1.2, 'z'),
+      at(tank(0.1, 0.3, PAL.ceramic), 0.32, 0.03, 0.22), pipe([0.32, 0.15, 0.22], [0.12, 0.15, 0.05]), P(rbox(0.1), M.team(A), [0.32, 0.36, 0.22], [0.2, 0.03, 0.06]));
+    case 'grove': {
+      const g = G(pad(0.48, '#3a4a2a'));
+      const r = (i: number) => ((i * 9301 + 49297) % 233280) / 233280;
+      for (let i = 0; i < 7; i++) {
+        const a = i * 0.9, d = i ? 0.25 + r(i) * 0.3 : 0;
+        const x = Math.cos(a) * d, z = Math.sin(a) * d, h = 0.25 + r(i + 7) * 0.2;
+        g.add(P(cyl(5, 0.7), mat('#5a4030', { rough: 0.9 }), [x, h / 2, z], [0.05, h, 0.05]),
+          P(ico(), mat(i % 3 ? '#4f9a5a' : '#3f8a7a', { rough: 0.8, emissive: '#10301a', glow: 0.3 }), [x, h + 0.08, z], [0.24, 0.18, 0.24]),
+          pulse(P(sph(6, 4), mat('#ffb0f0', { emissive: '#d060c0', glow: 2 }), [x + 0.07, h + 0.1, z], 0.035), 1 + r(i)));
+      }
+      g.add(at(G(P(rbox(0.1), M.team(A), [0, 0.06, 0], [0.12, 0.12, 0.12])), 0.4, 0, -0.25));
+      return g;
+    }
+    case 'solarfield': {
+      const g = G(pad(0.5, '#2a2e32'));
+      for (let i = 0; i < 4; i++) for (let j = 0; j < 3; j++) {
+        const panel = G(P(rbox(0.05), mat('#1d3a6e', { metal: 0.85, rough: 0.2, emissive: '#0a1a40', glow: 0.5 }), [0, 0, 0], [0.18, 0.012, 0.24]));
+        panel.rotation.z = 0.5;
+        g.add(at(G(P(cyl(4), M.steel(), [0, 0.05, 0], [0.02, 0.1, 0.02]), at(panel, 0, 0.11, 0)), -0.42 + i * 0.28, 0.03, -0.3 + j * 0.3));
+      }
+      g.add(P(rbox(0.1), M.team(A), [0.45, 0.05, 0.42], [0.08, 0.08, 0.08]));
+      return g;
+    }
+    case 'road': return G(P(hex(), mat('#3b3834', { rough: 0.95, metal: 0 }), [0, 0.01, 0], [0.5, 0.02, 0.5]), P(rbox(0.05), mat('#3b3834', { rough: 0.95 }), [0, 0.01, 0], [1.6, 0.02, 0.26]), P(rbox(0.05), mat('#d8c48a'), [0, 0.022, 0], [1.3, 0.005, 0.025]));
 
     // ---------- station modules
     case 'stationcore': return G(P(cyl(12), M.hull(), [0, 0, 0], [0.8, 1.6, 0.8]), P(cyl(12), M.gun(), [0, 0.85, 0], [0.5, 0.1, 0.5]), P(cyl(12), M.gun(), [0, -0.85, 0], [0.5, 0.1, 0.5]),

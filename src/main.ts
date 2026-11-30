@@ -6,10 +6,11 @@ import { TECH_MAP } from './data/techs';
 import { hexDist, neighbors, type Hex } from './world/hex';
 import { getSurface, tileAt } from './world/gen';
 import { TERRAIN, FEATURE_INFO } from './world/terrain';
-import { isHostile, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
+import { isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
 import { newGame, endTurn, startResearch, researchable, hqOf, OWNER_NAME, OBJECTIVES } from './sim/turn';
-import { attackHex, canFoundAt, foundSettlement, killUnit, moveUnitTo, orderJump, orderTransit, pathTo, reachableHexes, spaceAttack, unitLabel } from './sim/units';
-import { cancelQueue, enqueueUnit, foundStation, placeBuilding, validHexes } from './sim/economy';
+import { attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
+import { findPath } from './world/hex';
+import { cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
 import { declareWar, sendEnvoy, signAccord } from './sim/diplomacy';
 import { isExplored, unitVisible } from './sim/fog';
@@ -34,7 +35,7 @@ const popups: PopupData[] = [];
 let logCursor = s.turn === 1 ? 0 : s.log.length;
 
 function load(): GameState | null {
-  try { const raw = localStorage.getItem(SAVE_KEY); const g = raw ? JSON.parse(raw) : null; return g?.version === 2 ? g : null; } catch { return null; }
+  try { const raw = localStorage.getItem(SAVE_KEY); return raw ? migrate(JSON.parse(raw)) : null; } catch { return null; }
 }
 function save(quiet = false) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); if (!quiet) toast('Game saved.'); } catch { if (!quiet) toast('Could not save: browser storage is unavailable.', false); }
@@ -96,8 +97,8 @@ function lensesHtml() {
 
 // ------------------------------------------------------------ idle units & prompts
 function idleUnits(): Unit[] {
-  return s.units.filter(u => u.owner === 'player' && u.route == null && u.escortOf == null && !u.fortified && !u.dest && u.mp > 0 && u.mp >= UNIT_MAP[u.type].mp
-    && UNIT_MAP[u.type].role !== 'transport' && (u.loc.k === 'surf' || u.loc.k === 'orbit'));
+  return s.units.filter(u => u.owner === 'player' && u.route == null && !u.fortified && !u.dest && !u.waypoints?.length && !u.auto && u.mp > 0 && u.mp >= UNIT_MAP[u.type].mp
+    && UNIT_MAP[u.type].role !== 'transport' && !engineerBusy(s, u) && (u.loc.k === 'surf' || u.loc.k === 'orbit'));
 }
 function nextUnit() {
   const idle = idleUnits(); if (!idle.length) return;
@@ -134,20 +135,54 @@ function updateOverlays() {
     for (let r = 0; r < b.h; r++) for (let c = 0; c < b.w; c++) if (isExplored(s, b.id, c, r) && !canFoundAt(s, b.id, c, r)) list.push({ c, r });
     engine.showPlacement(list, b.id); return;
   }
-  if (u && u.owner === 'player' && u.loc.k === 'surf' && u.route == null && u.escortOf == null) {
+  if (u && u.owner === 'player' && u.loc.k === 'surf' && u.route == null) {
     const b = uni(s).bodies[u.loc.body];
     const reach = [...reachableHexes(s, u).keys()].map(k => ({ c: k % b.w, r: Math.floor(k / b.w) })).filter(h => h.c !== (u.loc as any).c || h.r !== (u.loc as any).r);
     const d = UNIT_MAP[u.type];
     const atk = !u.acted && d.atk + d.nrg > 0 ? neighbors(u.loc.c, u.loc.r, b.w, b.h).filter(h => unitsAt(s, b.id, h.c, h.r).some(o => isHostile(s, 'player', o.owner)) || (settlementAt(s, b.id, h.c, h.r) && isHostile(s, 'player', settlementAt(s, b.id, h.c, h.r)!.owner))) : [];
     engine.showReach(u.mp > 0 ? reach : [], atk, b.id);
-  } else engine.showReach([], [], '');
+    const plan = plannedRoute(u);
+    engine.showOrders(plan?.path ?? null, b.id, plan?.marks ?? [], plan?.stops ?? []);
+  } else { engine.showReach([], [], ''); engine.showOrders(null, '', [], []); engine.showPath(null, ''); }
+}
+
+/** Where each turn of movement ends along a path, given the movement left now. */
+function turnMarks(u: Unit, path: Hex[], startMp: number, startTurn = 1) {
+  const body = (u.loc as any).body as string, full = UNIT_MAP[u.type].mp;
+  const marks: { i: number; turn: number }[] = [];
+  let mp = startMp, turn = startTurn, steps = 0;
+  if (mp <= 0) { mp = full; turn++; }
+  for (let i = 1; i < path.length; i++) {
+    const cost = moveCost(s, u, body, path[i].c, path[i].r, true);
+    if (mp <= 0 || (cost > mp && steps > 0)) { marks.push({ i: i - 1, turn }); turn++; mp = full; steps = 0; }
+    mp = Math.max(0, mp - cost); steps++;
+  }
+  marks.push({ i: path.length - 1, turn });
+  return { marks, mp, turn };
+}
+/** The unit's standing orders as one continuous path, with turn numbers and waypoint stops. */
+function plannedRoute(u: Unit) {
+  if (u.loc.k !== 'surf' || (!u.dest && !u.waypoints?.length)) return null;
+  const b = uni(s).bodies[u.loc.body];
+  const pts = [u.dest, ...(u.waypoints ?? [])].filter(Boolean) as Hex[];
+  let from: Hex = { c: u.loc.c, r: u.loc.r };
+  const path: Hex[] = [from]; const stops: number[] = [];
+  for (const p of pts) {
+    const seg = findPath(from, p, b.w, b.h, (c, r) => moveCost(s, u, b.id, c, r, true));
+    if (!seg) break;
+    path.push(...seg.slice(1)); stops.push(path.length - 1); from = p;
+  }
+  if (path.length < 2) return null;
+  return { path, stops, ...turnMarks(u, path, u.mp) };
 }
 
 const NAMES = ['Ironvale', 'Saltreach', 'Glassford', 'New Denver', 'Hope Station', 'Redwater', 'Cinder Gap', 'Last Light', 'Fallowmere', 'Kestrel Point', 'Ashby', 'Tycho Base', 'Ares Landing', 'Frostholm', 'Meridian', 'Coldwell', 'Sentinel', 'Brightwater', 'Novaya', 'Port Ceres'];
 const nextName = () => { const n = s.settlements.filter(x => x.owner === 'player').length; return NAMES[n % NAMES.length] + (n >= NAMES.length ? ' II' : ''); };
 
-engine.onPick = (p: Pick | null, button: number) => {
+engine.onPick = (p: Pick | null, button: number, shift = false) => {
   if (engine.busy || popups.length || screen) return;
+  // supply convoys belong to their settlements: clicking one selects the ground under it
+  if (p?.kind === 'unit') { const pu = unitById(s, p.id); if (pu?.route != null) p = pu.loc.k === 'surf' ? { kind: 'hex', body: pu.loc.body, c: pu.loc.c, r: pu.loc.r } : null; }
   const hexOf = (q: Pick | null): { body: string; c: number; r: number } | null => {
     if (!q) return null;
     if (q.kind === 'hex') return q;
@@ -168,18 +203,22 @@ engine.onPick = (p: Pick | null, button: number) => {
   }
   const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
   const h = hexOf(p);
-  if (u && u.owner === 'player' && u.loc.k === 'surf' && h && h.body === u.loc.body && u.route == null && u.escortOf == null && (h.c !== u.loc.c || h.r !== u.loc.r)) {
+  if (u && u.owner === 'player' && u.loc.k === 'surf' && h && h.body === u.loc.body && u.route == null && (shift || h.c !== u.loc.c || h.r !== u.loc.r)) {
     const st = settlementAt(s, h.body, h.c, h.r);
     const hostile = unitsAt(s, h.body, h.c, h.r).some(o => isHostile(s, 'player', o.owner)) || (st && isHostile(s, 'player', st.owner));
-    if (hostile && hexDist(u.loc, h) === 1) { const err = attackHex(s, u, h.c, h.r); if (err) toast(err, false); return refresh(); }
-    const ownHere = unitsAt(s, h.body, h.c, h.r).some(o => o.owner === 'player');
-    if (!hostile && (button === 2 || (p?.kind === 'hex' && !ownHere && isExplored(s, h.body, h.c, h.r)))) { const err = moveUnitTo(s, u, h); if (err) toast(err, false); return refresh(); }
+    if (hostile && hexDist(u.loc, h) === 1 && !shift) { const err = attackHex(s, u, h.c, h.r); if (err) toast(err, false); return refresh(); }
+    const ownHere = unitsAt(s, h.body, h.c, h.r).some(o => o.owner === 'player' && o.route == null);
+    if (!hostile && (shift || button === 2 || (p?.kind === 'hex' && !ownHere))) {
+      const err = queueMove(s, u, h, shift);
+      if (err) toast(err, false); else if (shift) toast(`Waypoint queued (${(u.dest ? 1 : 0) + (u.waypoints?.length ?? 0)} in orders).`);
+      return refresh();
+    }
   }
   if (!p) { sel = null; cityId = null; return refresh(); }
   if (p.kind === 'unit') { sel = { kind: 'unit', id: p.id }; cityId = null; }
   else if (p.kind === 'settlement') { const st = settlementById(s, p.id); if (st?.owner === 'player') return openCity(p.id); sel = { kind: 'settlement', id: p.id }; cityId = null; }
   else if (p.kind === 'hex') {
-    const own = unitsAt(s, p.body, p.c, p.r).filter(x => x.owner === 'player');
+    const own = unitsAt(s, p.body, p.c, p.r).filter(x => x.owner === 'player' && x.route == null);
     const st = settlementAt(s, p.body, p.c, p.r);
     if (own.length) { const i = sel?.kind === 'unit' ? own.findIndex(x => x.id === (sel as any).id) : -1; sel = { kind: 'unit', id: own[(i + 1) % own.length].id }; cityId = null; }
     else if (st && isExplored(s, p.body, p.c, p.r)) { if (st.owner === 'player') return openCity(st.id); sel = { kind: 'settlement', id: st.id }; }
@@ -207,7 +246,15 @@ engine.onHover = p => {
       html = `<h4>${TERRAIN[t.t].name}</h4>${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
     }
     const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
-    if (u && u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === p.body && !placing && u.route == null) engine.showPath(pathTo(s, u, p), p.body);
+    if (!(u && u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === p.body && !placing && u.route == null)) engine.showPath(null, '');
+    else {
+      // preview: from the end of the current orders when shift is held (queueing), else from the unit
+      const plan = shiftHeld ? plannedRoute(u) : null;
+      const from = plan ? plan.path[plan.path.length - 1] : { c: u.loc.c, r: u.loc.r };
+      const b = uni(s).bodies[p.body];
+      const path = findPath(from, p, b.w, b.h, (c, r) => moveCost(s, u, p.body, c, r, !!plan));
+      engine.showPath(path, p.body, path ? turnMarks(u, path, plan ? plan.mp : u.mp, plan ? plan.turn : 1).marks : []);
+    }
   } else if (p.kind === 'unit') { const u = unitById(s, p.id); if (u) html = `<h4>${esc(unitLabel(s, u))}</h4>${esc(OWNER_NAME(s, u.owner))} · health ${u.hp}/10`; }
   else if (p.kind === 'settlement') { const st = settlementById(s, p.id); if (st) html = `<h4>${esc(st.name)}</h4>${esc(OWNER_NAME(s, st.owner))}`; }
   else if (p.kind === 'body') { const b = uni(s).bodies[p.id]; html = `<h4>${esc(b.name)}</h4>${engine.view.kind === 'orbit' && engine.view.id === p.id && b.w ? 'Click to land' : 'Double-click for orbit view'}`; }
@@ -273,16 +320,18 @@ document.addEventListener('click', e => {
     case 'citymgr': return openCity(Number(id));
     case 'closecity': cityId = null; placing = null; break;
     case 'citytab': cityTab = id; break;
-    case 'place': { const x = st(); if (x.orbital) { res(placeBuilding(s, x, arg, 0, 0), `${BUILDING_MAP[arg].name}: construction started.`); } else { placing = { st: x.id, b: arg }; engine.focusHex(x.body, x); } break; }
+    case 'place': { const x = st(); if (x.orbital || BUILDING_MAP[arg].kind !== 'special') { res(placeBuilding(s, x, arg, x.c, x.r), `${BUILDING_MAP[arg].name}: construction started in ${x.name}.`); } else { placing = { st: x.id, b: arg }; engine.focusHex(x.body, x); } break; }
     case 'train': res(enqueueUnit(s, st(), arg), `${UNIT_MAP[arg].name} added to the production queue.`); break;
     case 'cancelq': cancelQueue(s, st(), Number(arg)); break;
     case 'makehq': s.hq = Number(id); toast('Headquarters moved.'); break;
     case 'foundstation': res(foundStation(s, st(), `${uni(s).bodies[st().body].name} Station`)); break;
     case 'found': { const u = un(); if (u.loc.k === 'surf') { const err = foundSettlement(s, u, u.loc.body, u.loc.c, u.loc.r, nextName()); if (err) return res(err); return openCity(s.settlements[s.settlements.length - 1].id); } break; }
-    case 'fortify': { const u = un(); u.fortified = !u.fortified; if (u.fortified) { u.dest = undefined; nextUnit(); return; } break; }
-    case 'skip': { const u = un(); u.mp = 0; u.dest = undefined; nextUnit(); return; }
-    case 'cancelmove': un().dest = undefined; break;
-    case 'unescort': un().escortOf = undefined; break;
+    case 'fortify': { const u = un(); u.fortified = !u.fortified; if (u.fortified) { clearOrders(u); nextUnit(); return; } break; }
+    case 'skip': { const u = un(); u.mp = 0; clearOrders(u); nextUnit(); return; }
+    case 'cancelmove': clearOrders(un()); break;
+    case 'explore': toggleExplore(un()); break;
+    case 'improve': res(startImprovement(s, un(), arg), `${BUILDING_MAP[arg].name}: the crew starts work.`); break;
+    case 'findconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { screen = null; gotoUnit(r.convoy); } break; }
     case 'disband': { const u = un(); askConfirm(`Disband ${UNIT_MAP[u.type].name}?`, 'Disband', () => { killUnit(s, u); sel = null; }); return; }
     case 'landmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; toast('Choose a landing site: click a green hex.'); } break; }
     case 'flyto': res(orderTransit(s, un(), arg)); break;
@@ -304,9 +353,8 @@ document.addEventListener('click', e => {
     case 'newroute': screen = null; dialog.open(arg ? { to: Number(arg) } : id ? { from: Number(id) } : {}); return;
     case 'editroute': dialog.open({ edit: Number(id) }); return;
     case 'toggleroute': { const r = s.routes.find(x => x.id === Number(id)); if (r) r.active = !r.active; break; }
-    case 'delroute': askConfirm('Delete this route? Its convoy becomes idle and its cargo returns home.', 'Delete route', () => deleteRoute(s, Number(id))); return;
-    case 'refill': { const r = s.routes.find(x => x.id === Number(id))!; res(reassignConvoy(s, r, r.n), 'Convoy reassigned.'); break; }
-    case 'selconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { screen = null; selectUnit(r.convoy); return; } break; }
+    case 'delroute': askConfirm('Delete this route? Its cargo returns home and half the vehicles\' value is recovered.', 'Delete route', () => deleteRoute(s, Number(id))); return;
+    case 'refill': { const r = s.routes.find(x => x.id === Number(id))!; res(reassignConvoy(s, r, r.n), 'New convoy on the road.'); break; }
     case 'envoy': res(sendEnvoy(s, id), 'Envoy dispatched.'); break;
     case 'accord': res(signAccord(s, id)); break;
     case 'war': askConfirm(`Declare war on the ${FACTION_MAP[id].name}? Their forces will attack our units and settlements.`, 'Declare war', () => declareWar(s, id)); return;
@@ -328,6 +376,16 @@ document.addEventListener('click', e => {
   refresh();
 });
 $('minimap').addEventListener('click', e => { const r = (e.target as HTMLElement).getBoundingClientRect(); engine.minimapClick((e.clientX - r.left) * (568 / r.width), (e.clientY - r.top) * (300 / r.height)); });
+
+function toggleExplore(u: Unit) {
+  if (u.auto === 'explore') { clearOrders(u); toast('Auto-explore stopped.'); return; }
+  clearOrders(u); u.fortified = false; u.auto = 'explore';
+  if (autoExplore(s, u)) toast(`${UNIT_MAP[u.type].name} is exploring on its own.`);
+  if (u.auto && sel?.kind === 'unit' && sel.id === u.id) nextUnit();
+}
+let shiftHeld = false;
+window.addEventListener('keydown', e => { if (e.key === 'Shift') shiftHeld = true; });
+window.addEventListener('keyup', e => { if (e.key === 'Shift') shiftHeld = false; });
 
 function doEndTurn() {
   if (engine.busy || s.victory || s.defeat || popups.length) return;
@@ -355,6 +413,8 @@ window.addEventListener('keydown', e => {
   else if (k === 'k' && u?.owner === 'player') { u.mp = 0; nextUnit(); return; }
   else if (k === 'f' && u?.owner === 'player' && u.loc.k === 'surf' && UNIT_MAP[u.type].role === 'colony') { const err = foundSettlement(s, u, u.loc.body, u.loc.c, u.loc.r, nextName()); if (err) toast(err, false); else return openCity(s.settlements[s.settlements.length - 1].id); }
   else if (k === 'n') { nextUnit(); return; }
+  else if (k === 'e' && u?.owner === 'player' && u.loc.k === 'surf' && u.route == null) toggleExplore(u);
+  else if (k === 'c' && u?.owner === 'player') clearOrders(u);
   else if (k >= '1' && k <= '4') { const btns = $('modes').querySelectorAll('button'); (btns[Number(k) - 1] as HTMLButtonElement)?.click(); return; }
   else return;
   refresh();
@@ -407,6 +467,7 @@ setInterval(refresh, 500);
 requestAnimationFrame(loop);
 (window as any).game = {
   get state() { return s; }, engine, endTurn: () => doEndTurn(), refresh,
+  pathLen(id: number, c: number, r: number) { const u = unitById(s, id); return u ? (pathTo(s, u, { c, r }, true)?.length ?? -1) : -1; },
   hexScreen(body: string, c: number, r: number) {
     const v = engine.hexPos(body, { c, r }).project(engine.camera);
     const rect = engine.renderer.domElement.getBoundingClientRect();

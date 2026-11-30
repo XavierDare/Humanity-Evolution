@@ -1,9 +1,8 @@
 import { RES_INFO, RESOURCES, type Res } from '../data/types';
 import { UNIT_MAP } from '../data/units';
 import { FACTION_MAP } from '../data/factions';
-import { settlementById, uni, type GameState, type ManifestItem, type RouteKind } from '../sim/state';
-import { createRoute, idleEscorts, idleUnits, routeKind, transportsFor } from '../sim/logistics';
-import { unitLabel } from '../sim/units';
+import { canAfford, settlementById, uni, type GameState, type ManifestItem, type RouteKind } from '../sim/state';
+import { convoyCost, createRoute, routeKind, transportsFor } from '../sim/logistics';
 import { esc } from './hud';
 
 interface Draft { edit: number | null; from: number; to: number; water: boolean; transport: string; n: number; escorts: number[]; out: ManifestItem[]; back: ManifestItem[] }
@@ -47,9 +46,7 @@ export class RouteDialog {
     const k = this.kind();
     if (!['ground', 'water', 'lift', 'tether', 'space', 'ftl'].includes(k)) return;
     const opts = transportsFor(k as RouteKind);
-    const a = settlementById(s, d.from)!;
-    if (!opts.includes(d.transport)) d.transport = opts.sort((x, y) => idleUnits(s, y, a, k as RouteKind).length - idleUnits(s, x, a, k as RouteKind).length)[0];
-    d.escorts = d.escorts.filter(e => idleEscorts(s, a, k as RouteKind).some(u => u.id === e));
+    if (!opts.includes(d.transport)) d.transport = opts[0];
   }
 
   private input(e: Event & { target: HTMLInputElement }, structural: boolean) {
@@ -58,13 +55,12 @@ export class RouteDialog {
     if (f === 'from' || f === 'to') { (d as any)[f] = Number(t.value); this.pickTransport(); this.render(); return; }
     if (f === 'water') { d.water = t.checked; this.pickTransport(); this.render(); return; }
     if (f === 'transport') { d.transport = t.value; this.render(); return; }
-    if (f === 'n') d.n = Math.max(1, num);
-    if (f === 'esc') { const id = Number(t.value); d.escorts = t.checked ? [...d.escorts, id] : d.escorts.filter(x => x !== id); }
+    if (f === 'n') d.n = Math.max(1, Math.min(10, num));
     if (f.startsWith('m')) {
       const it = (t.dataset.dir === 'back' ? d.back : d.out)[Number(t.dataset.i)];
       if (f === 'mres') it.res = t.value as Res; if (f === 'mt') it.target = num; if (f === 'mr') it.reserve = num;
     }
-    if (structural && (f === 'n' || f === 'esc')) this.render();
+    if (structural && f === 'n') this.render();
   }
   private click(e: Event) {
     const b = (e.target as HTMLElement).closest('[data-a]') as HTMLElement | null;
@@ -89,7 +85,7 @@ export class RouteDialog {
   }
 
   private rows(list: ManifestItem[], dir: string, foreignTo: boolean, foreignFrom: boolean) {
-    return list.map((m, i) => `<div class="mrow2"><select data-f="mres" data-dir="${dir}" data-i="${i}">${RESOURCES.map(r => `<option value="${r}"${r === m.res ? ' selected' : ''}>${RES_INFO[r].icon} ${RES_INFO[r].name}</option>`).join('')}</select>
+    return list.map((m, i) => `<div class="mrow2"><select data-f="mres" data-dir="${dir}" data-i="${i}">${RESOURCES.map(r => `<option value="${r}"${r === m.res ? ' selected' : ''}>${RES_INFO[r].name}</option>`).join('')}</select>
       <label>${foreignTo || foreignFrom ? 'per trip' : 'fill destination to'} <input type="number" min="0" step="10" value="${m.target}" data-f="mt" data-dir="${dir}" data-i="${i}"></label>
       ${foreignFrom ? '<small class="muted">bought with ₡</small>' : `<label>keep at origin <input type="number" min="0" step="10" value="${m.reserve}" data-f="mr" data-dir="${dir}" data-i="${i}"></label>`}
       <button data-a="del" data-dir="${dir}" data-i="${i}" class="btn sm">✕</button></div>`).join('');
@@ -107,8 +103,9 @@ export class RouteDialog {
     const to = settlementById(s, d.to);
     const foreignTo = !!to && to.owner !== 'player';
     const edit = d.edit != null;
-    const idleT = ok ? idleUnits(s, d.transport, a, k as RouteKind).reduce((x, u) => x + u.count, 0) : 0;
-    const escs = ok ? idleEscorts(s, a, k as RouteKind) : [];
+    const cost = ok && d.transport ? convoyCost(d.transport, d.n) : {};
+    const afford = canAfford(a.stock, cost);
+    const costTxt = Object.entries(cost).map(([r, v]) => `<span class="${(a.stock[r as Res] ?? 0) >= (v as number) ? '' : 'bad'}">${v} ${RES_INFO[r as Res].name.toLowerCase()}</span>`).join(', ');
     this.el.innerHTML = `<div class="dialog frame"><div class="head">${edit ? 'Edit' : 'New'} supply route</div><div class="body">
       <div class="row"><label>From <select data-f="from"${edit ? ' disabled' : ''}>${mine.map(x => `<option value="${x.id}"${x.id === d.from ? ' selected' : ''}>${esc(name(x))}</option>`).join('')}</select></label>
       ${edit ? '' : '<button class="btn sm" data-a="swap">⇄</button>'}
@@ -117,8 +114,9 @@ export class RouteDialog {
       <p class="small">${ok ? `Route type: <b>${k}</b>${k === 'tether' ? ' (instant, cannot be raided)' : ''}` : `<span class="bad">${esc(k)}</span>`}</p>
       ${foreignTo && to ? `<p class="small">Trading with the <b style="color:${FACTION_MAP[to.owner].color}">${FACTION_MAP[to.owner].name}</b>: they want ${FACTION_MAP[to.owner].wants.map(r => RES_INFO[r].name).join(', ')} and sell ${FACTION_MAP[to.owner].offers.map(r => RES_INFO[r].name).join(', ')}.</p>` : ''}
       ${ok && !edit ? `<h3>Convoy</h3><div class="row"><select data-f="transport">${transportsFor(k as RouteKind).map(t => `<option value="${t}"${t === d.transport ? ' selected' : ''}>${UNIT_MAP[t].name} (cap ${UNIT_MAP[t].cargo})</option>`).join('')}</select>
-        <label>× <input type="number" min="1" value="${d.n}" data-f="n"></label><small class="${idleT >= d.n ? 'muted' : 'bad'}">${idleT} idle nearby</small></div>
-        <h3>Escorts</h3><div class="esc">${escs.map(u => `<label><input type="checkbox" value="${u.id}" data-f="esc"${d.escorts.includes(u.id) ? ' checked' : ''}> ${esc(unitLabel(s, u))} <small>HP ${u.hp}</small></label>`).join('') || '<span class="muted small">No idle combat units nearby. Unescorted convoys are easy prey.</span>'}</div>` : ''}
+        <label>× <input type="number" min="1" max="10" value="${d.n}" data-f="n"></label></div>
+        <p class="small">${esc(a.name)} builds and runs the vehicles: ${costTxt || 'free'}${afford ? '' : ' <span class="bad">(not enough stored)</span>'}.
+        The convoy drives itself and shows on the map. Raiders and beasts can ambush it: clear their camps, guard the road with troops and research convoy armor. A destroyed convoy is rebuilt automatically when ${esc(a.name)} can afford it.</p>` : ''}
       ${ok ? `<h3>Outbound cargo <button class="btn sm" data-a="add" data-dir="out">+ add</button></h3>${this.rows(d.out, 'out', foreignTo, false)}
       <h3>Return cargo <button class="btn sm" data-a="add" data-dir="back">+ add</button></h3>${this.rows(d.back, 'back', false, foreignTo)}` : ''}
       <div class="err bad"></div>

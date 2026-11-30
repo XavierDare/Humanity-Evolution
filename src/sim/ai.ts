@@ -9,7 +9,9 @@ import {
 } from './state';
 import {
   assaultSettlement, attackHex, battle, moveCost, orderJump, orderTransit, pathTo, spawnUnit, walk, attackPower, defensePower,
+  emit, killUnit, unitLabel,
 } from './units';
+import { BUILDING_MAP } from '../data/buildings';
 import { cargoTotal } from './logistics';
 
 interface Brain { range: number; leash: number; aggression: number; prefersCargo: boolean }
@@ -211,13 +213,20 @@ export function turretFire(s: GameState) {
       }
       continue;
     }
-    const def = st.buildings.filter(b => !b.left && (b.type === 'turret' || b.type === 'xeno_capital'));
+    const def = st.buildings.filter(b => !b.left && (BUILDING_MAP[b.type].dmg || b.type === 'xeno_capital'));
     for (const t of def) {
-      const target = s.units.find(u => u.loc.k === 'surf' && u.loc.body === st.body && hexDist(u.loc, t) <= 2 && isHostile(s, st.owner, u.owner));
-      if (!target) continue;
-      const dmg = t.type === 'turret' ? 3 : 4;
+      const bd = BUILDING_MAP[t.type];
+      const range = bd.range ?? 2;
+      const target = s.units.find(u => u.loc.k === 'surf' && u.loc.body === st.body && hexDist(u.loc, t) <= range && isHostile(s, st.owner, u.owner));
+      if (!target || target.loc.k !== 'surf') continue;
+      const dmg = bd.dmg ?? 4;
       target.hp -= dmg;
-      if (target.hp <= 0) s.units = s.units.filter(x => x !== target);
+      const killed = target.hp <= 0;
+      emit({ k: 'shot', body: st.body, from: { c: t.c, r: t.r }, to: { c: target.loc.c, r: target.loc.r }, target: target.id, dmg, killed, heavy: t.type === 'missile' });
+      if (killed) {
+        killUnit(s, target);
+        if (st.owner === 'player') log(s, `${st.name}'s ${bd.name} destroyed ${unitLabel(s, target)}.`, 'good', { body: st.body, c: t.c, r: t.r });
+      }
     }
   }
 }
@@ -249,7 +258,7 @@ export function populateWorld(s: GameState) {
     const surf = getSurface(U, body.id);
     const ring = hexesInRange(h, 2, surf.w, surf.h).filter(x => (x.c !== h.c || x.r !== h.r) && !TERRAIN[tileAt(surf, x.c, x.r).t].water && tileAt(surf, x.c, x.r).t !== 'mountains');
     const kinds = ['hab', 'hydro', 'lab', 'hab', 'warehouse', 'solar', 'hab', 'smelter'];
-    ring.slice(0, f.starfaring ? 8 : 5).forEach((x, i) => st.buildings.push({ type: kinds[i % kinds.length], c: x.c, r: x.r, left: 0 }));
+    ring.slice(0, f.starfaring ? 8 : 5).forEach((_x, i) => st.buildings.push({ type: kinds[i % kinds.length], c: h.c, r: h.r, left: 0 }));
     for (let k = 0; k < (f.starfaring ? 3 : 2); k++) {
       const type = k === 0 && f.starfaring ? 'x_walker' : 'x_infantry';
       const at = freeHexNear(s, type, f.id, body.id, h);

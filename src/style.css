@@ -235,7 +235,14 @@ table.tbl tr.click:hover td { background: rgba(95,211,230,.06); cursor: pointer;
 #labels { position: absolute; inset: 0; pointer-events: none; z-index: 2; overflow: hidden; }
 .lbl { position: absolute; left: 0; top: 0; white-space: nowrap; font: 600 13px var(--f-ui); color: #e8f2fb; text-shadow: 0 0 4px #000, 0 0 2px #000; }
 .lbl.dim { color: #7f8fa0; } .lbl.small { font-size: 11.5px; color: #b8c8d8; } .lbl.big { font: 800 16px var(--f-title); letter-spacing: 2px; text-transform: uppercase; }
-.lbl.dmg { color: #ffb070; font: 800 15px var(--f-title); }
+.lbl.dmg { color: #ffb070; font: 800 16px var(--f-title); text-shadow: 0 0 4px #000, 0 0 10px rgba(255,120,40,.6); letter-spacing: .04em; }
+.lbl.dmg.kill { color: #ff5a4a; font-size: 18px; }
+.lbl.dmg.back { color: #ffd88a; font-size: 13px; }
+.lbl.turnmark { width: 22px; height: 22px; display: grid; place-items: center; border-radius: 50%; font: 800 13px var(--f-title);
+  color: #1a1206; background: radial-gradient(circle at 50% 35%, #ffe7a0, #e0a83a); border: 2px solid #fff3c8; box-shadow: 0 0 10px rgba(255,200,90,.8), 0 2px 4px #000; }
+.lbl.turnmark.orders { color: #04161c; background: radial-gradient(circle at 50% 35%, #b8f4ff, #3ab8d8); border-color: #e0fbff; box-shadow: 0 0 10px rgba(80,220,255,.7), 0 2px 4px #000; }
+.uflag.convoy { pointer-events: none; opacity: .85; }
+.uflag.convoy .sh { border-style: dashed; }
 .cbanner { display: flex; align-items: center; gap: 0; pointer-events: auto; cursor: pointer; font: 700 13px var(--f-title); letter-spacing: .5px; filter: drop-shadow(0 2px 3px rgba(0,0,0,.8)); }
 .cbanner .p { min-width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center; background: #0b1218; border: 2px solid var(--bc); font-size: 12px; z-index: 1; }
 .cbanner .n { margin-left: -6px; padding: 2px 10px 2px 12px; background: linear-gradient(180deg, var(--bc), color-mix(in srgb, var(--bc) 45%, #000)); color: #fff; text-shadow: 0 1px 2px #000;

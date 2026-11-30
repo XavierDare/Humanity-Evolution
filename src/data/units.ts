@@ -1,7 +1,7 @@
 import type { Stock } from './types';
 
 export type UnitCat = 'infantry' | 'land' | 'water' | 'space' | 'ftl';
-export type UnitRole = 'combat' | 'scout' | 'transport' | 'colony' | 'probe';
+export type UnitRole = 'combat' | 'scout' | 'transport' | 'colony' | 'probe' | 'worker';
 export type Facility = 'barracks' | 'vehiclebay' | 'naval' | 'launch' | 'orbitalyard' | 'foldyard' | 'none';
 
 export interface UnitDef {
@@ -28,6 +28,8 @@ export interface UnitDef {
   survey?: boolean; // reveals a body's whole surface after a turn in orbit
   model: string;
   human?: boolean;  // buildable by the player
+  /** supply vehicle: bought and run by a settlement's supply routes, never commanded directly */
+  routeOnly?: boolean;
 }
 
 export const UNITS: UnitDef[] = [
@@ -39,11 +41,14 @@ export const UNITS: UnitDef[] = [
   { id: 'exo', name: 'Exo-Trooper Squad', cat: 'infantry', role: 'combat', desc: 'Powered armor built from Vharr alloys. Heavy infantry.',
     cost: { alloys: 40, components: 10 }, turns: 3, facility: 'barracks', tech: 'x_alloys', mp: 2, sight: 2, atk: 9, nrg: 4, def: 9, shield: 0.2, model: 'exo', human: true },
 
+  { id: 'engineer', name: 'Engineer Crew', cat: 'infantry', role: 'worker', desc: 'Builds tile improvements (mines, wells, derricks, roads...) inside a settlement\'s footprint. Any settlement can train them.',
+    cost: { scrap: 20, food: 10 }, turns: 2, facility: 'none', mp: 2, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0, model: 'engineer', human: true },
+
   // ---------------- Land vehicles
   { id: 'rover', name: 'Scout Rover', cat: 'land', role: 'scout', desc: 'Fast six-wheeled scout. The best way to explore a planet.',
     cost: { scrap: 15, alloys: 10 }, turns: 1, facility: 'vehiclebay', mp: 5, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'rover', human: true },
   { id: 'hauler', name: 'Armored Hauler', cat: 'land', role: 'transport', desc: 'Cargo truck for supply routes. Also rides the orbital tether.',
-    cost: { scrap: 20, alloys: 10 }, turns: 1, facility: 'vehiclebay', mp: 4, sight: 1, atk: 0, nrg: 0, def: 2, shield: 0, cargo: 30, model: 'hauler', human: true },
+    cost: { scrap: 20, alloys: 10 }, turns: 1, facility: 'vehiclebay', mp: 4, sight: 1, atk: 0, nrg: 0, def: 2, shield: 0, cargo: 30, model: 'hauler', human: true, routeOnly: true },
   { id: 'settler', name: 'Settler Convoy', cat: 'land', role: 'colony', desc: 'Carries 2k colonists and a prefab hub. Founds a new outpost.',
     cost: { alloys: 30, scrap: 20, food: 20 }, turns: 2, facility: 'vehiclebay', mp: 3, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0, model: 'settler', human: true },
   { id: 'guntruck', name: 'Gun-Truck', cat: 'land', role: 'combat', desc: 'Technical with a mass-driver autocannon. Convoy escort.',
@@ -55,7 +60,7 @@ export const UNITS: UnitDef[] = [
   { id: 'patrolboat', name: 'Patrol Boat', cat: 'water', role: 'combat', desc: 'Coastal gunboat. Hunts sea creatures and escorts barges.',
     cost: { alloys: 25, scrap: 15 }, turns: 2, facility: 'naval', tech: 's_naval', mp: 5, sight: 3, atk: 5, nrg: 1, def: 4, shield: 0, model: 'boat', human: true },
   { id: 'barge', name: 'Cargo Barge', cat: 'water', role: 'transport', desc: 'Slow, huge cargo hold. Links coastal settlements.',
-    cost: { alloys: 30, scrap: 20 }, turns: 2, facility: 'naval', tech: 's_naval', mp: 4, sight: 1, atk: 0, nrg: 0, def: 3, shield: 0, cargo: 80, model: 'barge', human: true },
+    cost: { alloys: 30, scrap: 20 }, turns: 2, facility: 'naval', tech: 's_naval', mp: 4, sight: 1, atk: 0, nrg: 0, def: 3, shield: 0, cargo: 80, model: 'barge', human: true, routeOnly: true },
   { id: 'hovercraft', name: 'Hover APC', cat: 'land', role: 'combat', desc: 'Amphibious armored hovercraft: crosses land and water.',
     cost: { alloys: 45, components: 10 }, turns: 2, facility: 'naval', tech: 's_hover', mp: 4, sight: 2, atk: 6, nrg: 2, def: 6, shield: 0, amphib: true, model: 'hover', human: true },
 
@@ -63,13 +68,13 @@ export const UNITS: UnitDef[] = [
   { id: 'probe', name: 'Survey Probe', cat: 'space', role: 'probe', desc: 'Uncrewed probe. Orbit a world for a turn to map its whole surface.',
     cost: { alloys: 20, components: 5, fuel: 5 }, turns: 1, facility: 'launch', tech: 'p_thrusters', mp: 18, sight: 1, atk: 0, nrg: 0, def: 1, shield: 0, survey: true, model: 'probe', human: true },
   { id: 'lifter', name: 'Orbital Lifter', cat: 'space', role: 'transport', desc: 'Heavy-lift shuttle: surface ↔ orbit and between worlds in a system.',
-    cost: { alloys: 40, components: 10, fuel: 15 }, turns: 2, facility: 'launch', tech: 'p_thrusters', mp: 10, sight: 1, atk: 0, nrg: 0, def: 3, shield: 0, cargo: 25, lands: true, model: 'lifter', human: true },
+    cost: { alloys: 40, components: 10, fuel: 15 }, turns: 2, facility: 'launch', tech: 'p_thrusters', mp: 10, sight: 1, atk: 0, nrg: 0, def: 3, shield: 0, cargo: 25, lands: true, model: 'lifter', human: true, routeOnly: true },
   { id: 'lander', name: 'Colony Lander', cat: 'space', role: 'colony', desc: 'Lands 2k colonists anywhere on a mapped world in this system.',
     cost: { alloys: 60, components: 20, fuel: 20, food: 20 }, turns: 3, facility: 'launch', tech: 'c_hab', mp: 10, sight: 1, atk: 0, nrg: 0, def: 2, shield: 0, lands: true, model: 'lander', human: true },
   { id: 'corvette', name: 'Mass-Driver Corvette', cat: 'space', role: 'combat', desc: 'Sub-light escort with a spinal coilgun.',
     cost: { alloys: 50, components: 15, fuel: 10 }, turns: 2, facility: 'launch', tech: 'p_thrusters', mp: 12, sight: 2, atk: 8, nrg: 3, def: 8, shield: 0.1, model: 'corvette', human: true },
   { id: 'freighter', name: 'Bulk Freighter', cat: 'space', role: 'transport', desc: 'In-system bulk hauler. Docks at stations only.',
-    cost: { alloys: 80, components: 20, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'l_bulk', mp: 12, sight: 1, atk: 0, nrg: 0, def: 4, shield: 0.1, cargo: 120, model: 'freighter', human: true },
+    cost: { alloys: 80, components: 20, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'l_bulk', mp: 12, sight: 1, atk: 0, nrg: 0, def: 4, shield: 0.1, cargo: 120, model: 'freighter', human: true, routeOnly: true },
   { id: 'gunship', name: 'Torch Gunship', cat: 'space', role: 'combat', desc: 'Heavily armed in-system warship.',
     cost: { alloys: 90, components: 30, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'p_torch', mp: 16, sight: 2, atk: 16, nrg: 8, def: 16, shield: 0.2, model: 'gunship', human: true },
 
@@ -77,7 +82,7 @@ export const UNITS: UnitDef[] = [
   { id: 'foldscout', name: 'Fold Scout', cat: 'ftl', role: 'probe', desc: 'FTL survey craft. Discovers star systems and makes first contact.',
     cost: { alloys: 40, components: 15, exotics: 1 }, turns: 2, facility: 'foldyard', tech: 'p_ftl', mp: 7, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0.1, survey: true, model: 'foldscout', human: true },
   { id: 'foldfreighter', name: 'Fold Freighter', cat: 'ftl', role: 'transport', desc: 'Interstellar cargo ship for trade lanes.',
-    cost: { alloys: 120, components: 40, exotics: 4 }, turns: 3, facility: 'foldyard', tech: 'p_ftl', mp: 6, sight: 1, atk: 0, nrg: 0, def: 5, shield: 0.1, cargo: 150, model: 'foldfreighter', human: true },
+    cost: { alloys: 120, components: 40, exotics: 4 }, turns: 3, facility: 'foldyard', tech: 'p_ftl', mp: 6, sight: 1, atk: 0, nrg: 0, def: 5, shield: 0.1, cargo: 150, model: 'foldfreighter', human: true, routeOnly: true },
   { id: 'colonyship', name: 'Fold Colony Ship', cat: 'ftl', role: 'colony', desc: 'Carries settlers to another star and lands them.',
     cost: { alloys: 150, components: 60, exotics: 5, food: 50 }, turns: 4, facility: 'foldyard', tech: 'c_exo', mp: 6, sight: 1, atk: 0, nrg: 0, def: 4, shield: 0.1, lands: true, model: 'colonyship', human: true },
   { id: 'frigate', name: 'Fold Frigate', cat: 'ftl', role: 'combat', desc: 'FTL warship: twin railguns, energy hardpoints.',

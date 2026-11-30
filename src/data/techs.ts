@@ -28,14 +28,14 @@ export interface TechDef {
 
 export const TECHS: TechDef[] = [
   // ---- Survival & industry ----
-  { id: 's_hydro', name: 'Sealed Hydroponics', branch: 'survival', cost: 15, prereqs: [], desc: '+30% food.', mods: { foodMult: 0.3 } },
-  { id: 's_purify', name: 'Rad-Scrub Purification', branch: 'survival', cost: 15, prereqs: [], desc: '+30% water.', mods: { waterMult: 0.3 } },
+  { id: 's_hydro', name: 'Sealed Hydroponics', branch: 'survival', cost: 15, prereqs: [], desc: '+30% food. Engineers can plant Xeno-Orchards on wild flora.', mods: { foodMult: 0.3 } },
+  { id: 's_purify', name: 'Rad-Scrub Purification', branch: 'survival', cost: 15, prereqs: [], desc: '+30% water. Engineers can drill Deep Wells on aquifers.', mods: { waterMult: 0.3 } },
   { id: 's_salvage', name: 'Systematic Salvage', branch: 'survival', cost: 20, prereqs: [], desc: '+40% scrap, +20% alien salvage.', mods: { scrapMult: 0.4, salvageMult: 0.2 } },
   { id: 's_mining', name: 'Deep Core Sampling', branch: 'survival', cost: 25, prereqs: [], desc: '+20% ore, +20% rare earths.', mods: { oreMult: 0.2, rareMult: 0.2 } },
   { id: 's_fab', name: 'Micro-Fabrication', branch: 'survival', cost: 30, prereqs: ['s_mining'], desc: 'Unlocks the Micro-Fabricator (components).' },
   { id: 's_naval', name: 'Naval Engineering', branch: 'survival', cost: 20, prereqs: [], desc: 'Unlocks the Naval Dock, Patrol Boats and Cargo Barges.' },
   { id: 's_hover', name: 'Hover Drives', branch: 'survival', cost: 150, resCost: { components: 20 }, prereqs: ['s_naval', 's_fab'], desc: 'Unlocks the amphibious Hover APC.' },
-  { id: 's_medical', name: 'Field Medicine', branch: 'survival', cost: 25, prereqs: ['s_hydro'], desc: '+50% population growth.', mods: { growthMult: 0.5 } },
+  { id: 's_medical', name: 'Field Medicine', branch: 'survival', cost: 25, prereqs: ['s_hydro'], desc: '+50% population growth. Unlocks the Memorial of the Fallen wonder.', mods: { growthMult: 0.5 } },
   { id: 's_automation', name: 'Industrial Automation', branch: 'survival', cost: 100, resCost: { components: 40 }, prereqs: ['s_fab'], desc: 'Buildings need 25% fewer workers.', mods: { workerMult: -0.25 } },
   { id: 's_arcology', name: 'Arcology Design', branch: 'survival', cost: 165, prereqs: ['s_automation', 'c_hab'], desc: '+40% housing everywhere.', mods: { housingMult: 0.4 } },
   { id: 's_restore', name: 'Terra Restoration Theory', branch: 'survival', cost: 1335, resCost: { exotics: 50, components: 200 }, prereqs: ['e_fusion', 'f_myrrhani'],
@@ -43,7 +43,7 @@ export const TECHS: TechDef[] = [
 
   // ---- Alien reverse-engineering ----
   { id: 'x_analysis', name: 'Xeno-Material Analysis', branch: 'xenotech', cost: 20, resCost: { salvage: 20 }, prereqs: [],
-    desc: 'Unlocks the Xeno-Analysis Lab. The first step to understanding what destroyed us.' },
+    desc: 'Unlocks the Xeno-Analysis Lab. The first step to understanding what destroyed us. Unlocks the Deep Archive wonder.' },
   { id: 'x_alloys', name: 'Alien Alloy Replication', branch: 'xenotech', cost: 55, resCost: { salvage: 40 }, prereqs: ['x_analysis'],
     desc: '+30% alloys, +15% hull strength.', mods: { alloyMult: 0.3, hullMult: 0.15 } },
   { id: 'x_drive', name: 'Drive Core Reverse-Engineering', branch: 'xenotech', cost: 75, resCost: { salvage: 60 }, prereqs: ['x_analysis'],
@@ -70,20 +70,20 @@ export const TECHS: TechDef[] = [
   // ---- Weapons (human kinetic tradition + reverse-engineered energy) ----
   { id: 'w_md1', name: 'Mass Driver I: Coilguns', branch: 'weapons', cost: 25, prereqs: [], desc: '+40% ballistic damage.', mods: { ballisticMult: 0.4 } },
   { id: 'w_md2', name: 'Mass Driver II: Railguns', branch: 'weapons', cost: 135, resCost: { components: 30 }, prereqs: ['w_md1', 's_fab'],
-    desc: '+50% ballistic damage.', mods: { ballisticMult: 0.5 } },
+    desc: '+50% ballistic damage. Unlocks Missile Batteries.', mods: { ballisticMult: 0.5 } },
   { id: 'w_penetrator', name: 'Tungsten Penetrators', branch: 'weapons', cost: 200, resCost: { rare: 40 }, prereqs: ['w_md2'],
     desc: 'Kinetic rounds punch through shields: ballistic shield penalty halved.', mods: { shieldPierce: 0.5 } },
   { id: 'w_md3', name: 'Mass Driver III: Spinal Mounts', branch: 'weapons', cost: 600, resCost: { components: 120 }, prereqs: ['w_penetrator', 'p_ftl'],
     desc: '+80% ballistic damage. Unlocks the Dreadnought.', mods: { ballisticMult: 0.8 } },
   { id: 'w_laser', name: 'Pulse Lasers', branch: 'weapons', cost: 150, resCost: { salvage: 60 }, prereqs: ['x_power'],
-    desc: 'Energy weapons come online for all escorts.', mods: { energyWeapons: 1 } },
+    desc: 'Energy weapons come online for all combat units.', mods: { energyWeapons: 1 } },
   { id: 'w_plasma', name: 'Plasma Lances', branch: 'weapons', cost: 465, resCost: { salvage: 120, exotics: 10 }, prereqs: ['w_laser', 'e_fusion'],
     desc: '+70% energy weapon damage.', mods: { energyWeaponMult: 0.7 } },
   { id: 'w_pd', name: 'Point Defense Grid', branch: 'weapons', cost: 165, prereqs: ['w_md1', 's_fab'],
-    desc: 'Escorts take 40% fewer losses.', mods: { escortLossMult: -0.4 } },
+    desc: 'Convoy vehicles take 40% less damage.', mods: { escortLossMult: -0.4 } },
 
   // ---- Power ----
-  { id: 'e_solar', name: 'Photovoltaic Restoration', branch: 'energy', cost: 15, prereqs: [], desc: '+50% solar output.', mods: { solarMult: 0.5 } },
+  { id: 'e_solar', name: 'Photovoltaic Restoration', branch: 'energy', cost: 15, prereqs: [], desc: '+50% solar output. Engineers can lay Solar Fields on open ground.', mods: { solarMult: 0.5 } },
   { id: 'e_fission', name: 'Fission Recommissioning', branch: 'energy', cost: 45, prereqs: ['e_solar'], desc: 'Unlocks Fission Plants.' },
   { id: 'e_fusion', name: 'Fusion Ignition', branch: 'energy', cost: 265, resCost: { salvage: 80, components: 40 }, prereqs: ['e_fission', 'x_power'],
     desc: 'Unlocks Fusion Reactors.' },
@@ -92,7 +92,7 @@ export const TECHS: TechDef[] = [
     desc: 'Unlocks Exotic Matter Taps on anomalies.' },
 
   // ---- Logistics ----
-  { id: 'l_convoy', name: 'Convoy Doctrine', branch: 'logistics', cost: 20, prereqs: [], desc: '+30% escort effectiveness.', mods: { escortMult: 0.3 } },
+  { id: 'l_convoy', name: 'Convoy Doctrine', branch: 'logistics', cost: 20, prereqs: [], desc: '+30% convoy armor. Unlocks Roads for Engineers.', mods: { escortMult: 0.3 } },
   { id: 'l_tracking', name: 'Black-Box Cargo Tracking', branch: 'logistics', cost: 40, prereqs: ['l_convoy'], desc: 'Recover 30% of stolen cargo.', mods: { stolenRecovery: 0.3 } },
   { id: 'l_distcenter', name: 'Distribution Centers', branch: 'logistics', cost: 55, prereqs: ['l_convoy'], desc: 'Unlocks Distribution Centers: many docks and storage.' },
   { id: 'l_container', name: 'Containerization', branch: 'logistics', cost: 65, prereqs: ['l_distcenter'], desc: '+30% cargo capacity.', mods: { cargoMult: 0.3 } },
@@ -103,7 +103,7 @@ export const TECHS: TechDef[] = [
   { id: 'l_bulk', name: 'Bulk Freight Logistics', branch: 'logistics', cost: 165, resCost: { components: 40 }, prereqs: ['p_thrusters', 'l_container'],
     desc: 'Unlocks Orbital Shipyards and Bulk Freighters.' },
   { id: 'l_ai', name: 'Logistics Coordination AI', branch: 'logistics', cost: 300, resCost: { components: 80 }, prereqs: ['l_sensors', 's_automation'],
-    desc: '+1 convoy speed, +20% escort strength.', mods: { loadMult: 1, escortMult: 0.2 } },
+    desc: '+1 convoy speed, +20% convoy armor.', mods: { loadMult: 1, escortMult: 0.2 } },
   { id: 'l_jump', name: 'Fold Freight Networks', branch: 'logistics', cost: 600, resCost: { exotics: 20 }, prereqs: ['p_ftl', 'l_ai'],
     desc: '+40% cargo capacity, +30% trade income.', mods: { cargoMult: 0.4, tradeMult: 0.3 } },
   { id: 'l_qwarehouse', name: 'Compressed Storage', branch: 'logistics', cost: 400, resCost: { exotics: 10 }, prereqs: ['l_ai', 'e_exotic'],

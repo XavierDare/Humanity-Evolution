@@ -4,18 +4,20 @@ import type { Res } from '../data/types';
 import { TERRAIN } from '../world/terrain';
 import { bodyDistance, getSurface, lanePath, systemDistance, tileAt } from '../world/gen';
 import { findPath, hexDist, neighbors, reachable, type Hex } from '../world/hex';
+export type { Hex };
 import {
   add, getMods, hasTech, isHostile, log, rand, settlementAt, uni, unitsAt,
   type GameState, type Owner, type Settlement, type Unit,
 } from './state';
-import { refreshExplored } from './fog';
+import { isExplored, refreshExplored, unitVisible } from './fog';
 
 // ------------------------------------------------------------ events for the renderer (not saved)
 export type SimEvent =
   | { k: 'phase'; owner: Owner }
   | { k: 'move'; unit: number; body: string; path: Hex[] }
   | { k: 'battle'; body: string | null; c: number; r: number; orbit: string | null; attacker: number; defender: number | null; dmgA: number; dmgD: number; killed: number[] }
-  | { k: 'spawn'; unit: number };
+  | { k: 'spawn'; unit: number }
+  | { k: 'shot'; body: string; from: Hex; to: Hex; target: number; dmg: number; killed: boolean; heavy: boolean };
 export const EVENTS: SimEvent[] = [];
 export const emit = (e: SimEvent) => { EVENTS.push(e); if (EVENTS.length > 3000) EVENTS.splice(0, 1000); };
 
@@ -35,6 +37,25 @@ export function killUnit(s: GameState, u: Unit) {
   }
 }
 
+// ------------------------------------------------------------ structures on hexes (walls, roads), cached per turn
+let hexCache: { sig: string; map: Map<string, { type: string; owner: Owner }[]> } | null = null;
+export function structuresAt(s: GameState, body: string, c: number, r: number) {
+  let n = 0; for (const x of s.settlements) n += x.buildings.length;
+  const sig = `${s.seed}:${s.turn}:${s.settlements.length}:${n}`;
+  if (!hexCache || hexCache.sig !== sig) {
+    const map = new Map<string, { type: string; owner: Owner }[]>();
+    for (const x of s.settlements) if (!x.orbital) for (const b of x.buildings) {
+      if (b.left) continue;
+      const d = BUILDING_MAP[b.type];
+      if (!d.wall && !d.moveMult) continue;
+      const k = `${x.body}:${b.c}:${b.r}`;
+      (map.get(k) ?? map.set(k, []).get(k)!).push({ type: b.type, owner: x.owner });
+    }
+    hexCache = { sig, map };
+  }
+  return hexCache.map.get(`${body}:${c}:${r}`);
+}
+
 export const maxMp = (s: GameState, u: Unit) => UNIT_MAP[u.type].mp + (u.route != null && u.owner === 'player' ? getMods(s).loadMult - 1 : 0);
 
 // ------------------------------------------------------------ surface movement
@@ -48,7 +69,14 @@ export function moveCost(s: GameState, u: Unit, body: string, c: number, r: numb
   else if (T.water) cost = Infinity;
   else if (d.cat === 'land' && tile.t === 'mountains') cost = Infinity;
   else cost = T.cost;
-  if (!isFinite(cost) || ignoreUnits) return cost;
+  if (!isFinite(cost)) return cost;
+  const here = structuresAt(s, body, c, r);
+  if (here) for (const x of here) {
+    const bd = BUILDING_MAP[x.type];
+    if (bd.wall && isHostile(s, u.owner, x.owner) && d.cat !== 'water') return Infinity;
+    if (bd.moveMult && !T.water) cost *= bd.moveMult;
+  }
+  if (ignoreUnits) return cost;
   // can't walk into hostiles; hostile settlements block too
   for (const o of unitsAt(s, body, c, r)) if (o.id !== u.id && isHostile(s, u.owner, o.owner)) return Infinity;
   const st = settlementAt(s, body, c, r);
@@ -88,26 +116,99 @@ export function walk(s: GameState, u: Unit, path: Hex[]): Hex[] {
   }
   if (walked.length > 1) {
     emit({ k: 'move', unit: u.id, body: l.body, path: walked });
-    // escorts follow their convoy
-    for (const e of s.units) if (e.escortOf === u.id && e.loc.k === 'surf') {
-      e.loc = { ...l };
-      emit({ k: 'move', unit: e.id, body: l.body, path: walked });
-    }
     if (u.owner === 'player') refreshExplored(s);
   }
   return walked;
 }
 
+/** Walk toward a target; whatever is left becomes a standing order for later turns. */
 export function moveUnitTo(s: GameState, u: Unit, target: Hex): string | null {
   if (u.loc.k !== 'surf') return 'Not on a surface';
-  if (u.mp <= 0) return 'No movement left';
-  const path = pathTo(s, u, target);
-  if (!path) return 'No path';
+  if (u.loc.c === target.c && u.loc.r === target.r) { u.dest = undefined; return null; }
   u.fortified = false;
+  if (u.mp <= 0) {
+    if (!pathTo(s, u, target, true)) return 'No path';
+    u.dest = target; return null;
+  }
+  const path = pathTo(s, u, target);
+  if (!path) { if (!pathTo(s, u, target, true)) return 'No path'; u.dest = target; return null; } // blocked by units for now
   const walked = walk(s, u, path);
-  const at = walked[walked.length - 1];
-  u.dest = at && (at.c !== target.c || at.r !== target.r) ? target : undefined;
+  const at = walked[walked.length - 1] ?? { c: u.loc.c, r: u.loc.r };
+  u.dest = at.c !== target.c || at.r !== target.r ? target : undefined;
   return null;
+}
+
+// ------------------------------------------------------------ order queue
+/** Give a move order. With `append`, it is added after the unit's current orders (shift-click). */
+export function queueMove(s: GameState, u: Unit, to: Hex, append = false): string | null {
+  if (u.loc.k !== 'surf') return 'Not on a surface';
+  const target = { c: to.c, r: to.r };
+  const last = append ? (u.waypoints?.length ? u.waypoints[u.waypoints.length - 1] : u.dest) : undefined;
+  const from = last ?? { c: u.loc.c, r: u.loc.r };
+  const b = uni(s).bodies[u.loc.body];
+  if (!findPath(from, target, b.w, b.h, (c, r) => moveCost(s, u, (u.loc as any).body, c, r, true))) return 'No path';
+  u.auto = undefined; u.fortified = false;
+  if (append && u.dest) (u.waypoints ??= []).push(target);
+  else { u.dest = target; u.waypoints = append ? u.waypoints : undefined; }
+  continueOrders(s, u);
+  return null;
+}
+
+/** Work through dest and queued waypoints with the movement left this turn. */
+export function continueOrders(s: GameState, u: Unit) {
+  for (let guard = 0; guard < 10; guard++) {
+    if (!u.dest) { const n = u.waypoints?.shift(); if (!n) break; u.dest = n; }
+    if (u.mp <= 0) break;
+    const err = moveUnitTo(s, u, u.dest);
+    if (err) {
+      if (u.owner === 'player') log(s, `${unitLabel(s, u)} cannot reach its destination: orders cancelled.`, 'info', u.loc.k === 'surf' ? { body: u.loc.body, c: u.loc.c, r: u.loc.r } : undefined);
+      u.dest = undefined; u.waypoints = undefined; break;
+    }
+    if (u.dest) break; // still on the way
+  }
+  if (u.waypoints && !u.waypoints.length) u.waypoints = undefined;
+}
+
+export const clearOrders = (u: Unit) => { u.dest = undefined; u.waypoints = undefined; u.auto = undefined; };
+
+// ------------------------------------------------------------ automation
+/** Head for the nearest place that will reveal unexplored ground, avoiding known hostiles. */
+export function autoExplore(s: GameState, u: Unit): boolean {
+  for (let leg = 0; leg < 4; leg++) {
+    if (u.loc.k !== 'surf' || u.mp <= 0) return true;
+    const l = u.loc;
+    const b = uni(s).bodies[l.body];
+    const danger = new Set<string>();
+    for (const o of s.units) if (o.loc.k === 'surf' && o.loc.body === l.body && isHostile(s, u.owner, o.owner) && unitVisible(s, o))
+      for (const h of [{ c: o.loc.c, r: o.loc.r }, ...neighbors(o.loc.c, o.loc.r, b.w, b.h)]) danger.add(`${h.c},${h.r}`);
+    const costs = reachable({ c: l.c, r: l.r }, 40, b.w, b.h, (c, r) => moveCost(s, u, l.body, c, r));
+    let best: Hex | null = null, bestScore = Infinity;
+    const sight = UNIT_MAP[u.type].sight;
+    for (const [k, cost] of costs) {
+      const c = k % b.w, r = Math.floor(k / b.w);
+      if ((c === l.c && r === l.r) || danger.has(`${c},${r}`)) continue;
+      let unknown = 0;
+      for (let dr = -sight; dr <= sight; dr++) for (let dc = -sight; dc <= sight; dc++) {
+        const cc = c + dc, rr = r + dr;
+        if (cc < 0 || rr < 0 || cc >= b.w || rr >= b.h || hexDist({ c, r }, { c: cc, r: rr }) > sight) continue;
+        if (!isExplored(s, l.body, cc, rr)) unknown++;
+      }
+      if (!unknown) continue;
+      const score = cost - Math.min(unknown, 12) * 0.35;
+      if (score < bestScore) { bestScore = score; best = { c, r }; }
+    }
+    if (!best) {
+      u.auto = undefined; u.dest = undefined;
+      if (u.owner === 'player') log(s, `${unitLabel(s, u)} has nothing left to explore nearby and awaits orders.`, 'info', { body: l.body, c: l.c, r: l.r });
+      return false;
+    }
+    u.dest = undefined; u.waypoints = undefined;
+    const before = u.mp;
+    moveUnitTo(s, u, best);
+    u.dest = undefined; // re-plan every leg: what we saw may change the best target
+    if (u.mp >= before) break;
+  }
+  return true;
 }
 
 // ------------------------------------------------------------ combat
@@ -119,8 +220,7 @@ export function attackPower(s: GameState, u: Unit, enemyShield: number) {
   const kin = d.atk * (human ? m.ballisticMult : 1) * (1 - enemyShield * 0.6 * (1 - pierce));
   const nrgOn = !human || m.energyWeapons > 0;
   const nrg = nrgOn ? d.nrg * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield) : 0;
-  const escort = human && (u.escortOf != null) ? m.escortMult : 1;
-  return (kin + nrg) * escort;
+  return kin + nrg;
 }
 
 export function defensePower(s: GameState, u: Unit) {
@@ -131,7 +231,9 @@ export function defensePower(s: GameState, u: Unit) {
     const t = tileAt(getSurface(uni(s), u.loc.body), u.loc.c, u.loc.r).t;
     def *= t === 'mountains' ? 1.5 : t === 'hills' ? 1.25 : t === 'forest' || t === 'jungle' || t === 'ruins' ? 1.15 : 1;
     if (settlementAt(s, u.loc.body, u.loc.c, u.loc.r)) def *= 1.25;
+    if (structuresAt(s, u.loc.body, u.loc.c, u.loc.r)?.some(x => BUILDING_MAP[x.type].wall && x.owner === u.owner)) def *= 1.5;
   }
+  if (human && u.route != null) def *= getMods(s).escortMult; // convoy armor research
   return def;
 }
 
@@ -154,7 +256,8 @@ export function battle(s: GameState, att: Unit, defenders: Unit[]): { dmgA: numb
   for (const o of ranked.slice(1)) D += strength(s, o, ad.shield, true) * 0.3;
   const roll = () => 0.75 + rand(s) * 0.5;
   const total = A + D || 1;
-  const dmgD = Math.min(10, Math.round(7 * (A / total) * roll()));
+  const convoyArmor = def.owner === 'player' && def.route != null ? Math.max(0.25, getMods(s).escortLossMult) : 1;
+  const dmgD = Math.min(10, Math.round(7 * (A / total) * roll() * convoyArmor));
   const dmgA = Math.min(10, Math.round(5 * (D / total) * roll() * (ad.atk + ad.nrg > 0 ? 1 : 1.5)));
   def.hp -= dmgD; att.hp -= dmgA;
   att.acted = true; att.mp = 0;
