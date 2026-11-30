@@ -1,500 +1,293 @@
-import type { LegType, Res, Stock } from '../data/types';
-import { RES_INFO } from '../data/types';
+import type { Res, Stock } from '../data/types';
 import { UNIT_MAP } from '../data/units';
-import { BUILDING_MAP } from '../data/buildings';
-import { FACTION_MAP, LANES, SOL_JUMP, SOL_TERRA, SYSTEM_MAP, laneId } from '../data/galaxy';
+import { FACTION_MAP } from '../data/factions';
+import { TERRAIN } from '../world/terrain';
+import { getSurface, lanePath, tileAt } from '../world/gen';
+import { findPath, hexDist, neighbors, type Hex } from '../world/hex';
 import {
-  REGION_MAP, SITE_MAP, add, getMods, log, rand, unitsFree,
-  type GameState, type ManifestItem, type Route, type SiteState,
+  add, getMods, log, settlementById, uni, unitById,
+  type GameState, type ManifestItem, type Route, type RouteKind, type Settlement, type Unit,
 } from './state';
-import { groupPower } from './combat';
+import { hasFacility } from './economy';
+import { killUnit, moveCost, orderJump, orderTransit, spawnUnit, walk } from './units';
 
-export interface Leg {
-  type: LegType;
-  region: string | null;
-  dist: number;          // map units (lift/tether: fixed)
-  view: string;
-  ax: number; ay: number; bx: number; by: number;
-}
-
-export const COLONIST_SPACE = 5;
 export const PRICES: Record<Res, number> = {
   food: 1, water: 0.8, scrap: 0.6, ore: 1, alloys: 2.5, rare: 5, components: 8, salvage: 6, fuel: 3, exotics: 25, colonists: 0,
 };
+export const COLONIST_SPACE = 5;
+const ROUTE_TRANSPORTS: Record<RouteKind, string[]> = {
+  ground: ['hauler'], water: ['barge'], lift: ['lifter'], tether: ['hauler'], space: ['lifter', 'freighter'], ftl: ['foldfreighter'],
+};
+const ESCORT_CATS: Record<RouteKind, string[]> = {
+  ground: ['infantry', 'land'], water: ['water'], lift: ['space'], tether: [], space: ['space', 'ftl'], ftl: ['ftl'],
+};
 
-// ------------------------------------------------------------ path finding
-function lanePath(a: string, b: string): string[] | null {
-  if (a === b) return [a];
-  const prev: Record<string, string> = {};
-  const seen = new Set([a]);
-  const q = [a];
-  while (q.length) {
-    const c = q.shift()!;
-    for (const [x, y] of LANES) {
-      const n = x === c ? y : y === c ? x : null;
-      if (!n || seen.has(n)) continue;
-      seen.add(n); prev[n] = c; q.push(n);
-      if (n === b) {
-        const path = [b];
-        while (path[0] !== a) path.unshift(prev[path[0]]);
-        return path;
-      }
+const isForeign = (st: Settlement) => st.owner !== 'player';
+const coastal = (s: GameState, st: Settlement) => {
+  const surf = getSurface(uni(s), st.body);
+  return neighbors(st.c, st.r, surf.w, surf.h).some(n => TERRAIN[tileAt(surf, n.c, n.r).t].water);
+};
+const spaceport = (st: Settlement) => st.orbital || hasFacility(st, 'launch') || (isForeign(st) && FACTION_MAP[st.owner]?.starfaring);
+
+/** Which kind of route can connect two settlements (or why not). */
+export function routeKind(s: GameState, a: Settlement, b: Settlement, preferWater = false): RouteKind | string {
+  const U = uni(s);
+  if (a.id === b.id) return 'Same settlement';
+  const sa = U.bodies[a.body].system, sb = U.bodies[b.body].system;
+  if (sa !== sb) {
+    if ((a.orbital || spaceport(a)) && (b.orbital || spaceport(b))) return 'ftl';
+    return 'Interstellar routes need a station or spaceport at both ends';
+  }
+  if (a.body === b.body) {
+    if (!a.orbital && !b.orbital) {
+      if (preferWater) return coastal(s, a) && coastal(s, b) ? 'water' : 'Both settlements must be on the coast';
+      return 'ground';
     }
+    if (a.orbital && b.orbital) return 'Same station';
+    const ground = a.orbital ? b : a, orb = a.orbital ? a : b;
+    if (!hasFacility(ground, 'launch')) return `${ground.name} needs a Launch Complex to reach orbit`;
+    return hasFacility(orb, 'tether') ? 'tether' : 'lift';
   }
-  return null;
+  if (!spaceport(a)) return `${a.name} needs a Launch Complex or station`;
+  if (!spaceport(b)) return `${b.name} needs a Launch Complex or station`;
+  return 'space';
 }
 
-const dist = (ax: number, ay: number, bx: number, by: number) => Math.hypot(bx - ax, by - ay);
-const level = (view: string) => (view === 'terra' ? 'terra' : view === 'sol' ? 'sol' : 'sys');
+export const transportsFor = (k: RouteKind) => ROUTE_TRANSPORTS[k];
 
-function threatier(a: string, b: string) {
-  return (REGION_MAP[a].baseThreat >= REGION_MAP[b].baseThreat) ? a : b;
-}
-
-export function hasFacility(s: GameState, siteId: string, f: string): boolean {
-  const st = s.sites[siteId];
-  return Object.entries(st.buildings).some(([b, n]) => n > 0 && BUILDING_MAP[b]?.facility === f);
-}
-
-export function tetherActive(s: GameState) { return hasFacility(s, 'haven', 'tether') && s.sites['saltflats'].owned; }
-
-/** Compute the legs a convoy travels from A to B, or an error string. */
-export function computeLegs(s: GameState, fromId: string, toId: string): Leg[] | string {
-  const A = SITE_MAP[fromId], B = SITE_MAP[toId];
-  if (!A || !B) return 'Unknown site';
-  if (fromId === toId) return 'Origin and destination are the same';
-  const legs: Leg[] = [];
-  const la = level(A.view), lb = level(B.view);
-
-  // Terra <-> Terra
-  if (la === 'terra' && lb === 'terra') {
-    legs.push({ type: 'ground', region: threatier(A.region, B.region), dist: dist(A.x, A.y, B.x, B.y), view: 'terra', ax: A.x, ay: A.y, bx: B.x, by: B.y });
-    return legs;
-  }
-  // Space-side endpoints: convert Terra end into a lift/tether leg to Haven.
-  const haven = SITE_MAP['haven'];
-  const liftLeg = (terraSite: string, reverse: boolean): Leg | string => {
-    const tether = terraSite === 'saltflats' && tetherActive(s);
-    if (!tether && !hasFacility(s, terraSite, 'launch')) return `${SITE_MAP[terraSite].name} needs a Launch Complex (or the Orbital Tether) to reach orbit`;
-    const l: Leg = { type: tether ? 'tether' : 'lift', region: tether ? null : 'terra_orbit', dist: tether ? 1 : 3, view: 'sol',
-      ax: SOL_TERRA.x, ay: SOL_TERRA.y, bx: haven.x, by: haven.y };
-    if (reverse) [l.ax, l.ay, l.bx, l.by] = [l.bx, l.by, l.ax, l.ay];
-    return l;
-  };
-
-  type P = { view: string; x: number; y: number; region: string };
-  let start: P, end: P;
-  const pre: Leg[] = [], post: Leg[] = [];
-  if (la === 'terra') {
-    const l = liftLeg(fromId, false); if (typeof l === 'string') return l; pre.push(l);
-    start = { view: 'sol', x: haven.x, y: haven.y, region: 'terra_orbit' };
-  } else start = { view: A.view, x: A.x, y: A.y, region: A.region };
-  if (lb === 'terra') {
-    const l = liftLeg(toId, true); if (typeof l === 'string') return l; post.push(l);
-    end = { view: 'sol', x: haven.x, y: haven.y, region: 'terra_orbit' };
-  } else end = { view: B.view, x: B.x, y: B.y, region: B.region };
-
-  legs.push(...pre);
-  if (start.view === end.view) {
-    if (start.x !== end.x || start.y !== end.y) {
-      legs.push({ type: 'space', region: threatier(start.region, end.region), dist: dist(start.x, start.y, end.x, end.y), view: start.view,
-        ax: start.x, ay: start.y, bx: end.x, by: end.y });
-    }
-  } else {
-    // Interstellar: start -> jump point -> lanes -> jump point -> end
-    const sa = start.view, sb = end.view;
-    const path = lanePath(sa, sb);
-    if (!path) return 'No fold-lane path';
-    for (const sys of path) if (!s.surveyed.includes(sys)) return `${SYSTEM_MAP[sys].name} has not been surveyed`;
-    const ja = SYSTEM_MAP[sa].jump, jb = SYSTEM_MAP[sb].jump;
-    legs.push({ type: 'space', region: start.region, dist: dist(start.x, start.y, ja.x, ja.y), view: sa, ax: start.x, ay: start.y, bx: ja.x, by: ja.y });
-    for (let i = 0; i < path.length - 1; i++) {
-      const p = SYSTEM_MAP[path[i]], q = SYSTEM_MAP[path[i + 1]];
-      legs.push({ type: 'ftl', region: laneId(p.id, q.id), dist: dist(p.x, p.y, q.x, q.y), view: 'galaxy', ax: p.x, ay: p.y, bx: q.x, by: q.y });
-    }
-    legs.push({ type: 'space', region: end.region, dist: dist(jb.x, jb.y, end.x, end.y), view: sb, ax: jb.x, ay: jb.y, bx: end.x, by: end.y });
-  }
-  legs.push(...post);
-  return legs;
-}
-
-export function legDays(s: GameState, leg: Leg, unitId: string): number {
-  const u = UNIT_MAP[unitId];
-  const m = getMods(s);
-  switch (leg.type) {
-    case 'ground': return Math.max(0.5, leg.dist / (u.speed * m.groundSpeedMult));
-    case 'tether': return 1;
-    case 'lift': return 3;
-    case 'space': return Math.max(0.5, leg.dist / (u.speed * m.spaceSpeedMult));
-    case 'ftl': return Math.max(1, leg.dist / (u.speed * 0.4 * m.ftlSpeedMult));
-  }
-}
-
-export function routeLegs(s: GameState, r: Route): Leg[] {
-  const l = computeLegs(s, r.from, r.to);
-  return typeof l === 'string' ? [] : l;
-}
-
-export function tripDays(s: GameState, legs: Leg[], unitId: string) {
-  return legs.reduce((a, l) => a + legDays(s, l, unitId), 0);
-}
-
-export function validTransportsFor(legs: Leg[]): string[] {
-  return Object.values(UNIT_MAP).filter(u => u.role === 'transport' && legs.every(l => u.legs.includes(l.type))).map(u => u.id);
-}
-export function validEscortsFor(legs: Leg[]): string[] {
-  return Object.values(UNIT_MAP).filter(u => u.role === 'escort' && legs.every(l => u.legs.includes(l.type))).map(u => u.id);
-}
-
-export function siteDocksUsed(s: GameState, siteId: string, exceptRoute?: number) {
-  return s.routes.filter(r => r.id !== exceptRoute && (r.from === siteId || r.to === siteId)).length;
-}
-
-export function isFactionSite(siteId: string) { return !!SITE_MAP[siteId]?.faction; }
-
-export function canRouteTo(s: GameState, siteId: string): string | null {
-  const d = SITE_MAP[siteId];
-  const st = s.sites[siteId];
-  if (d.faction) {
-    const f = s.factions[d.faction];
-    if (st.owned) return null;
-    if (!f.contacted) return 'No contact with this faction';
-    if (f.status === 'war') return `At war with the ${FACTION_MAP[d.faction].name}`;
-    if (f.relation < -20) return 'Relations too poor to trade';
-    return null;
-  }
-  if (siteId === 'haven' && !st.owned) return s.research.done.includes('p_orbital') ? null : 'Research Orbital Construction first';
-  if (!st.owned) return 'Not an owned site';
-  return null;
-}
-
-export function cargoCapacity(s: GameState, r: Route) {
-  const u = UNIT_MAP[r.transport];
-  return Math.floor(r.transports * (u.cargo ?? 0) * getMods(s).cargoMult);
-}
-
-// ------------------------------------------------------------ stock helpers
-export function siteAmount(s: GameState, siteId: string, res: Res): number {
-  const st = s.sites[siteId];
-  return res === 'colonists' ? st.pop : (st.stock[res] ?? 0);
-}
-
-function freeHousing(st: SiteState) { return Math.max(0, st.stats.housing - st.pop); }
-
-/** Amount of `res` en route to `siteId` on other convoys (prevents over-shipping). */
-function inbound(s: GameState, siteId: string, res: Res, except: number) {
-  let n = 0;
-  for (const r of s.routes) {
-    if (r.id === except) continue;
-    if (r.to === siteId && r.convoy.phase === 'go') n += r.convoy.cargo[res] ?? 0;
-    if (r.from === siteId && r.convoy.phase === 'return') n += r.convoy.cargo[res] ?? 0;
-  }
-  return n;
-}
-
-/**
- * Fill a convoy at `origin` for delivery to `dest` according to the manifest.
- * Manifest semantics: keep destination stocked at `target`, never draw origin below `reserve`.
- * Buying from / selling to a faction homeworld: target = amount per trip.
- */
-function loadCargo(s: GameState, r: Route, origin: string, dest: string, manifest: ManifestItem[]): Stock {
-  const cargo: Stock = {};
-  let cap = cargoCapacity(s, r);
-  const oDef = SITE_MAP[origin], dDef = SITE_MAP[dest];
-  const oSt = s.sites[origin], dSt = s.sites[dest];
-  const buyingFromFaction = !!oDef.faction && !oSt.owned;
-  const sellingToFaction = !!dDef.faction && !dSt.owned;
-  const m = getMods(s);
-  for (const item of manifest) {
-    if (cap <= 0) break;
-    const space = item.res === 'colonists' ? COLONIST_SPACE : 1;
-    let want: number;
-    if (sellingToFaction || buyingFromFaction) want = item.target;
-    else if (item.res === 'colonists') want = Math.min(item.target - dSt.pop, freeHousing(dSt)) - inbound(s, dest, item.res, r.id);
-    else want = item.target - (dSt.stock[item.res] ?? 0) - inbound(s, dest, item.res, r.id);
-    if (want <= 0.5) continue;
-    let avail: number;
-    if (buyingFromFaction) {
-      const fd = FACTION_MAP[oDef.faction!];
-      if (!fd.offers.includes(item.res)) continue;
-      const price = PRICES[item.res] * 1.5 / Math.max(0.5, m.tradeMult);
-      avail = Math.floor(s.credits / price);
-    } else {
-      avail = siteAmount(s, origin, item.res) - Math.max(item.reserve, item.res === 'colonists' ? 2 : 0);
-    }
-    const amt = Math.floor(Math.min(want, avail, cap / space));
-    if (amt <= 0) continue;
-    if (buyingFromFaction) {
-      s.credits -= amt * PRICES[item.res] * 1.5 / Math.max(0.5, m.tradeMult);
-    } else if (item.res === 'colonists') oSt.pop -= amt;
-    else oSt.stock[item.res] = (oSt.stock[item.res] ?? 0) - amt;
-    cargo[item.res] = (cargo[item.res] ?? 0) + amt;
-    cap -= amt * space;
-  }
-  return cargo;
-}
-
-/** Unload cargo at a site. Returns what could not be accepted (no space). */
-function unloadCargo(s: GameState, r: Route, siteId: string, cargo: Stock): Stock {
-  const d = SITE_MAP[siteId];
-  const st = s.sites[siteId];
-  const left: Stock = {};
-  const m = getMods(s);
-  if (d.faction && !st.owned) {
-    const fd = FACTION_MAP[d.faction];
-    const fs = s.factions[d.faction];
-    let total = 0;
-    for (const [res, amt] of Object.entries(cargo) as [Res, number][]) {
-      if (!amt) continue;
-      if (res === 'colonists') { left[res] = amt; continue; }
-      const wanted = fd.wants.includes(res);
-      const income = amt * PRICES[res] * (wanted ? 1.6 : 0.6) * m.tradeMult;
-      s.credits += income;
-      if (wanted) {
-        fs.relation = Math.min(100, fs.relation + amt * 0.015);
-        fs.knowledge = Math.min(100, fs.knowledge + amt * 0.008 * m.studyMult);
-      }
-      total += amt;
-      fs.traded += amt;
-    }
-    if (total > 0) s.stats.deliveredTotal += total;
-    return left;
-  }
-  const cap = st.stats.storage || 200;
-  for (const [res, amt] of Object.entries(cargo) as [Res, number][]) {
-    if (!amt) continue;
-    let accept: number;
-    if (res === 'colonists') {
-      accept = Math.min(amt, Math.max(0, Math.floor(freeHousing(st))));
-      st.pop += accept;
-    } else {
-      accept = Math.min(amt, Math.max(0, cap - (st.stock[res] ?? 0)));
-      add(st.stock, res, accept);
-    }
-    r.stats.delivered += accept;
-    s.stats.deliveredTotal += accept;
-    if (amt - accept > 0) left[res] = amt - accept;
-  }
-  return left;
-}
-
-function cargoTotal(c: Stock) {
-  let n = 0;
-  for (const [r, v] of Object.entries(c)) n += (v ?? 0) * (r === 'colonists' ? COLONIST_SPACE : 1);
-  return n;
-}
-
-function loadTime(s: GameState, a: string, b: string, amount: number) {
-  const ra = s.sites[a].stats.loadRate || 1000, rb = s.sites[b].stats.loadRate || 1000;
-  return 0.5 + amount / (Math.max(10, Math.min(ra, rb)) * getMods(s).loadMult);
-}
-
-function returnCargoHome(s: GameState, r: Route, cargo: Stock) {
-  const st = s.sites[r.from];
-  for (const [res, amt] of Object.entries(cargo) as [Res, number][]) {
-    if (!amt) continue;
-    if (res === 'colonists') st.pop += amt; else add(st.stock, res, amt);
-  }
-}
-
-// ------------------------------------------------------------ raids
-/** Visual effects queue consumed by the renderer (not saved). */
-export const fxQueue: { view: string; x: number; y: number; kind: 'raid' | 'repel'; t: number }[] = [];
-
-function raidCheck(s: GameState, r: Route, leg: Leg) {
-  if (!leg.region) return;
-  const reg = REGION_MAP[leg.region];
-  const rs = s.regions[leg.region];
-  const m = getMods(s);
-  const days = legDays(s, leg, r.transport);
-  const chance = Math.min(0.85, (rs.threat / 100) * (0.25 + days / 25)) * Math.max(0.1, m.raidChanceMult);
-  if (rand(s) >= chance) return;
-  r.stats.raids++;
-  const raider = rs.threat * reg.scale * (0.6 + rand(s) * 0.8);
-  const escortPow = groupPower(s, r.escorts, reg.shield, true);
-  const cargo = r.convoy.cargo;
-  const total = cargoTotal(cargo);
-  const where = `${reg.name}`;
-  fxQueue.push({ view: leg.view, x: (leg.ax + leg.bx) / 2, y: (leg.ay + leg.by) / 2, kind: escortPow >= raider ? 'repel' : 'raid', t: performance.now() });
-  if (fxQueue.length > 50) fxQueue.shift();
-  if (escortPow >= raider) {
-    r.stats.repelled++;
-    rs.notoriety = Math.max(0, rs.notoriety - 3);
-    const lossChance = (raider / Math.max(1, escortPow)) * 0.4 * Math.max(0.1, m.escortLossMult);
-    if (rand(s) < lossChance) {
-      const killed = destroyEscorts(s, r, 1);
-      if (killed) log(s, `⚔ ${r.name}: ${reg.raiders} repelled in ${where}, but we lost a ${UNIT_MAP[killed].name}.`, 'combat');
-    } else {
-      log(s, `⚔ ${r.name}: escorts drove off ${reg.raiders} in ${where}.`, 'combat');
-    }
-    return;
-  }
-  const severity = 1 - escortPow / raider;
-  const frac = Math.min(1, severity * (0.6 + rand(s) * 0.6));
-  let stolen = 0;
-  const recovery = Math.min(0.9, m.stolenRecovery);
-  for (const res of Object.keys(cargo) as Res[]) {
-    const take = Math.floor((cargo[res] ?? 0) * frac);
-    const kept = Math.floor(take * recovery);
-    cargo[res] = (cargo[res] ?? 0) - take + kept;
-    stolen += take - kept;
-  }
-  r.stats.stolen += stolen;
-  s.stats.stolenTotal += stolen;
-  rs.notoriety = Math.min(30, rs.notoriety + stolen / 60 + 0.5);
-  const shipsLost = Math.min(r.transports, Math.floor(r.transports * Math.max(0, severity - 0.3) * rand(s)) + (severity > 0.8 && rand(s) < 0.3 ? 1 : 0));
-  if (shipsLost > 0) {
-    r.transports -= shipsLost;
-    s.units[r.transport] -= shipsLost;
-    r.stats.lostShips += shipsLost;
-    s.stats.shipsLost += shipsLost;
-  }
-  const escortsN = Object.values(r.escorts).reduce((a, b) => a + b, 0);
-  const escLost = Math.round(escortsN * severity * 0.5 * Math.max(0.1, m.escortLossMult));
-  if (escLost > 0) destroyEscorts(s, r, escLost);
-  const parts = [];
-  if (stolen > 0) parts.push(`${stolen} cargo stolen`);
-  if (shipsLost > 0) parts.push(`${shipsLost} ${UNIT_MAP[r.transport].name}${shipsLost > 1 ? 's' : ''} destroyed`);
-  if (escLost > 0) parts.push(`${escLost} escort${escLost > 1 ? 's' : ''} lost`);
-  log(s, `☠ ${r.name} ambushed by ${reg.raiders} in ${where}! ${parts.join(', ') || 'Convoy scattered but intact'}.`, 'bad');
-  if (r.transports <= 0) {
-    log(s, `☠ ${r.name}: the entire convoy was lost. Assign new transports to resume the route.`, 'bad');
-    r.convoy = { phase: 'idle', t: 0, dur: 3, cargo: {}, legIdx: 0, legT: 0, raidedLeg: -1 };
-  }
-}
-
-function destroyEscorts(s: GameState, r: Route, n: number): string | null {
-  let last: string | null = null;
-  for (let i = 0; i < n; i++) {
-    const ids = Object.keys(r.escorts).filter(k => r.escorts[k] > 0);
-    if (!ids.length) break;
-    const id = ids[Math.floor(rand(s) * ids.length)];
-    r.escorts[id]--; s.units[id]--; s.stats.shipsLost++; r.stats.lostShips++;
-    last = id;
-  }
-  return last;
-}
-
-// ------------------------------------------------------------ convoy tick
-export function tickRoute(s: GameState, r: Route, dt: number) {
-  const c = r.convoy;
-  if (!r.active && (c.phase === 'load' || c.phase === 'idle')) return;
-  const legs = routeLegs(s, r);
-  if (!legs.length) return;
-  if (r.transports <= 0) { c.phase = 'idle'; return; }
-  c.t += dt;
-  switch (c.phase) {
-    case 'idle':
-      if (c.t >= c.dur) { c.phase = 'load'; c.t = 0; c.dur = 0; }
-      return;
-    case 'load': {
-      if (c.dur === 0) {
-        c.cargo = loadCargo(s, r, r.from, r.to, r.out);
-        const amount = cargoTotal(c.cargo);
-        if (amount === 0 && !r.back.length) { c.phase = 'idle'; c.t = 0; c.dur = 2; return; }
-        if (amount === 0 && r.back.length && !backHasDemand(s, r)) { c.phase = 'idle'; c.t = 0; c.dur = 2; return; }
-        c.dur = loadTime(s, r.from, r.to, amount);
-      }
-      if (c.t >= c.dur) { c.phase = 'go'; c.t = 0; c.legIdx = 0; c.legT = 0; c.raidedLeg = -1; }
-      return;
-    }
-    case 'go':
-    case 'return': {
-      const seq = c.phase === 'go' ? legs : [...legs].reverse();
-      let remaining = dt;
-      while (remaining > 0 && c.legIdx < seq.length) {
-        const leg = seq[c.legIdx];
-        if (c.raidedLeg !== c.legIdx) {
-          c.raidedLeg = c.legIdx;
-          raidCheck(s, r, leg);
-          if ((c.phase as string) === 'idle') return;
-        }
-        const d = legDays(s, leg, r.transport);
-        const step = Math.min(remaining, d - c.legT);
-        c.legT += step; remaining -= step;
-        if (c.legT >= d - 1e-9) { c.legIdx++; c.legT = 0; }
-      }
-      if (c.legIdx >= seq.length) {
-        if (c.phase === 'go') {
-          const left = unloadCargo(s, r, r.to, c.cargo);
-          const back = loadCargo(s, r, r.to, r.from, r.back);
-          c.cargo = { ...left };
-          for (const [k, v] of Object.entries(back) as [Res, number][]) c.cargo[k] = (c.cargo[k] ?? 0) + v;
-          c.phase = 'unload'; c.t = 0; c.dur = loadTime(s, r.from, r.to, cargoTotal(c.cargo) + 20);
-        } else {
-          const left = unloadCargo(s, r, r.from, c.cargo);
-          returnCargoHome(s, r, left); // couldn't fit: stays in the convoy's home yard (over cap)
-          c.cargo = {};
-          r.stats.trips++;
-          c.phase = 'load'; c.t = 0; c.dur = 0;
-        }
-      }
-      return;
-    }
-    case 'unload':
-      if (c.t >= c.dur) { c.phase = 'return'; c.t = 0; c.legIdx = 0; c.legT = 0; c.raidedLeg = -1; }
-      return;
-  }
-}
-
-function backHasDemand(s: GameState, r: Route) {
-  for (const it of r.back) {
-    const have = siteAmount(s, r.from, it.res);
-    if (SITE_MAP[r.to].faction && !s.sites[r.to].owned) return true;
-    if (it.target - have > 0.5 && siteAmount(s, r.to, it.res) - it.reserve > 0.5) return true;
+function sameRegion(s: GameState, u: Unit, st: Settlement, k: RouteKind) {
+  const U = uni(s);
+  if (k === 'ftl') return true;
+  if (u.loc.k === 'surf' || u.loc.k === 'orbit') {
+    if (k === 'ground' || k === 'water' || k === 'tether') return u.loc.k === 'surf' && u.loc.body === st.body;
+    return U.bodies[u.loc.body].system === U.bodies[st.body].system;
   }
   return false;
 }
 
-/** Map-space position of a convoy for rendering. */
-export function convoyPosition(s: GameState, r: Route): { view: string; x: number; y: number; dir: number } | null {
-  const c = r.convoy;
-  if (c.phase !== 'go' && c.phase !== 'return') return null;
-  const legs = routeLegs(s, r);
-  const seq = c.phase === 'go' ? legs : legs.map(l => ({ ...l, ax: l.bx, ay: l.by, bx: l.ax, by: l.ay })).reverse();
-  const leg = seq[Math.min(c.legIdx, seq.length - 1)];
-  if (!leg) return null;
-  const f = Math.min(1, c.legT / legDays(s, leg, r.transport));
-  return { view: leg.view, x: leg.ax + (leg.bx - leg.ax) * f, y: leg.ay + (leg.by - leg.ay) * f, dir: Math.atan2(leg.by - leg.ay, leg.bx - leg.ax) };
+export function idleUnits(s: GameState, type: string, origin: Settlement, k: RouteKind) {
+  return s.units.filter(u => u.owner === 'player' && u.type === type && u.route == null && u.escortOf == null && sameRegion(s, u, origin, k));
+}
+export function idleEscorts(s: GameState, origin: Settlement, k: RouteKind) {
+  return s.units.filter(u => {
+    const d = UNIT_MAP[u.type];
+    return u.owner === 'player' && d.role === 'combat' && ESCORT_CATS[k].includes(d.cat) && u.route == null && u.escortOf == null && sameRegion(s, u, origin, k);
+  });
 }
 
-// ------------------------------------------------------------ route management
-export function createRoute(s: GameState, from: string, to: string, transport: string, transports: number,
-  escorts: Record<string, number>, out: ManifestItem[], back: ManifestItem[]): string | Route {
-  const legs = computeLegs(s, from, to);
-  if (typeof legs === 'string') return legs;
-  const fromErr = canRouteTo(s, from); if (fromErr || SITE_MAP[from].faction) return fromErr ?? 'Routes must start at one of your sites';
-  const toErr = canRouteTo(s, to); if (toErr) return toErr;
-  if (!validTransportsFor(legs).includes(transport)) return `${UNIT_MAP[transport].name} cannot travel this route`;
-  for (const id of Object.keys(escorts)) if (escorts[id] > 0 && !validEscortsFor(legs).includes(id)) return `${UNIT_MAP[id].name} cannot escort this route`;
-  if (transports < 1) return 'Assign at least one transport';
-  if (unitsFree(s, transport) < transports) return `Not enough idle ${UNIT_MAP[transport].name}s`;
-  for (const [id, n] of Object.entries(escorts)) if (n > 0 && unitsFree(s, id) < n) return `Not enough idle ${UNIT_MAP[id].name}s`;
-  for (const site of [from, to]) {
-    if (SITE_MAP[site].faction && !s.sites[site].owned) continue;
-    if (siteDocksUsed(s, site) >= s.sites[site].stats.docks) return `${SITE_MAP[site].name} has no free route docks — build a Supply Depot`;
+export function docksUsed(s: GameState, st: Settlement, except?: number) {
+  return s.routes.filter(r => r.id !== except && (r.from === st.id || r.to === st.id)).length;
+}
+
+export function createRoute(s: GameState, fromId: number, toId: number, opts: { water?: boolean; transport: string; n: number; escorts: number[]; out: ManifestItem[]; back: ManifestItem[] }): Route | string {
+  const a = settlementById(s, fromId), b = settlementById(s, toId);
+  if (!a || !b) return 'Unknown settlement';
+  if (a.owner !== 'player') return 'Routes must start at your settlement';
+  if (isForeign(b)) {
+    const f = s.factions[b.owner];
+    if (!f?.contacted || f.status === 'war' || f.relation < -20) return 'They will not trade with us';
   }
+  const k = routeKind(s, a, b, opts.water);
+  if (!['ground', 'water', 'lift', 'tether', 'space', 'ftl'].includes(k)) return k;
+  const kind = k as RouteKind;
+  if (!ROUTE_TRANSPORTS[kind].includes(opts.transport)) return `${UNIT_MAP[opts.transport].name} cannot run this route`;
+  if (kind === 'space' && opts.transport === 'freighter' && (!a.orbital || !b.orbital)) return 'Bulk Freighters can only dock at stations';
+  for (const st of [a, b]) if (!isForeign(st) && docksUsed(s, st) >= st.stats.docks) return `${st.name} has no free dock (build a Supply Depot)`;
+  const pool = idleUnits(s, opts.transport, a, kind);
+  const have = pool.reduce((x, u) => x + u.count, 0);
+  if (have < opts.n) return `Only ${have} idle ${UNIT_MAP[opts.transport].name}s available nearby`;
+  const escPool = idleEscorts(s, a, kind).map(u => u.id);
+  if (opts.escorts.some(e => !escPool.includes(e))) return 'An escort is not available';
+  // consume transports into one convoy stack
+  let need = opts.n;
+  for (const u of pool) { if (need <= 0) break; const take = Math.min(u.count, need); u.count -= take; need -= take; if (u.count <= 0) killUnit(s, u); }
+  const startLoc = a.orbital ? { k: 'orbit' as const, body: a.body } : { k: 'surf' as const, body: a.body, c: a.c, r: a.r };
+  const convoy = spawnUnit(s, opts.transport, 'player', startLoc, { count: opts.n, mp: 0 });
   const r: Route = {
-    id: s.nextId++, name: `${SITE_MAP[from].name} → ${SITE_MAP[to].name}`, from, to, transport, transports,
-    escorts: Object.fromEntries(Object.entries(escorts).filter(([, n]) => n > 0)), out, back, active: true,
-    convoy: { phase: 'load', t: 0, dur: 0, cargo: {}, legIdx: 0, legT: 0, raidedLeg: -1 },
-    stats: { trips: 0, delivered: 0, stolen: 0, lostShips: 0, raids: 0, repelled: 0 },
+    id: s.nextId++, name: `${a.name} → ${b.name}`, from: a.id, to: b.id, kind, transport: opts.transport, n: opts.n,
+    convoy: convoy.id, escorts: [...opts.escorts], out: opts.out, back: opts.back, active: true, phase: 'out',
+    stats: { trips: 0, delivered: 0, stolen: 0, lost: 0, ambushes: 0 },
   };
+  convoy.route = r.id;
+  for (const e of opts.escorts) { const eu = unitById(s, e)!; eu.escortOf = convoy.id; eu.loc = { ...startLoc }; eu.dest = undefined; }
   s.routes.push(r);
-  log(s, `New supply route: ${r.name} (${transports}× ${UNIT_MAP[transport].name}).`, 'info');
+  loadAt(s, r, convoy, a, b, r.out);
+  log(s, `New ${kind} route: ${r.name} (${opts.n}× ${UNIT_MAP[opts.transport].name}${opts.escorts.length ? `, ${opts.escorts.length} escorts` : ', unescorted'}).`);
   return r;
 }
 
 export function deleteRoute(s: GameState, id: number) {
   const r = s.routes.find(x => x.id === id);
   if (!r) return;
-  // Cargo in transit is returned to origin (abstracted)
-  if (r.convoy.cargo) returnCargoHome(s, r, r.convoy.cargo);
+  const c = unitById(s, r.convoy);
+  if (c) { c.route = undefined; const home = settlementById(s, r.from); if (home) for (const [k, v] of Object.entries(c.cargo) as [Res, number][]) add(home.stock, k, v); c.cargo = {}; }
+  for (const e of r.escorts) { const eu = unitById(s, e); if (eu) eu.escortOf = undefined; }
   s.routes = s.routes.filter(x => x.id !== id);
 }
 
-export function describeLegs(legs: Leg[]) {
-  return legs.map(l => `${l.type}${l.region ? ` (${REGION_MAP[l.region].name})` : ''}`).join(' → ');
+// ------------------------------------------------------------ cargo handling
+function amountAt(st: Settlement, r: Res) { return r === 'colonists' ? st.pop : (st.stock[r] ?? 0); }
+
+function loadAt(s: GameState, route: Route, c: Unit, origin: Settlement, dest: Settlement, manifest: ManifestItem[]) {
+  let cap = Math.floor(c.count * (UNIT_MAP[c.type].cargo ?? 0) * getMods(s).cargoMult);
+  const m = getMods(s);
+  for (const it of manifest) {
+    if (cap <= 0) break;
+    const space = it.res === 'colonists' ? COLONIST_SPACE : 1;
+    let want: number;
+    if (isForeign(dest) || isForeign(origin)) want = it.target;
+    else if (it.res === 'colonists') want = Math.min(it.target - dest.pop, Math.max(0, dest.stats.housing - dest.pop));
+    else want = it.target - amountAt(dest, it.res);
+    if (want <= 0.5) continue;
+    let avail: number;
+    if (isForeign(origin)) {
+      if (!FACTION_MAP[origin.owner]?.offers.includes(it.res)) continue;
+      avail = Math.floor(s.credits / (PRICES[it.res] * 1.5 / Math.max(0.5, m.tradeMult)));
+    } else avail = amountAt(origin, it.res) - Math.max(it.reserve, it.res === 'colonists' ? 2 : 0);
+    const amt = Math.floor(Math.min(want, avail, cap / space));
+    if (amt <= 0) continue;
+    if (isForeign(origin)) s.credits -= amt * PRICES[it.res] * 1.5 / Math.max(0.5, m.tradeMult);
+    else if (it.res === 'colonists') origin.pop -= amt;
+    else origin.stock[it.res] = (origin.stock[it.res] ?? 0) - amt;
+    add(c.cargo, it.res, amt);
+    cap -= amt * space;
+  }
 }
 
-export const resName = (r: Res) => RES_INFO[r].name;
+function unloadAt(s: GameState, route: Route, c: Unit, st: Settlement) {
+  const m = getMods(s);
+  if (isForeign(st)) {
+    const d = FACTION_MAP[st.owner], f = s.factions[st.owner];
+    if (!d || !f) return;
+    for (const [res, amt] of Object.entries(c.cargo) as [Res, number][]) {
+      if (!amt || res === 'colonists') continue;
+      const wanted = d.wants.includes(res);
+      s.credits += amt * PRICES[res] * (wanted ? 1.6 : 0.6) * m.tradeMult;
+      if (wanted) { f.relation = Math.min(100, f.relation + amt * 0.03); f.knowledge = Math.min(100, f.knowledge + amt * 0.02 * m.studyMult); }
+      f.traded += amt; route.stats.delivered += amt;
+      delete c.cargo[res];
+    }
+    return;
+  }
+  for (const [res, amt] of Object.entries(c.cargo) as [Res, number][]) {
+    if (!amt) continue;
+    let accept: number;
+    if (res === 'colonists') { accept = Math.min(amt, Math.max(0, Math.floor(st.stats.housing - st.pop))); st.pop += accept; }
+    else { accept = Math.min(amt, Math.max(0, st.stats.storage - (st.stock[res] ?? 0))); add(st.stock, res, accept); }
+    route.stats.delivered += accept;
+    c.cargo[res] = amt - accept;
+    if (!c.cargo[res]) delete c.cargo[res];
+  }
+}
+
+// ------------------------------------------------------------ movement per turn
+function surfaceTarget(s: GameState, route: Route, st: Settlement, c: Unit): Hex {
+  if (route.kind !== 'water') return { c: st.c, r: st.r };
+  const surf = getSurface(uni(s), st.body);
+  const water = neighbors(st.c, st.r, surf.w, surf.h).filter(n => isFinite(moveCost(s, c, st.body, n.c, n.r, true)));
+  return water.sort((a, b) => hexDist(a, c.loc as any) - hexDist(b, c.loc as any))[0] ?? { c: st.c, r: st.r };
+}
+
+function atSettlement(c: Unit, st: Settlement, kind: RouteKind) {
+  const l = c.loc;
+  if (st.orbital || kind === 'space' || kind === 'ftl') return l.k === 'orbit' && l.body === st.body;
+  if (l.k !== 'surf' || l.body !== st.body) return false;
+  return kind === 'water' ? hexDist(l, st) <= 1 : l.c === st.c && l.r === st.r;
+}
+
+function syncEscorts(s: GameState, c: Unit) {
+  for (const e of s.units) if (e.escortOf === c.id && e.loc.k !== 'surf') e.loc = JSON.parse(JSON.stringify(c.loc));
+}
+
+export function tickRoutes(s: GameState) {
+  for (const r of [...s.routes]) {
+    const c = unitById(s, r.convoy);
+    const from = settlementById(s, r.from), to = settlementById(s, r.to);
+    if (!from || !to) { deleteRoute(s, r.id); continue; }
+    if (!c) continue; // convoy destroyed; route waits for a new one
+    if (!r.active && r.phase === 'out' && atSettlement(c, from, r.kind)) continue;
+    const dest = r.phase === 'out' ? to : from;
+    const origin = r.phase === 'out' ? from : to;
+    if (c.loc.k === 'transit' || c.loc.k === 'ftl') { syncEscorts(s, c); continue; } // in flight; advanced by the space tick
+    if (atSettlement(c, dest, r.kind)) {
+      unloadAt(s, r, c, dest);
+      if (r.phase === 'out') { loadAt(s, r, c, to, from, r.back); r.phase = 'back'; }
+      else {
+        r.stats.trips++;
+        // leftover cargo the origin couldn't store stays aboard
+        loadAt(s, r, c, from, to, r.out); r.phase = 'out';
+        if (!Object.keys(c.cargo).length && !r.back.length) continue; // nothing to haul: wait at home
+      }
+      continue;
+    }
+    c.mp = UNIT_MAP[c.type].mp + (getMods(s).loadMult - 1);
+    switch (r.kind) {
+      case 'ground': case 'water': {
+        const target = surfaceTarget(s, r, dest, c);
+        const path = findPath(c.loc as Hex, target, uni(s).bodies[dest.body].w, uni(s).bodies[dest.body].h, (cc, rr) => moveCost(s, c, dest.body, cc, rr));
+        if (path) walk(s, c, path);
+        if (atSettlement(c, dest, r.kind)) { unloadAt(s, r, c, dest); if (r.phase === 'out') { loadAt(s, r, c, to, from, r.back); r.phase = 'back'; } else { r.stats.trips++; loadAt(s, r, c, from, to, r.out); r.phase = 'out'; } }
+        break;
+      }
+      case 'tether': {
+        // round trip within the turn, no risk
+        unloadAt(s, r, c, to); loadAt(s, r, c, to, from, r.back); unloadAt(s, r, c, from); loadAt(s, r, c, from, to, r.out);
+        r.stats.trips++;
+        break;
+      }
+      case 'lift': {
+        c.loc = dest.orbital ? { k: 'orbit', body: dest.body } : { k: 'surf', body: dest.body, c: dest.c, r: dest.r };
+        for (const e of s.units) if (e.escortOf === c.id) e.loc = JSON.parse(JSON.stringify(dest.orbital ? c.loc : { k: 'orbit', body: dest.body }));
+        break;
+      }
+      case 'space': {
+        if (c.loc.k === 'surf') c.loc = { k: 'orbit', body: c.loc.body };
+        if (c.loc.k === 'orbit' && c.loc.body === dest.body) break;
+        orderTransit(s, c, dest.body);
+        for (const e of s.units) if (e.escortOf === c.id) e.loc = JSON.parse(JSON.stringify(c.loc));
+        break;
+      }
+      case 'ftl': {
+        if (c.loc.k !== 'orbit') break;
+        const U = uni(s);
+        const destSys = U.bodies[dest.body].system;
+        if (U.bodies[c.loc.body].system === destSys) { orderTransit(s, c, dest.body); }
+        else if (lanePath(U, U.bodies[c.loc.body].system, destSys)) { orderJump(s, c, destSys); }
+        for (const e of s.units) if (e.escortOf === c.id) e.loc = JSON.parse(JSON.stringify(c.loc));
+        break;
+      }
+    }
+  }
+}
+
+/** After FTL arrival at a jump point, convoys continue to their destination body. */
+export function continueFtlConvoys(s: GameState) {
+  for (const r of s.routes) {
+    if (r.kind !== 'ftl') continue;
+    const c = unitById(s, r.convoy);
+    const dest = settlementById(s, r.phase === 'out' ? r.to : r.from);
+    if (!c || !dest || c.loc.k !== 'orbit') continue;
+    if (c.loc.body.endsWith(':jump') && uni(s).bodies[c.loc.body].system === uni(s).bodies[dest.body].system && c.loc.body !== dest.body) {
+      orderTransit(s, c, dest.body);
+      for (const e of s.units) if (e.escortOf === c.id) e.loc = JSON.parse(JSON.stringify(c.loc));
+    }
+  }
+}
+
+export function reassignConvoy(s: GameState, r: Route, n: number): string | null {
+  const from = settlementById(s, r.from);
+  if (!from) return 'Origin lost';
+  const pool = idleUnits(s, r.transport, from, r.kind);
+  const have = pool.reduce((x, u) => x + u.count, 0);
+  if (have < n) return `Only ${have} idle ${UNIT_MAP[r.transport].name}s nearby`;
+  let need = n;
+  for (const u of pool) { if (need <= 0) break; const take = Math.min(u.count, need); u.count -= take; need -= take; if (u.count <= 0) killUnit(s, u); }
+  const existing = unitById(s, r.convoy);
+  if (existing) { existing.count += n; return null; }
+  const loc = from.orbital ? { k: 'orbit' as const, body: from.body } : { k: 'surf' as const, body: from.body, c: from.c, r: from.r };
+  const c = spawnUnit(s, r.transport, 'player', loc, { count: n, route: r.id });
+  r.convoy = c.id; r.phase = 'out'; r.n = n;
+  return null;
+}
+
+export const cargoTotal = (c: Stock) => Object.entries(c).reduce((a, [k, v]) => a + (v ?? 0) * (k === 'colonists' ? COLONIST_SPACE : 1), 0);

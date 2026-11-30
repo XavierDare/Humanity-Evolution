@@ -1,0 +1,393 @@
+import { UNIT_MAP, isSurfaceCat, type UnitDef } from '../data/units';
+import { BUILDING_MAP } from '../data/buildings';
+import type { Res } from '../data/types';
+import { TERRAIN } from '../world/terrain';
+import { bodyDistance, getSurface, lanePath, systemDistance, tileAt } from '../world/gen';
+import { findPath, hexDist, neighbors, reachable, type Hex } from '../world/hex';
+import {
+  add, getMods, hasTech, isHostile, log, rand, settlementAt, uni, unitsAt,
+  type GameState, type Owner, type Settlement, type Unit,
+} from './state';
+import { refreshExplored } from './fog';
+
+// ------------------------------------------------------------ events for the renderer (not saved)
+export type SimEvent =
+  | { k: 'phase'; owner: Owner }
+  | { k: 'move'; unit: number; body: string; path: Hex[] }
+  | { k: 'battle'; body: string | null; c: number; r: number; orbit: string | null; attacker: number; defender: number | null; dmgA: number; dmgD: number; killed: number[] }
+  | { k: 'spawn'; unit: number };
+export const EVENTS: SimEvent[] = [];
+export const emit = (e: SimEvent) => { EVENTS.push(e); if (EVENTS.length > 3000) EVENTS.splice(0, 1000); };
+
+// ------------------------------------------------------------ creation
+export function spawnUnit(s: GameState, type: string, owner: Owner, loc: Unit['loc'], extra: Partial<Unit> = {}): Unit {
+  const u: Unit = { id: s.nextId++, type, owner, loc, hp: 10, mp: 0, acted: true, count: 1, cargo: {}, ...extra };
+  s.units.push(u);
+  emit({ k: 'spawn', unit: u.id });
+  return u;
+}
+
+export function killUnit(s: GameState, u: Unit) {
+  s.units = s.units.filter(x => x.id !== u.id);
+  for (const r of s.routes) {
+    if (r.convoy === u.id) r.convoy = null;
+    r.escorts = r.escorts.filter(e => e !== u.id);
+  }
+}
+
+export const maxMp = (s: GameState, u: Unit) => UNIT_MAP[u.type].mp + (u.route != null && u.owner === 'player' ? getMods(s).loadMult - 1 : 0);
+
+// ------------------------------------------------------------ surface movement
+export function moveCost(s: GameState, u: Unit, body: string, c: number, r: number, ignoreUnits = false): number {
+  const d = UNIT_MAP[u.type];
+  const tile = tileAt(getSurface(uni(s), body), c, r);
+  const T = TERRAIN[tile.t];
+  let cost: number;
+  if (d.cat === 'water') cost = T.water ? 1 : Infinity;
+  else if (d.amphib) cost = T.water ? 1 : T.cost;
+  else if (T.water) cost = Infinity;
+  else if (d.cat === 'land' && tile.t === 'mountains') cost = Infinity;
+  else cost = T.cost;
+  if (!isFinite(cost) || ignoreUnits) return cost;
+  // can't walk into hostiles; hostile settlements block too
+  for (const o of unitsAt(s, body, c, r)) if (o.id !== u.id && isHostile(s, u.owner, o.owner)) return Infinity;
+  const st = settlementAt(s, body, c, r);
+  if (st && isHostile(s, u.owner, st.owner)) return Infinity;
+  // water units can dock into a friendly coastal settlement hex
+  return cost;
+}
+
+export function reachableHexes(s: GameState, u: Unit) {
+  if (u.loc.k !== 'surf') return new Map<number, number>();
+  const l = u.loc;
+  const b = uni(s).bodies[l.body];
+  return reachable({ c: l.c, r: l.r }, u.mp, b.w, b.h, (c, r) => moveCost(s, u, l.body, c, r));
+}
+
+export function pathTo(s: GameState, u: Unit, target: Hex, ignoreUnits = false): Hex[] | null {
+  if (u.loc.k !== 'surf') return null;
+  const l = u.loc;
+  const b = uni(s).bodies[l.body];
+  return findPath({ c: l.c, r: l.r }, target, b.w, b.h, (c, r) => moveCost(s, u, l.body, c, r, ignoreUnits));
+}
+
+/** Walk along a path as far as movement allows. Returns hexes actually walked (incl. start). */
+export function walk(s: GameState, u: Unit, path: Hex[]): Hex[] {
+  if (u.loc.k !== 'surf' || path.length < 2) return [];
+  const l = u.loc;
+  const walked: Hex[] = [path[0]];
+  for (let i = 1; i < path.length; i++) {
+    const h = path[i];
+    const cost = moveCost(s, u, l.body, h.c, h.r);
+    if (!isFinite(cost)) break;
+    if (u.mp <= 0) break;
+    if (cost > u.mp && walked.length > 1) break; // first step always allowed with any mp
+    u.mp = Math.max(0, u.mp - cost);
+    walked.push(h);
+    l.c = h.c; l.r = h.r;
+  }
+  if (walked.length > 1) {
+    emit({ k: 'move', unit: u.id, body: l.body, path: walked });
+    // escorts follow their convoy
+    for (const e of s.units) if (e.escortOf === u.id && e.loc.k === 'surf') {
+      e.loc = { ...l };
+      emit({ k: 'move', unit: e.id, body: l.body, path: walked });
+    }
+    if (u.owner === 'player') refreshExplored(s);
+  }
+  return walked;
+}
+
+export function moveUnitTo(s: GameState, u: Unit, target: Hex): string | null {
+  if (u.loc.k !== 'surf') return 'Not on a surface';
+  if (u.mp <= 0) return 'No movement left';
+  const path = pathTo(s, u, target);
+  if (!path) return 'No path';
+  const walked = walk(s, u, path);
+  const at = walked[walked.length - 1];
+  u.dest = at && (at.c !== target.c || at.r !== target.r) ? target : undefined;
+  return null;
+}
+
+// ------------------------------------------------------------ combat
+export function attackPower(s: GameState, u: Unit, enemyShield: number) {
+  const d = UNIT_MAP[u.type];
+  const human = u.owner === 'player';
+  const m = getMods(s);
+  const pierce = human ? Math.min(0.9, m.shieldPierce) : 0;
+  const kin = d.atk * (human ? m.ballisticMult : 1) * (1 - enemyShield * 0.6 * (1 - pierce));
+  const nrgOn = !human || m.energyWeapons > 0;
+  const nrg = nrgOn ? d.nrg * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield) : 0;
+  const escort = human && (u.escortOf != null) ? m.escortMult : 1;
+  return (kin + nrg) * escort;
+}
+
+export function defensePower(s: GameState, u: Unit) {
+  const d = UNIT_MAP[u.type];
+  const human = u.owner === 'player';
+  let def = d.def * (human ? getMods(s).hullMult : 1);
+  if (u.loc.k === 'surf') {
+    const t = tileAt(getSurface(uni(s), u.loc.body), u.loc.c, u.loc.r).t;
+    def *= t === 'mountains' ? 1.5 : t === 'hills' ? 1.25 : t === 'forest' || t === 'jungle' || t === 'ruins' ? 1.15 : 1;
+    if (settlementAt(s, u.loc.body, u.loc.c, u.loc.r)) def *= 1.25;
+  }
+  return def;
+}
+
+function strength(s: GameState, u: Unit, vsShield: number, defending: boolean) {
+  const hpf = 0.4 + 0.6 * (u.hp / 10);
+  const atk = attackPower(s, u, vsShield);
+  return (defending ? defensePower(s, u) * 0.7 + atk * 0.5 : atk + defensePower(s, u) * 0.2) * hpf;
+}
+
+/** Resolve one attack. Returns damage dealt. */
+export function battle(s: GameState, att: Unit, defenders: Unit[]): { dmgA: number; dmgD: number; def: Unit } | null {
+  if (!defenders.length) return null;
+  const ad = UNIT_MAP[att.type];
+  // best defender takes the hit; others in the stack add support
+  const ranked = [...defenders].sort((a, b) => strength(s, b, ad.shield, true) - strength(s, a, ad.shield, true));
+  const def = ranked[0];
+  const dd = UNIT_MAP[def.type];
+  const A = strength(s, att, dd.shield, false);
+  let D = strength(s, def, ad.shield, true);
+  for (const o of ranked.slice(1)) D += strength(s, o, ad.shield, true) * 0.3;
+  const roll = () => 0.75 + rand(s) * 0.5;
+  const total = A + D || 1;
+  const dmgD = Math.min(10, Math.round(7 * (A / total) * roll()));
+  const dmgA = Math.min(10, Math.round(5 * (D / total) * roll() * (ad.atk + ad.nrg > 0 ? 1 : 1.5)));
+  def.hp -= dmgD; att.hp -= dmgA;
+  att.acted = true; att.mp = 0;
+  const killed: number[] = [];
+  const where = att.loc;
+  // Convoy losses: a "killed" transport stack loses one vehicle and its share of cargo
+  if (def.hp <= 0 && def.count > 1) {
+    def.count--; def.hp = 10;
+    if (def.owner === 'player') { s.routes.find(r => r.convoy === def.id) && (s.routes.find(r => r.convoy === def.id)!.stats.lost++); }
+  }
+  if (UNIT_MAP[def.type].role === 'transport' && dmgD > 0) stealCargo(s, att, def, Math.min(1, dmgD / 10 + (def.hp <= 0 ? 1 : 0)));
+  for (const u of [def, att]) if (u.hp <= 0) { killed.push(u.id); killUnit(s, u); }
+  emit({ k: 'battle', body: where.k === 'surf' ? where.body : null, c: where.k === 'surf' ? where.c : 0, r: where.k === 'surf' ? where.r : 0,
+    orbit: where.k === 'orbit' ? where.body : null, attacker: att.id, defender: def.id, dmgA, dmgD, killed });
+  const an = unitLabel(s, att), dn = unitLabel(s, def);
+  if (att.owner === 'player' || def.owner === 'player') {
+    const at = where.k === 'surf' ? { body: where.body, c: where.c, r: where.r } : undefined;
+    const outcome = killed.includes(def.id) ? `${dn} destroyed` : killed.includes(att.id) ? `${an} destroyed` : `${dmgD} vs ${dmgA} damage`;
+    log(s, `⚔ ${an} attacked ${dn}: ${outcome}.`, def.owner === 'player' && killed.includes(def.id) ? 'bad' : 'combat', at);
+  }
+  return { dmgA, dmgD, def };
+}
+
+function stealCargo(s: GameState, thief: Unit, victim: Unit, frac: number) {
+  const recov = victim.owner === 'player' ? Math.min(0.9, getMods(s).stolenRecovery) : 0;
+  let total = 0;
+  for (const [r, v] of Object.entries(victim.cargo) as [Res, number][]) {
+    const take = Math.floor((v ?? 0) * frac);
+    if (take <= 0) continue;
+    victim.cargo[r] = (v ?? 0) - take + Math.floor(take * recov);
+    total += take - Math.floor(take * recov);
+    add(thief.cargo, r, take);
+  }
+  const route = s.routes.find(r => r.convoy === victim.id);
+  if (route) { route.stats.stolen += total; route.stats.ambushes++; }
+  if (total > 0 && victim.owner === 'player') log(s, `☠ Raiders stole ${total} cargo from ${unitLabel(s, victim)}.`, 'bad');
+}
+
+export function unitLabel(s: GameState, u: Unit) {
+  const d = UNIT_MAP[u.type];
+  const who = u.owner === 'player' ? '' : u.owner === 'raiders' ? 'Raider ' : u.owner === 'wild' ? '' : (s.factions[u.owner] ? u.owner[0].toUpperCase() + u.owner.slice(1) + ' ' : '');
+  return `${who}${d.name}${u.count > 1 ? ` ×${u.count}` : ''}`;
+}
+
+/** Player/AI attack on a surface hex: units first, then the settlement itself. */
+export function attackHex(s: GameState, att: Unit, c: number, r: number): string | null {
+  if (att.loc.k !== 'surf') return 'Not on a surface';
+  const d = UNIT_MAP[att.type];
+  if (d.atk + d.nrg <= 0) return 'This unit cannot attack';
+  if (att.acted) return 'Already attacked this turn';
+  if (hexDist(att.loc, { c, r }) !== 1) return 'Target must be adjacent';
+  const body = att.loc.body;
+  const enemies = unitsAt(s, body, c, r).filter(o => isHostile(s, att.owner, o.owner));
+  const isWaterTarget = TERRAIN[tileAt(getSurface(uni(s), body), c, r).t].water;
+  if (enemies.length) {
+    if (d.cat !== 'water' && !d.amphib && isWaterTarget && d.cat !== 'land') return 'Cannot reach targets on water';
+    battle(s, att, enemies);
+    afterSurfaceAttack(s, att, body, c, r);
+    return null;
+  }
+  const st = settlementAt(s, body, c, r);
+  if (st && isHostile(s, att.owner, st.owner)) { assaultSettlement(s, att, st); return null; }
+  return 'Nothing hostile there';
+}
+
+function afterSurfaceAttack(s: GameState, att: Unit, body: string, c: number, r: number) {
+  // Clearing camps/nests: winning a fight on an emptied lair destroys it
+  const tile = tileAt(getSurface(uni(s), body), c, r);
+  const key = `${body}:${c}:${r}`;
+  if ((tile.f === 'camp' || tile.f === 'nest') && !s.cleared.includes(key) && att.hp > 0 && att.owner === 'player') {
+    const left = unitsAt(s, body, c, r).filter(o => o.owner === 'raiders' || o.owner === 'wild');
+    if (!left.length) {
+      s.cleared.push(key);
+      const loot = tile.f === 'camp' ? 40 : 0;
+      log(s, tile.f === 'camp' ? `★ Raider camp destroyed! Recovered ${loot} alloys of stolen goods (sent to HQ).` : '★ Creature nest burned out.', 'good', { body, c, r });
+      const hq = s.settlements.find(x => x.id === s.hq);
+      if (hq && loot) add(hq.stock, 'alloys', loot);
+    }
+  }
+}
+
+export function settlementDefense(s: GameState, st: Settlement) {
+  let d = 4 + st.pop * 0.3;
+  for (const b of st.buildings) if (!b.left && BUILDING_MAP[b.type].defense) d += BUILDING_MAP[b.type].defense!;
+  return d;
+}
+
+export function assaultSettlement(s: GameState, att: Unit, st: Settlement) {
+  const A = strength(s, att, 0, false);
+  const D = settlementDefense(s, st);
+  const roll = 0.75 + rand(s) * 0.5;
+  const dmg = Math.round(12 * (A / (A + D)) * roll);
+  const back = Math.round(5 * (D / (A + D)) * (0.75 + rand(s) * 0.5));
+  att.hp -= back; att.acted = true; att.mp = 0;
+  st.integrity -= dmg;
+  const killed: number[] = [];
+  if (att.hp <= 0) { killed.push(att.id); killUnit(s, att); }
+  emit({ k: 'battle', body: st.orbital ? null : st.body, c: st.c, r: st.r, orbit: st.orbital ? st.body : null, attacker: att.id, defender: null, dmgA: back, dmgD: dmg, killed });
+  // raiders and beasts plunder
+  if (att.owner === 'raiders' || att.owner === 'wild') {
+    for (const r of ['food', 'alloys', 'scrap', 'fuel', 'components'] as Res[]) {
+      const v = st.stock[r] ?? 0; const take = Math.floor(v * 0.1 * dmg / 6);
+      st.stock[r] = v - take; if (att.owner === 'raiders' && att.hp > 0) add(att.cargo, r, take);
+    }
+    st.pop = Math.max(0, st.pop - dmg * 0.05);
+  }
+  if (st.owner === 'player') log(s, `⚠ ${st.name} attacked by ${unitLabel(s, att)}! Integrity ${Math.max(0, Math.round(st.integrity))}%.`, 'bad', st.orbital ? undefined : { body: st.body, c: st.c, r: st.r });
+  if (st.integrity <= 0) settlementFalls(s, st, att.owner);
+}
+
+import { captureCapital } from './diplomacy';
+function settlementFalls(s: GameState, st: Settlement, by: Owner) {
+  if (by === 'player' && st.owner !== 'player') { captureCapital(s, st); return; }
+  if (st.owner === 'player') {
+    if (st.id === s.hq) { st.integrity = 10; st.pop *= 0.7; log(s, `☠ ${st.name} was overrun! Defenders barely held the core.`, 'bad'); return; }
+    log(s, `☠ ${st.name} has fallen. The outpost is lost.`, 'bad');
+    s.settlements = s.settlements.filter(x => x.id !== st.id);
+    s.routes = s.routes.filter(r => r.from !== st.id && r.to !== st.id);
+  }
+}
+
+// ------------------------------------------------------------ space movement
+export function orderTransit(s: GameState, u: Unit, toBody: string): string | null {
+  if (u.loc.k !== 'orbit') return 'Ship must be in orbit';
+  const from = u.loc.body;
+  const U = uni(s);
+  if (U.bodies[from].system !== U.bodies[toBody].system) return 'Different system';
+  if (from === toBody) return 'Already there';
+  const dist = bodyDistance(U, from, toBody);
+  const speed = UNIT_MAP[u.type].mp * (u.owner === 'player' ? getMods(s).spaceSpeedMult : 1);
+  const total = Math.max(1, Math.ceil(dist / speed));
+  u.loc = { k: 'transit', system: U.bodies[from].system, from, to: toBody, t: 0, total };
+  u.mp = 0;
+  return null;
+}
+
+export function ftlLegTurns(s: GameState, u: Unit, a: string, b: string) {
+  const speed = UNIT_MAP[u.type].mp * (u.owner === 'player' ? getMods(s).ftlSpeedMult : 1);
+  return Math.max(1, Math.ceil(systemDistance(uni(s), a, b) / speed));
+}
+
+export function orderJump(s: GameState, u: Unit, toSystem: string): string | null {
+  const d = UNIT_MAP[u.type];
+  if (d.cat !== 'ftl') return 'No fold drive';
+  if (u.loc.k !== 'orbit') return 'Ship must be in orbit';
+  const U = uni(s);
+  const from = U.bodies[u.loc.body].system;
+  const path = lanePath(U, from, toSystem);
+  if (!path || path.length < 2) return 'No route';
+  if (u.owner === 'player' && !path.every(p => s.knownSystems.includes(p))) return 'Route passes through undiscovered space';
+  u.loc = { k: 'ftl', path, leg: 0, t: 0, legTotal: ftlLegTurns(s, u, path[0], path[1]), dest: toSystem };
+  u.mp = 0;
+  return null;
+}
+
+/** Advance in-flight ships by one turn. */
+export function advanceSpace(s: GameState, u: Unit) {
+  const l = u.loc;
+  if (l.k === 'transit') {
+    l.t++;
+    if (l.t >= l.total) { u.loc = { k: 'orbit', body: l.to }; arrivedAt(s, u, l.to); }
+  } else if (l.k === 'ftl') {
+    l.t++;
+    if (l.t >= l.legTotal) {
+      l.leg++; l.t = 0;
+      const sys = l.path[l.leg];
+      if (u.owner === 'player') discoverSystem(s, sys);
+      if (l.leg >= l.path.length - 1) { u.loc = { k: 'orbit', body: `${sys}:jump` }; arrivedAt(s, u, `${sys}:jump`); }
+      else l.legTotal = ftlLegTurns(s, u, l.path[l.leg], l.path[l.leg + 1]);
+    }
+  }
+}
+
+function arrivedAt(s: GameState, u: Unit, body: string) {
+  if (u.owner === 'player' && u.route == null) log(s, `${unitLabel(s, u)} arrived at ${uni(s).bodies[body].name}.`, 'info');
+}
+
+import { discoverSystem } from './diplomacy';
+
+export function spaceAttack(s: GameState, att: Unit, target: Unit): string | null {
+  if (att.loc.k !== 'orbit' || target.loc.k !== 'orbit' || att.loc.body !== target.loc.body) return 'Target must share your orbit';
+  const d = UNIT_MAP[att.type];
+  if (d.atk + d.nrg <= 0) return 'Unarmed';
+  if (att.acted) return 'Already attacked this turn';
+  const tb = (target.loc as { body: string }).body;
+  const stack = s.units.filter(o => o.loc.k === 'orbit' && o.loc.body === tb && o.owner === target.owner);
+  battle(s, att, stack);
+  return null;
+}
+
+// ------------------------------------------------------------ founding settlements
+export function canFoundAt(s: GameState, body: string, c: number, r: number): string | null {
+  const surf = getSurface(uni(s), body);
+  const t = tileAt(surf, c, r);
+  if (TERRAIN[t.t].water || !isFinite(TERRAIN[t.t].cost) || t.t === 'mountains') return 'Needs buildable land';
+  for (const st of s.settlements) if (!st.orbital && st.body === body && hexDist(st, { c, r }) < 4) return 'Too close to another settlement';
+  if (unitsAt(s, body, c, r).some(u => u.owner !== 'player')) return 'Hex occupied';
+  return null;
+}
+
+export function colonyTechFor(s: GameState, body: string): string | null {
+  const b = uni(s).bodies[body];
+  if (body === 'sol:terra') return null;
+  if (b.system !== 'sol') return 'c_exo';
+  if (b.kind === 'asteroid') return 'c_belt';
+  if (b.parent) return b.kind === 'ice' || b.kind === 'tundra' ? (hasTech(s, 'c_luna') ? null : 'c_luna') : 'c_luna';
+  return 'c_mars';
+}
+
+import { newSettlement } from './economy';
+export function foundSettlement(s: GameState, u: Unit, body: string, c: number, r: number, name: string): string | null {
+  const d = UNIT_MAP[u.type];
+  if (d.role !== 'colony') return 'Only settler units can found settlements';
+  const err = canFoundAt(s, body, c, r); if (err) return err;
+  if (d.cat === 'land' || d.cat === 'infantry') {
+    if (u.loc.k !== 'surf' || u.loc.body !== body || u.loc.c !== c || u.loc.r !== r) return 'Move the convoy onto the site first';
+  } else {
+    if (u.loc.k !== 'orbit' || u.loc.body !== body) return 'Lander must be in orbit of that world';
+    const tech = colonyTechFor(s, body);
+    if (tech && !hasTech(s, tech)) return 'Requires colonization research for this kind of world';
+  }
+  killUnit(s, u);
+  const st = newSettlement(s, 'player', body, c, r, name, false);
+  st.pop = 2;
+  st.stock = { food: 40, water: 40, scrap: 40, alloys: 30 };
+  log(s, `★ ${name} founded on ${uni(s).bodies[body].name}.`, 'good', { body, c, r });
+  refreshExplored(s);
+  return null;
+}
+
+export const surfaceUnit = (d: UnitDef) => isSurfaceCat(d.cat);
+export function freeAdjacent(s: GameState, body: string, c: number, r: number, u: Unit): Hex {
+  const b = uni(s).bodies[body];
+  if (isFinite(moveCost(s, u, body, c, r))) return { c, r };
+  for (const n of neighbors(c, r, b.w, b.h)) if (isFinite(moveCost(s, u, body, n.c, n.r))) return n;
+  return { c, r };
+}

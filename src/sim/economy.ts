@@ -1,210 +1,282 @@
 import type { Mods, Res, Stock } from '../data/types';
 import { BUILDING_MAP, type BuildingDef } from '../data/buildings';
 import { UNIT_MAP } from '../data/units';
-import { SITE_MAP, add, canAfford, getMods, hasTech, log, pay, type GameState, type QueueItem, type SiteState } from './state';
-import { siteDocksUsed } from './logistics';
+import { TERRAIN } from '../world/terrain';
+import { getSurface, tileAt } from '../world/gen';
+import { hexDist, hexesInRange, neighbors, type Hex } from '../world/hex';
+import {
+  add, canAfford, emptyStats, getMods, hasTech, log, pay, uni, unitsAt,
+  type GameState, type Owner, type Settlement,
+} from './state';
+import { spawnUnit, moveCost } from './units';
+import { isExplored } from './fog';
 
 const RES_MULT: Partial<Record<Res, keyof Mods>> = {
   food: 'foodMult', water: 'waterMult', ore: 'oreMult', alloys: 'alloyMult', rare: 'rareMult',
   salvage: 'salvageMult', fuel: 'fuelMult', scrap: 'scrapMult', components: 'componentMult', exotics: 'exoticMult',
 };
+export const FOOD_PER_POP = 1;
+export const WATER_PER_POP = 1;
 
-export const FOOD_PER_POP = 0.1;
-export const WATER_PER_POP = 0.1;
-
-function depositFactor(site: string, b: BuildingDef, res: Res): number {
-  if (b.deposit !== res) return 1;
-  const d = SITE_MAP[site].deposits[res] ?? 0;
-  if (b.id === 'reclaimer') return Math.max(0.35, d); // closed-loop recycling works anywhere
-  return d;
+export function newSettlement(s: GameState, owner: Owner, body: string, c: number, r: number, name: string, orbital: boolean): Settlement {
+  const center = orbital ? 'station_core' : owner === 'player' ? 'hub' : 'xeno_capital';
+  const st: Settlement = {
+    id: s.nextId++, name, owner, body, c: orbital ? -1 : c, r: orbital ? -1 : r, orbital, pop: 0, stock: {},
+    buildings: [{ type: center, c: orbital ? 0 : c, r: orbital ? 0 : r, left: 0 }], queue: [], radius: orbital ? 0 : 1,
+    integrity: 100, founded: s.turn, stats: emptyStats(),
+  };
+  s.settlements.push(st);
+  return st;
 }
 
-/** Can this building be constructed at this site? Returns reason if not. */
-export function canBuildHere(s: GameState, siteId: string, b: BuildingDef): string | null {
-  const def = SITE_MAP[siteId];
-  const st = s.sites[siteId];
-  if (b.buildable === false) return 'Cannot be built';
-  if (b.tech && !hasTech(s, b.tech)) return 'Requires research';
-  if (b.tags.length && !b.tags.some(t => def.tags.includes(t))) return 'Wrong environment';
-  if (b.notTags?.some(t => def.tags.includes(t))) return 'Wrong environment';
-  if (b.deposit && b.id !== 'reclaimer' && !(def.deposits[b.deposit] ?? 0)) return `No ${b.deposit} deposit here`;
-  const queued = st.queue.filter(q => q.kind === 'building' && q.id === b.id).length;
-  if (b.max && (st.buildings[b.id] ?? 0) + queued >= b.max) return 'Limit reached';
-  return null;
+export function footprint(s: GameState, st: Settlement): Hex[] {
+  if (st.orbital) return [];
+  const b = uni(s).bodies[st.body];
+  return hexesInRange({ c: st.c, r: st.r }, st.radius, b.w, b.h);
 }
 
-export function siteHasFacility(st: SiteState, f: string) {
-  return Object.entries(st.buildings).some(([id, n]) => n > 0 && BUILDING_MAP[id]?.facility === f);
+export function settlementRadius(st: Settlement) {
+  if (st.orbital) return 0;
+  const base = st.buildings.some(b => b.type === 'bunker' || b.type === 'xeno_capital') ? 2 : 1;
+  return Math.min(4, base + (st.pop >= 25 ? 2 : st.pop >= 10 ? 1 : 0));
 }
 
-export function canBuildUnit(s: GameState, siteId: string, unitId: string): string | null {
-  const u = UNIT_MAP[unitId];
-  if (u.tech && !hasTech(s, u.tech)) return 'Requires research';
-  if (!siteHasFacility(s.sites[siteId], u.facility)) return `Needs a ${facilityName(u.facility)}`;
-  return null;
+export const maxModules = (st: Settlement) => 6 + Math.floor(st.pop / 5);
+
+export function solarFactor(s: GameState, body: string) {
+  const U = uni(s);
+  let b = U.bodies[body];
+  if (b.parent) b = U.bodies[b.parent];
+  return Math.max(0.15, Math.min(3, 23 / Math.max(5, b.orbit)));
 }
 
-export function facilityName(f: string) {
-  return ({ vehiclebay: 'Vehicle Bay', launch: 'Launch Complex', shipyard: 'Shipyard', observatory: 'Observation Post', tether: 'Tether', hq: 'HQ' } as Record<string, string>)[f] ?? f;
+function isCoastal(s: GameState, body: string, c: number, r: number) {
+  const surf = getSurface(uni(s), body);
+  return neighbors(c, r, surf.w, surf.h).some(n => TERRAIN[tileAt(surf, n.c, n.r).t].water);
 }
 
-/** Recompute derived stats & run one day of production for an owned site. */
-export function tickSite(s: GameState, siteId: string, dt: number) {
-  const st = s.sites[siteId];
-  const def = SITE_MAP[siteId];
-  const m = getMods(s);
-  const stats = st.stats;
-  const net: Stock = {};
-
-  let housing = 0, storage = 0, docks = 0, loadRate = 0, workers = 0, eProd = 0, eCons = 0;
-  for (const [id, n] of Object.entries(st.buildings)) {
-    const b = BUILDING_MAP[id]; if (!b || !n) continue;
-    housing += (b.housing ?? 0) * n;
-    storage += (b.storage ?? 0) * n;
-    docks += (b.docks ?? 0) * n;
-    loadRate += (b.loadRate ?? 0) * n;
-    workers += b.workers * n;
-    if (b.energy < 0) eCons += -b.energy * n;
+/** Why a building can't go on this hex (or null if it can). Orbital: c/r ignored. */
+export function canPlace(s: GameState, st: Settlement, def: BuildingDef, c: number, r: number): string | null {
+  if (def.buildable === false) return 'Cannot be built';
+  if (def.tech && !hasTech(s, def.tech)) return 'Requires research';
+  const nOf = st.buildings.filter(b => b.type === def.id).length;
+  if (def.max && nOf >= def.max) return 'Limit reached';
+  if (st.orbital) {
+    if (def.where === 'surface') return 'Surface only';
+    if (st.buildings.length >= maxModules(st)) return 'Station needs more population for new modules';
+    return null;
   }
-  // Haven before completion acts as a construction depot.
-  if (siteId === 'haven' && !st.owned) { storage = Math.max(storage, 1500); docks = Math.max(docks, 3); loadRate = Math.max(loadRate, 40); }
-  stats.housing = housing * m.housingMult;
-  stats.storage = Math.max(100, storage * m.storageMult);
-  stats.docks = docks;
-  stats.docksUsed = siteDocksUsed(s, siteId);
-  stats.loadRate = Math.max(10, loadRate);
-  stats.workersNeeded = workers * Math.max(0.2, m.workerMult);
-  stats.workRatio = stats.workersNeeded > 0 ? Math.min(1, st.pop / stats.workersNeeded) : 1;
+  if (def.where === 'orbital') return 'Station module';
+  if (hexDist(st, { c, r }) > st.radius) return 'Outside the settlement footprint';
+  if (st.buildings.some(b => b.c === c && b.r === r)) return 'Hex already built on';
+  const tile = tileAt(getSurface(uni(s), st.body), c, r);
+  const T = TERRAIN[tile.t];
+  if (T.water) return 'Cannot build on water';
+  if (!isFinite(T.cost)) return 'Impassable terrain';
+  if (tile.t === 'mountains' && !def.needFeature) return 'Too steep';
+  if (def.needFeature || def.needTerrain) {
+    const featOk = def.needFeature?.includes(tile.f as any) ?? false;
+    const terrOk = def.needTerrain?.includes(tile.t) ?? false;
+    if (!featOk && !terrOk) return `Needs ${def.needFeature ? def.needFeature.join(' or ') + ' deposit' : ''}${def.needFeature && def.needTerrain && !def.needTerrain.includes('plains') ? ' or ' + def.needTerrain.join('/') : def.needTerrain && !def.needFeature ? 'flat ground' : ''}`;
+  }
+  if (def.coastal && !isCoastal(s, st.body, c, r)) return 'Must be next to water';
+  if (unitsAt(s, st.body, c, r).some(u => u.owner !== st.owner)) return 'Hex occupied';
+  return null;
+}
 
-  for (const [id, n] of Object.entries(st.buildings)) {
-    const b = BUILDING_MAP[id]; if (!b || !n || b.energy <= 0) continue;
-    const solar = b.solar ? def.solar * m.solarMult : 1;
-    const workFactor = b.workers > 0 ? stats.workRatio : 1;
-    let p = b.energy * n * solar * workFactor;
-    if (b.inputs) { // fuel-burning reactors
+/** Hexes in the footprint where `def` could be placed. */
+export function validHexes(s: GameState, st: Settlement, def: BuildingDef): Hex[] {
+  return footprint(s, st).filter(h => !canPlace(s, st, def, h.c, h.r));
+}
+
+export function placeBuilding(s: GameState, st: Settlement, id: string, c: number, r: number): string | null {
+  const def = BUILDING_MAP[id];
+  const err = canPlace(s, st, def, c, r); if (err) return err;
+  if (!canAfford(st.stock, def.cost)) return `${st.name} lacks the materials (ship them in)`;
+  pay(st.stock, def.cost);
+  if (st.orbital) { c = st.buildings.length; r = 0; }
+  st.buildings.push({ type: id, c, r, left: Math.max(1, Math.ceil(def.turns / getMods(s).constructionMult)) });
+  return null;
+}
+
+export function demolish(s: GameState, st: Settlement, idx: number) {
+  const b = st.buildings[idx];
+  if (!b || BUILDING_MAP[b.type].buildable === false) return;
+  for (const [r, v] of Object.entries(BUILDING_MAP[b.type].cost) as [Res, number][]) add(st.stock, r, v * (b.left ? 0.9 : 0.4));
+  st.buildings.splice(idx, 1);
+}
+
+export function hasFacility(st: Settlement, f: string) {
+  return st.buildings.some(b => !b.left && BUILDING_MAP[b.type].facility === f);
+}
+
+export function canTrain(s: GameState, st: Settlement, unitId: string): string | null {
+  const u = UNIT_MAP[unitId];
+  if (!u.human) return 'Not buildable';
+  if (u.tech && !hasTech(s, u.tech)) return 'Requires research';
+  if (!hasFacility(st, u.facility)) return `Needs a ${({ barracks: 'Barracks', vehiclebay: 'Vehicle Bay', naval: 'Naval Dock', launch: 'Launch Complex', orbitalyard: 'Orbital Shipyard', foldyard: 'Fold Drive Yard' } as Record<string, string>)[u.facility] ?? u.facility}`;
+  return null;
+}
+
+// ------------------------------------------------------------ per-turn update
+export function tickSettlement(s: GameState, st: Settlement) {
+  const m = getMods(s);
+  const isPlayer = st.owner === 'player';
+  const mm = (k: keyof Mods) => (isPlayer ? m[k] : 1);
+  const stats = emptyStats();
+  const net: Stock = {};
+  const surf = st.orbital ? null : getSurface(uni(s), st.body);
+  const active = st.buildings.filter(b => !b.left);
+  let workers = 0, eProd = 0, eCons = 0;
+  for (const b of active) {
+    const d = BUILDING_MAP[b.type];
+    stats.housing += d.housing ?? 0; stats.storage += d.storage ?? 0; stats.docks += d.docks ?? 0;
+    workers += d.workers; if (d.energy < 0) eCons += -d.energy;
+    if (d.defense) stats.defense += d.defense;
+  }
+  stats.housing *= mm('housingMult');
+  stats.storage = Math.max(100, stats.storage * mm('storageMult'));
+  stats.workers = workers * Math.max(0.2, mm('workerMult'));
+  stats.workRatio = stats.workers > 0 ? Math.min(1, st.pop / stats.workers) : 1;
+  const solar = solarFactor(s, st.body);
+  for (const b of active) {
+    const d = BUILDING_MAP[b.type]; if (d.energy <= 0) continue;
+    let p = d.energy * (d.solar ? solar * mm('solarMult') : 1) * (d.workers ? stats.workRatio : 1);
+    if (d.inputs) {
       let f = 1;
-      for (const [r, v] of Object.entries(b.inputs) as [Res, number][]) {
-        const need = v * n * dt; if (need > 0) f = Math.min(f, (st.stock[r] ?? 0) / need);
-      }
+      for (const [r, v] of Object.entries(d.inputs) as [Res, number][]) f = Math.min(f, (st.stock[r] ?? 0) / v);
       f = Math.max(0, Math.min(1, f));
-      for (const [r, v] of Object.entries(b.inputs) as [Res, number][]) { add(st.stock, r, -v * n * dt * f); add(net, r, -v * n * f); }
+      for (const [r, v] of Object.entries(d.inputs) as [Res, number][]) { add(st.stock, r, -v * f); add(net, r, -v * f); }
       p *= f;
     }
     eProd += p;
   }
-  eProd *= m.energyMult;
+  eProd *= mm('energyMult');
   stats.energyProd = eProd; stats.energyCons = eCons;
   stats.energyRatio = eCons > 0 ? Math.min(1, eProd / eCons) : 1;
-
-  // Production
-  let research = 0;
-  for (const [id, n] of Object.entries(st.buildings)) {
-    const b = BUILDING_MAP[id]; if (!b || !n) continue;
-    if (b.energy > 0 && !b.research && !b.outputs) continue;
-    let eff = n;
-    if (b.workers > 0) eff *= stats.workRatio;
-    if (b.energy < 0) eff *= stats.energyRatio;
-    if (eff <= 0) continue;
-    if (b.inputs && b.energy <= 0) {
+  for (const b of active) {
+    const d = BUILDING_MAP[b.type];
+    if (d.energy > 0 && !d.research && !d.outputs) continue;
+    let eff = 1;
+    if (d.workers > 0) eff *= stats.workRatio;
+    if (d.energy < 0) eff *= stats.energyRatio;
+    if (d.inputs && d.energy <= 0) {
       let f = 1;
-      for (const [r, v] of Object.entries(b.inputs) as [Res, number][]) {
-        const need = v * eff * dt; if (need > 0) f = Math.min(f, (st.stock[r] ?? 0) / need);
-      }
+      for (const [r, v] of Object.entries(d.inputs) as [Res, number][]) f = Math.min(f, (st.stock[r] ?? 0) / (v * eff || 1));
       eff *= Math.max(0, Math.min(1, f));
-      for (const [r, v] of Object.entries(b.inputs) as [Res, number][]) { add(st.stock, r, -v * eff * dt); add(net, r, -v * eff); }
+      for (const [r, v] of Object.entries(d.inputs) as [Res, number][]) { add(st.stock, r, -v * eff); add(net, r, -v * eff); }
     }
-    if (b.outputs) {
-      for (const [r, v] of Object.entries(b.outputs) as [Res, number][]) {
-        const mult = RES_MULT[r] ? m[RES_MULT[r]!] : 1;
-        const amt = v * eff * mult * depositFactor(siteId, b, r);
-        add(st.stock, r, amt * dt); add(net, r, amt);
-      }
+    const tile = surf ? tileAt(surf, b.c, b.r) : null;
+    const bonus = tile?.f && d.featureBonus?.[tile.f] ? d.featureBonus[tile.f]! : 1;
+    if (d.outputs) for (const [r, v] of Object.entries(d.outputs) as [Res, number][]) {
+      const amt = v * eff * bonus * (RES_MULT[r] ? mm(RES_MULT[r]!) : 1);
+      add(st.stock, r, amt); add(net, r, amt);
     }
-    if (b.research) research += b.research * eff;
+    // Salvage yards on the exotic anomaly also recover exotic matter once drive cores are understood
+    if (b.type === 'salvageyard' && tile?.f === 'exotic' && (hasTech(s, 'x_drive') || !isPlayer)) { add(st.stock, 'exotics', 0.6 * eff); add(net, 'exotics', 0.6 * eff); }
+    if (d.research) stats.research += d.research * eff;
   }
-  stats.research = research * m.researchMult;
+  stats.research *= mm('researchMult');
 
-  // Population upkeep
-  const foodNeed = st.pop * FOOD_PER_POP * dt, waterNeed = st.pop * WATER_PER_POP * dt;
-  const fs = foodNeed > 0 ? Math.min(1, (st.stock.food ?? 0) / foodNeed) : 1;
-  const ws = waterNeed > 0 ? Math.min(1, (st.stock.water ?? 0) / waterNeed) : 1;
-  add(st.stock, 'food', -foodNeed * fs); add(net, 'food', -st.pop * FOOD_PER_POP * fs);
-  add(st.stock, 'water', -waterNeed * ws); add(net, 'water', -st.pop * WATER_PER_POP * ws);
-  const sat = Math.min(fs, ws);
-  stats.starving = sat < 0.999 && st.pop > 0;
-  if (stats.starving) {
-    const before = st.pop;
-    st.pop = Math.max(0, st.pop * (1 - 0.03 * (1 - sat) * dt) - 0.05 * dt * (1 - sat));
-    if (Math.floor(before) !== Math.floor(st.pop) && s.day % 5 === 0) log(s, `${def.name}: people are dying of ${fs < ws ? 'starvation' : 'thirst'}!`, 'bad');
-  } else if (st.pop > 0 && st.pop < stats.housing) {
-    st.pop = Math.min(stats.housing, st.pop + (st.pop * 0.004 + 0.02) * m.growthMult * dt);
-  } else if (st.pop > stats.housing + 0.5) {
-    st.pop -= (st.pop - stats.housing) * 0.01 * dt; // overcrowding: people leave / die
+  // population upkeep (xeno capitals are self-sufficient)
+  if (st.owner === 'player') {
+    const fNeed = st.pop * FOOD_PER_POP, wNeed = st.pop * WATER_PER_POP;
+    const fs = fNeed > 0 ? Math.min(1, (st.stock.food ?? 0) / fNeed) : 1;
+    const ws = wNeed > 0 ? Math.min(1, (st.stock.water ?? 0) / wNeed) : 1;
+    add(st.stock, 'food', -fNeed * fs); add(net, 'food', -fNeed * fs);
+    add(st.stock, 'water', -wNeed * ws); add(net, 'water', -wNeed * ws);
+    const sat = Math.min(fs, ws);
+    stats.starving = sat < 0.999 && st.pop > 0;
+    if (stats.starving) {
+      st.pop = Math.max(0, st.pop * (1 - 0.15 * (1 - sat)) - 0.3 * (1 - sat));
+      log(s, `${st.name}: people are dying of ${fs < ws ? 'starvation' : 'thirst'}!`, 'bad');
+    } else if (st.pop > 0 && st.pop < stats.housing) {
+      st.pop = Math.min(stats.housing, st.pop + (st.pop * 0.03 + 0.15) * mm('growthMult'));
+    } else if (st.pop > stats.housing + 0.5) st.pop -= (st.pop - stats.housing) * 0.1;
+  } else {
+    st.pop = Math.min(stats.housing, st.pop + 0.2);
   }
-  stats.pop = st.pop;
-
-  // Storage cap
   for (const r of Object.keys(st.stock) as Res[]) {
     const v = st.stock[r] ?? 0;
     if (v > stats.storage) st.stock[r] = stats.storage;
     if (v < 0) st.stock[r] = 0;
   }
   stats.net = net;
-  const nf = net.food ?? 0, nw = net.water ?? 0;
-  stats.foodDays = nf < 0 ? (st.stock.food ?? 0) / -nf : Infinity;
-  stats.waterDays = nw < 0 ? (st.stock.water ?? 0) / -nw : Infinity;
+  st.stats = stats;
+  st.integrity = Math.min(100, st.integrity + 5);
+  const nr = settlementRadius(st);
+  if (nr > st.radius) { st.radius = nr; if (isPlayer) log(s, `${st.name} has grown: its footprint expanded.`, 'good'); }
 
-  tickQueue(s, siteId, dt);
-}
-
-function tickQueue(s: GameState, siteId: string, dt: number) {
-  const st = s.sites[siteId];
-  if (!st.queue.length) return;
-  const m = getMods(s);
-  const costOf = (q: QueueItem) => (q.kind === 'building' ? BUILDING_MAP[q.id].cost : UNIT_MAP[q.id].cost);
-  // Work on the first paid item; otherwise start the first item we can afford (skip ahead of blocked ones).
-  let idx = st.queue.findIndex(q => q.paid);
-  if (idx < 0) {
-    idx = st.queue.findIndex(q => canAfford(st.stock, costOf(q)));
-    if (idx < 0) return; // everything waiting for materials
-    pay(st.stock, costOf(st.queue[idx]));
-    st.queue[idx].paid = true;
+  // construction
+  for (const b of st.buildings) if (b.left > 0) {
+    b.left--;
+    if (!b.left && isPlayer) log(s, `${st.name}: ${BUILDING_MAP[b.type].name} completed.`, 'good', st.orbital ? undefined : { body: st.body, c: b.c, r: b.r });
   }
-  const q = st.queue[idx];
-  const days = q.kind === 'building' ? BUILDING_MAP[q.id].days : UNIT_MAP[q.id].days;
-  // Construction speed scales with available workforce
-  const crew = Math.max(0.25, Math.min(1, st.pop / Math.max(1, st.stats.workersNeeded + 1)));
-  q.progress += dt * m.constructionMult * crew;
-  if (q.progress >= days) {
-    st.queue.splice(idx, 1);
-    if (q.kind === 'building') {
-      st.buildings[q.id] = (st.buildings[q.id] ?? 0) + 1;
-      log(s, `${SITE_MAP[siteId].name}: ${BUILDING_MAP[q.id].name} completed.`, 'good');
-    } else {
-      s.units[q.id] = (s.units[q.id] ?? 0) + 1;
-      log(s, `${SITE_MAP[siteId].name}: ${UNIT_MAP[q.id].name} ready for duty.`, 'good');
-    }
+  tickQueue(s, st);
+}
+
+function tickQueue(s: GameState, st: Settlement) {
+  const q = st.queue[0];
+  if (!q) return;
+  const def = UNIT_MAP[q.unit];
+  if (q.left === def.turns && !canAfford(st.stock, def.cost)) return; // waiting for materials
+  if (q.left === def.turns) pay(st.stock, def.cost);
+  q.left--;
+  if (q.left > 0) return;
+  st.queue.shift();
+  const u = deployUnit(s, st, q.unit);
+  log(s, `${st.name}: ${def.name} ready.`, 'good', u.loc.k === 'surf' ? { body: u.loc.body, c: u.loc.c, r: u.loc.r } : undefined);
+}
+
+export function deployUnit(s: GameState, st: Settlement, unitId: string) {
+  const def = UNIT_MAP[unitId];
+  if (def.cat === 'space' || def.cat === 'ftl') {
+    return spawnUnit(s, unitId, st.owner, { k: 'orbit', body: st.body }, { mp: 0 });
   }
+  const tmp = { id: -1, type: unitId, owner: st.owner, loc: { k: 'surf', body: st.body, c: st.c, r: st.r } } as any;
+  const b = uni(s).bodies[st.body];
+  let spot: Hex = { c: st.c, r: st.r };
+  if (def.cat === 'water' || !isFinite(moveCost(s, tmp, st.body, st.c, st.r))) {
+    const dock = st.buildings.find(x => BUILDING_MAP[x.type].facility === 'naval') ?? st;
+    const cands = [...neighbors(dock.c, dock.r, b.w, b.h), ...hexesInRange({ c: st.c, r: st.r }, st.radius + 1, b.w, b.h)];
+    spot = cands.find(h => isFinite(moveCost(s, tmp, st.body, h.c, h.r))) ?? spot;
+  }
+  return spawnUnit(s, unitId, st.owner, { k: 'surf', body: st.body, c: spot.c, r: spot.r }, { mp: 0 });
 }
 
-export function enqueue(s: GameState, siteId: string, kind: 'building' | 'unit', id: string) {
-  s.sites[siteId].queue.push({ kind, id, progress: 0, paid: false });
+export function enqueueUnit(s: GameState, st: Settlement, unitId: string): string | null {
+  const err = canTrain(s, st, unitId); if (err) return err;
+  if (st.queue.length >= 6) return 'Queue full';
+  st.queue.push({ unit: unitId, left: UNIT_MAP[unitId].turns });
+  return null;
 }
 
-export function cancelQueue(s: GameState, siteId: string, idx: number) {
-  const st = s.sites[siteId];
+export function cancelQueue(s: GameState, st: Settlement, idx: number) {
   const q = st.queue[idx];
   if (!q) return;
-  if (q.paid) {
-    const cost = q.kind === 'building' ? BUILDING_MAP[q.id].cost : UNIT_MAP[q.id].cost;
-    for (const [r, v] of Object.entries(cost) as [Res, number][]) add(st.stock, r, v * 0.75);
-  }
+  const def = UNIT_MAP[q.unit];
+  if (q.left < def.turns) for (const [r, v] of Object.entries(def.cost) as [Res, number][]) add(st.stock, r, v * 0.75);
   st.queue.splice(idx, 1);
 }
 
-export function demolish(s: GameState, siteId: string, bId: string) {
-  const st = s.sites[siteId];
-  if (!st.buildings[bId] || BUILDING_MAP[bId].buildable === false) return;
-  st.buildings[bId]--;
-  for (const [r, v] of Object.entries(BUILDING_MAP[bId].cost) as [Res, number][]) add(st.stock, r, v * 0.4);
+// ------------------------------------------------------------ orbital stations
+export const STATION_COST: Stock = { alloys: 300, components: 80, fuel: 60 };
+export function canFoundStation(s: GameState, st: Settlement): string | null {
+  if (st.orbital || st.owner !== 'player') return 'Not a surface settlement';
+  if (!hasTech(s, 'p_orbital')) return 'Requires Orbital Construction';
+  if (!hasFacility(st, 'launch')) return 'Needs a completed Launch Complex';
+  if (s.settlements.some(x => x.orbital && x.body === st.body)) return 'This world already has a station';
+  if (!canAfford(st.stock, STATION_COST)) return 'Not enough materials here';
+  return null;
 }
+export function foundStation(s: GameState, st: Settlement, name: string): string | null {
+  const err = canFoundStation(s, st); if (err) return err;
+  pay(st.stock, STATION_COST);
+  const o = newSettlement(s, 'player', st.body, -1, -1, name, true);
+  o.pop = 1; st.pop = Math.max(1, st.pop - 1);
+  o.stock = { food: 30, water: 30 };
+  log(s, `★ ${name} is in orbit above ${uni(s).bodies[st.body].name}! Ship colonists and supplies up with Lifters.`, 'story');
+  return null;
+}
+
+export const isExploredHex = isExplored;

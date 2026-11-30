@@ -1,0 +1,796 @@
+import * as THREE from 'three';
+import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { UNIT_MAP } from '../data/units';
+import { BUILDING_MAP } from '../data/buildings';
+import { FACTION_MAP, laneId } from '../data/factions';
+import { TERRAIN, FEATURE_INFO } from '../world/terrain';
+import { bodyPos, getSurface, tileAt, type Universe } from '../world/gen';
+import { HEX_SIZE, hexToWorld, type Hex } from '../world/hex';
+import { mulberry, hashStr } from '../world/rng';
+import { uni, type GameState, type Unit } from '../sim/state';
+import { EVENTS, type SimEvent } from '../sim/units';
+import { isExplored, tileVisible, unitVisible } from '../sim/fog';
+import { buildingModel, mat, unitModel } from './models';
+import { glowTexture, planetTexture, starfield } from './textures';
+
+export type ViewKind = 'galaxy' | 'system' | 'orbit' | 'surface';
+export interface ViewRef { kind: ViewKind; id: string } // system id or body id
+export type Pick =
+  | { kind: 'hex'; body: string; c: number; r: number }
+  | { kind: 'unit'; id: number }
+  | { kind: 'settlement'; id: number }
+  | { kind: 'body'; id: string }
+  | { kind: 'system'; id: string };
+
+export const OWNER_COLOR = (o: string) => o === 'player' ? '#4fe3ff' : o === 'raiders' ? '#e67e22' : o === 'wild' ? '#c0392b' : FACTION_MAP[o]?.color ?? '#aaa';
+
+const SYS_SCALE = 1;      // system view units
+const tileTop = (e: number) => 0.12 + e * 1.1;
+
+interface Seg { phase: number; pts: THREE.Vector3[] }
+interface UnitVis { obj: THREE.Group; segs: Seg[]; t: number; dying?: number; pos: THREE.Vector3; key: string }
+
+export class Engine {
+  renderer: THREE.WebGLRenderer;
+  scene = new THREE.Scene();
+  camera: THREE.PerspectiveCamera;
+  controls: OrbitControls;
+  root = new THREE.Group();
+  view: ViewRef = { kind: 'surface', id: 'sol:terra' };
+  s!: GameState;
+  U!: Universe;
+  labelsEl: HTMLElement;
+  labels: { el: HTMLElement; pos: THREE.Vector3 }[] = [];
+  pickables: THREE.Object3D[] = [];
+  unitVis = new Map<number, UnitVis>();
+  unitLayer = new THREE.Group();
+  fx = new THREE.Group();
+  overlay = new THREE.Group();
+  ambient = new THREE.Group();
+  tileMesh: THREE.InstancedMesh | null = null;
+  fogSig = '';
+  buildSig = '';
+  eventCursor = 0;
+  phase = 0;          // currently playing phase index
+  maxPhase = 0;
+  phaseOwners: string[] = [];
+  phaseTimer = 0;
+  onPhase: (owner: string | null) => void = () => {};
+  onPick: (p: Pick | null, button: number) => void = () => {};
+  onHover: (p: Pick | null) => void = () => {};
+  selectedUnit: number | null = null;
+  clock = new THREE.Clock();
+  private down = { x: 0, y: 0, b: 0 };
+  private raycaster = new THREE.Raycaster();
+  private stars: THREE.Points;
+  private sun: THREE.DirectionalLight;
+  private keys = new Set<string>();
+
+  constructor(container: HTMLElement, labels: HTMLElement) {
+    this.labelsEl = labels;
+    this.renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+    this.renderer.setPixelRatio(Math.min(2, window.devicePixelRatio));
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    container.appendChild(this.renderer.domElement);
+    this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 3000);
+    this.controls = new OrbitControls(this.camera, this.renderer.domElement);
+    this.controls.enableDamping = true;
+    this.scene.add(this.root, this.unitLayer, this.fx, this.overlay, this.ambient);
+    this.scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x302820, 0.9));
+    this.sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
+    this.sun.castShadow = true;
+    this.sun.shadow.mapSize.set(2048, 2048);
+    this.scene.add(this.sun, this.sun.target);
+    this.stars = starfield();
+    this.scene.add(this.stars);
+    const el = this.renderer.domElement;
+    el.addEventListener('pointerdown', e => { this.down = { x: e.clientX, y: e.clientY, b: e.button }; });
+    el.addEventListener('pointerup', e => {
+      if (Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 6) return;
+      this.onPick(this.pickAt(e.clientX, e.clientY), e.button);
+    });
+    el.addEventListener('contextmenu', e => e.preventDefault());
+    let last = 0;
+    el.addEventListener('pointermove', e => {
+      const now = performance.now(); if (now - last < 60) return; last = now;
+      this.onHover(this.pickAt(e.clientX, e.clientY));
+    });
+    el.addEventListener('pointerleave', () => this.onHover(null));
+    window.addEventListener('keydown', e => { if (!(e.target as HTMLElement).matches('input,select,textarea')) this.keys.add(e.key.toLowerCase()); });
+    window.addEventListener('keyup', e => this.keys.delete(e.key.toLowerCase()));
+    window.addEventListener('resize', () => this.resize());
+    this.resize();
+  }
+
+  resize() {
+    const p = this.renderer.domElement.parentElement!;
+    const w = p.clientWidth, h = p.clientHeight;
+    this.renderer.setSize(w, h);
+    this.camera.aspect = w / Math.max(1, h);
+    this.camera.updateProjectionMatrix();
+  }
+
+  // ------------------------------------------------------------ view switching
+  setView(s: GameState, v: ViewRef) {
+    this.s = s; this.U = uni(s);
+    this.view = v;
+    this.clearGroup(this.root); this.clearGroup(this.overlay); this.clearGroup(this.ambient); this.clearGroup(this.fx);
+    for (const uv of this.unitVis.values()) this.unitLayer.remove(uv.obj);
+    this.unitVis.clear();
+    this.pickables = []; this.tileMesh = null; this.fogSig = ''; this.buildSig = '';
+    this.setLabels([]);
+    const c = this.controls;
+    c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
+    c.enablePan = true; c.minPolarAngle = 0; c.maxPolarAngle = Math.PI;
+    this.scene.fog = null;
+    if (v.kind === 'galaxy') this.buildGalaxy();
+    else if (v.kind === 'system') this.buildSystem(v.id);
+    else if (v.kind === 'orbit') this.buildOrbit(v.id);
+    else this.buildSurface(v.id);
+    this.sync(s);
+  }
+
+  private clearGroup(g: THREE.Group) { while (g.children.length) g.remove(g.children[0]); }
+
+  private setLabels(items: { text: string; pos: THREE.Vector3; cls?: string; html?: boolean }[]) {
+    this.labelsEl.innerHTML = '';
+    this.labels = items.map(it => {
+      const el = document.createElement('div');
+      el.className = 'lbl ' + (it.cls ?? '');
+      if (it.html) el.innerHTML = it.text; else el.textContent = it.text;
+      this.labelsEl.appendChild(el);
+      return { el, pos: it.pos };
+    });
+  }
+
+  // ------------------------------------------------------------ galaxy
+  private buildGalaxy() {
+    const s = this.s, U = this.U;
+    this.camera.position.set(0, 70, 55); this.controls.target.set(0, 0, 0);
+    this.controls.minDistance = 20; this.controls.maxDistance = 200;
+    this.sun.position.set(0, 50, 0); this.sun.intensity = 0.5;
+    const labels: Parameters<Engine['setLabels']>[0] = [];
+    for (const sys of Object.values(U.systems)) {
+      if (!s.knownSystems.includes(sys.id)) continue;
+      const explored = s.exploredSystems.includes(sys.id);
+      const p = new THREE.Vector3(...sys.pos);
+      const star = new THREE.Mesh(new THREE.SphereGeometry(explored ? 0.9 : 0.6, 16, 12), new THREE.MeshBasicMaterial({ color: explored ? sys.star : '#556' }));
+      star.position.copy(p); star.userData.pick = { kind: 'system', id: sys.id };
+      const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: sys.star, transparent: true, opacity: explored ? 0.9 : 0.3, depthWrite: false, blending: THREE.AdditiveBlending }));
+      glow.scale.setScalar(explored ? 6 : 3.5); glow.position.copy(p);
+      this.root.add(star, glow); this.pickables.push(star);
+      const fac = sys.faction ? s.factions[sys.faction] : null;
+      if (fac?.contacted) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.07, 6, 32), new THREE.MeshBasicMaterial({ color: FACTION_MAP[sys.faction!].color }));
+        ring.position.copy(p); ring.rotation.x = Math.PI / 2; this.root.add(ring);
+      }
+      const statusTag = fac?.status === 'war' ? ' ⚔' : fac?.status === 'accord' ? ' 🤝' : fac?.status === 'occupied' ? ' ⚑' : '';
+      labels.push({ text: explored ? `${sys.name}${statusTag}` : `${sys.name} (?)`, pos: p.clone().add(new THREE.Vector3(0, -2.4, 0)), cls: explored ? '' : 'dim' });
+    }
+    for (const sys of Object.values(U.systems)) for (const n of sys.lanes) {
+      if (sys.id > n || !s.knownSystems.includes(sys.id) || !s.knownSystems.includes(n)) continue;
+      const vis = s.exploredSystems.includes(sys.id) || s.exploredSystems.includes(n);
+      const geo = new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...sys.pos), new THREE.Vector3(...U.systems[n].pos)]);
+      const line = new THREE.Line(geo, new THREE.LineBasicMaterial({ color: vis ? '#5a7aa8' : '#2a3040', transparent: true, opacity: vis ? 0.8 : 0.4 }));
+      this.root.add(line);
+      void laneId;
+    }
+    this.setLabels(labels);
+  }
+
+  // ------------------------------------------------------------ system
+  private buildSystem(sysId: string) {
+    const s = this.s, U = this.U;
+    const sys = U.systems[sysId];
+    this.camera.position.set(0, 70, 80); this.controls.target.set(0, 0, 0);
+    this.controls.minDistance = 10; this.controls.maxDistance = 260;
+    this.sun.position.set(0, 0, 0); this.sun.intensity = 0;
+    const starLight = new THREE.PointLight(sys.star, 3000, 0, 1.6);
+    this.root.add(starLight);
+    const star = new THREE.Mesh(new THREE.SphereGeometry(sys.starSize, 24, 16), new THREE.MeshBasicMaterial({ color: sys.star }));
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: sys.star, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    glow.scale.setScalar(sys.starSize * 7);
+    this.root.add(star, glow);
+    const labels: Parameters<Engine['setLabels']>[0] = [{ text: sys.name, pos: new THREE.Vector3(0, sys.starSize + 2, 0), cls: 'big' }];
+    const explored = s.exploredSystems.includes(sysId);
+    for (const bid of sys.bodies) {
+      const b = U.bodies[bid];
+      const p = new THREE.Vector3(...bodyPos(U, bid)).multiplyScalar(SYS_SCALE);
+      if (!b.parent && b.kind !== 'jump') {
+        const ring = new THREE.Mesh(new THREE.RingGeometry(b.orbit - 0.06, b.orbit + 0.06, 96), new THREE.MeshBasicMaterial({ color: '#2a3a50', side: THREE.DoubleSide, transparent: true, opacity: 0.6 }));
+        ring.rotation.x = -Math.PI / 2; this.root.add(ring);
+      }
+      if (!explored && bid !== `${sysId}:jump`) continue;
+      let obj: THREE.Object3D;
+      if (b.kind === 'jump') {
+        obj = new THREE.Mesh(new THREE.TorusGeometry(1.6, 0.18, 8, 40), new THREE.MeshBasicMaterial({ color: '#b48cff' }));
+        obj.rotation.x = Math.PI / 2;
+      } else if (b.kind === 'asteroid') {
+        obj = this.asteroidBelt(b.orbit, bid);
+        const marker = new THREE.Mesh(new THREE.SphereGeometry(0.7, 8, 6), mat('#8a8070'));
+        marker.position.copy(p); marker.userData.pick = { kind: 'body', id: bid }; this.root.add(marker); this.pickables.push(marker);
+      } else {
+        const fogKey = s.surveyed.includes(bid) ? 'all' : (s.explored[bid] ?? '').length + ':' + ((s.explored[bid] ?? '').split('1').length);
+        const tex = planetTexture(U, b, i => b.w ? isExplored(s, bid, i % b.w, Math.floor(i / b.w)) : true, fogKey);
+        obj = new THREE.Mesh(new THREE.SphereGeometry(b.size, 32, 20), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.9 }));
+        obj.position.copy(p);
+        if (b.kind === 'gas' && hashStr(bid) % 2) {
+          const r = new THREE.Mesh(new THREE.RingGeometry(b.size * 1.4, b.size * 2.1, 48), new THREE.MeshBasicMaterial({ color: '#c8b090', side: THREE.DoubleSide, transparent: true, opacity: 0.5 }));
+          r.rotation.x = -Math.PI / 2.4; r.position.copy(p); this.root.add(r);
+        }
+      }
+      if (b.kind !== 'asteroid') { obj.userData.pick = { kind: 'body', id: bid }; this.pickables.push(obj); obj.position.copy(p); }
+      this.root.add(obj);
+      const st = s.settlements.find(x => x.body === bid && x.owner === 'player');
+      const fac = b.homeworldOf && s.factions[b.homeworldOf].contacted ? ` · ${FACTION_MAP[b.homeworldOf].name}` : '';
+      labels.push({ text: `${b.name}${st ? ' ★' : ''}${fac}`, pos: p.clone().add(new THREE.Vector3(0, -b.size - 1.2, 0)), cls: b.parent ? 'small' : '' });
+    }
+    this.setLabels(labels);
+  }
+
+  private asteroidBelt(radius: number, id: string) {
+    const n = 600;
+    const geo = new THREE.DodecahedronGeometry(0.18, 0);
+    const im = new THREE.InstancedMesh(geo, mat('#7a7068'), n);
+    const r = mulberry(hashStr(id));
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3();
+    for (let i = 0; i < n; i++) {
+      const a = r() * Math.PI * 2, rad = radius + (r() - 0.5) * 3;
+      q.setFromEuler(new THREE.Euler(r() * 3, r() * 3, r() * 3)); sc.setScalar(0.4 + r() * 1.4);
+      m.compose(new THREE.Vector3(Math.cos(a) * rad, (r() - 0.5) * 0.6, Math.sin(a) * rad), q, sc);
+      im.setMatrixAt(i, m);
+    }
+    return im;
+  }
+
+  // ------------------------------------------------------------ orbit (planet + moons + stations)
+  private buildOrbit(bodyId: string) {
+    const s = this.s, U = this.U;
+    const b = U.bodies[bodyId];
+    const R = b.kind === 'gas' ? 9 : b.kind === 'asteroid' ? 3 : 6;
+    this.camera.position.set(0, 10, 26); this.controls.target.set(0, 0, 0);
+    this.controls.minDistance = R + 2; this.controls.maxDistance = 90;
+    this.sun.position.set(-40, 20, 30); this.sun.target.position.set(0, 0, 0); this.sun.intensity = 2.6; this.sun.castShadow = false;
+    const fogKey = s.surveyed.includes(bodyId) ? 'all' : (s.explored[bodyId] ?? '').split('1').length + '';
+    let planet: THREE.Mesh;
+    if (b.kind === 'asteroid') {
+      planet = new THREE.Mesh(new THREE.DodecahedronGeometry(R, 1), mat('#7a7068'));
+      this.root.add(this.asteroidBelt(R * 2.2, bodyId + 'o'));
+    } else {
+      const tex = planetTexture(U, b, i => b.w ? isExplored(s, bodyId, i % b.w, Math.floor(i / b.w)) : true, fogKey);
+      planet = new THREE.Mesh(new THREE.SphereGeometry(R, 64, 40), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+      if (b.kind !== 'barren' && b.kind !== 'gas') {
+        const atm = new THREE.Mesh(new THREE.SphereGeometry(R * 1.04, 48, 32), new THREE.MeshBasicMaterial({ color: b.kind === 'ruined' ? '#c08a60' : b.kind === 'toxic' ? '#c0c060' : '#7ab8ff', transparent: true, opacity: 0.12, side: THREE.BackSide }));
+        this.root.add(atm);
+      }
+    }
+    planet.userData.pick = { kind: 'body', id: bodyId };
+    this.root.add(planet); this.pickables.push(planet);
+    const labels: Parameters<Engine['setLabels']>[0] = [{ text: b.name + (b.w ? ' — click the planet to land' : ''), pos: new THREE.Vector3(0, R + 1.5, 0), cls: 'big' }];
+    // moons
+    const moons = Object.values(U.bodies).filter(m => m.parent === bodyId);
+    moons.forEach((m, i) => {
+      const d = R * 2.4 + i * 5;
+      const tex = planetTexture(U, m, j => m.w ? isExplored(s, m.id, j % m.w, Math.floor(j / m.w)) : true, s.surveyed.includes(m.id) ? 'all' : (s.explored[m.id] ?? '').split('1').length + '');
+      const mesh = new THREE.Mesh(new THREE.SphereGeometry(m.size * 2.2, 32, 20), new THREE.MeshStandardMaterial({ map: tex, roughness: 0.95 }));
+      mesh.position.set(Math.cos(m.phase) * d, 0.5, Math.sin(m.phase) * d);
+      mesh.userData.pick = { kind: 'body', id: m.id };
+      this.root.add(mesh); this.pickables.push(mesh);
+      labels.push({ text: m.name, pos: mesh.position.clone().add(new THREE.Vector3(0, -m.size * 2.2 - 0.8, 0)), cls: 'small' });
+    });
+    // stations
+    for (const st of s.settlements.filter(x => x.orbital && x.body === bodyId)) {
+      const G = new THREE.Group();
+      st.buildings.forEach((bl, i) => {
+        const model = buildingModel(BUILDING_MAP[bl.type].model, OWNER_COLOR(st.owner));
+        if (bl.type === 'station_core') { /* center */ }
+        else if (bl.type === 'ring') model.scale.setScalar(0.4);
+        else if (bl.type === 'tether') model.position.set(0, 0, 0);
+        else { const a = (i / Math.max(1, st.buildings.length)) * Math.PI * 2; model.position.set(Math.cos(a) * 2.4, 0, Math.sin(a) * 2.4); model.scale.setScalar(0.6); }
+        if (bl.left) model.traverse(o => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = mat('#7a8aa0', { opacity: 0.35 }); });
+        G.add(model);
+      });
+      G.position.set(R + 5, 2, 0); G.rotation.z = 0.2;
+      G.traverse(o => { o.userData.pick = { kind: 'settlement', id: st.id }; });
+      this.root.add(G); this.pickables.push(...G.children);
+      labels.push({ text: st.name, pos: G.position.clone().add(new THREE.Vector3(0, 2.4, 0)), cls: st.owner === 'player' ? 'own' : '' });
+      if (st.buildings.some(x => x.type === 'tether' && !x.left)) {
+        const t = new THREE.Mesh(new THREE.CylinderGeometry(0.04, 0.04, 6, 6), mat('#cfefff', { emissive: '#4a7a9a' }));
+        t.position.set(R + 2.5, 1, 0); t.rotation.z = Math.PI / 2 + 0.3; this.root.add(t);
+      }
+    }
+    this.setLabels(labels);
+  }
+
+  // ------------------------------------------------------------ surface
+  private buildSurface(bodyId: string) {
+    const U = this.U;
+    const surf = getSurface(U, bodyId);
+    const w = surf.w, h = surf.h;
+    const center = hexToWorld(w / 2, h / 2);
+    const hq = this.s.settlements.find(x => x.id === this.s.hq && x.body === bodyId);
+    const focus = hq ? hexToWorld(hq.c, hq.r) : center;
+    this.camera.position.set(focus.x, 22, focus.z + 20); this.controls.target.set(focus.x, 0, focus.z);
+    this.controls.minDistance = 6; this.controls.maxDistance = 70;
+    this.controls.maxPolarAngle = Math.PI * 0.42;
+    this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
+    this.controls.screenSpacePanning = false;
+    this.sun.position.set(center.x - 30, 40, center.z - 20); this.sun.target.position.set(center.x, 0, center.z); this.sun.intensity = 2.2; this.sun.castShadow = true;
+    const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
+    sc.left = -50; sc.right = 50; sc.top = 50; sc.bottom = -50; sc.far = 200; sc.updateProjectionMatrix();
+    const b = U.bodies[bodyId];
+    this.scene.fog = new THREE.Fog(b.kind === 'ruined' ? 0x2a2420 : 0x10141c, 60, 140);
+    const geo = new THREE.CylinderGeometry(HEX_SIZE * 0.985, HEX_SIZE * 0.985, 1, 6);
+    geo.translate(0, 0.5, 0);
+    const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.95, metalness: 0.05 }), w * h);
+    im.receiveShadow = true;
+    im.userData.pickHex = bodyId;
+    this.tileMesh = im;
+    this.root.add(im); this.pickables.push(im);
+    // ground skirt
+    const base = new THREE.Mesh(new THREE.PlaneGeometry(w * 2 + 40, h * 1.5 + 40), new THREE.MeshStandardMaterial({ color: '#0a0c10' }));
+    base.rotation.x = -Math.PI / 2; base.position.set(center.x, -0.01, center.z); this.root.add(base);
+  }
+
+  private decorations = new THREE.Group();
+  private refreshTiles() {
+    const s = this.s, U = this.U, bodyId = this.view.id;
+    const surf = getSurface(U, bodyId);
+    const sig = (s.explored[bodyId] ?? '') + '|' + s.surveyed.includes(bodyId) + '|' + s.turn + '|' + s.units.length + '|' + s.cleared.length;
+    if (sig === this.fogSig) return;
+    this.fogSig = sig;
+    const im = this.tileMesh!;
+    const m = new THREE.Matrix4(), col = new THREE.Color();
+    const r = mulberry(hashStr(bodyId + 'tint'));
+    this.root.remove(this.decorations);
+    this.decorations = new THREE.Group();
+    const trees: THREE.Vector3[] = [], peaks: [THREE.Vector3, number][] = [], ruins: THREE.Vector3[] = [];
+    for (let i = 0; i < surf.tiles.length; i++) {
+      const c = i % surf.w, rr = Math.floor(i / surf.w);
+      const t = surf.tiles[i];
+      const p = hexToWorld(c, rr);
+      const exp = isExplored(s, bodyId, c, rr);
+      const vis = exp && tileVisible(s, bodyId, c, rr);
+      const T = TERRAIN[t.t];
+      const top = exp ? tileTop(t.e) : 0.05;
+      m.makeScale(1, top, 1); m.setPosition(p.x, 0, p.z);
+      im.setMatrixAt(i, m);
+      if (!exp) col.set('#0d1015');
+      else { col.set(T.color).multiplyScalar(0.88 + r() * 0.24); if (!vis) col.multiplyScalar(0.5); }
+      im.setColorAt(i, col);
+      if (!exp) continue;
+      const y = top;
+      if (t.t === 'forest' || t.t === 'jungle') for (let k = 0; k < 4; k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
+      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x, y, p.z), 0.9 + r() * 0.5]);
+      if (t.t === 'hills') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z), 0.35]);
+      if (t.t === 'ruins') for (let k = 0; k < 3; k++) ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
+      if (t.f && !s.cleared.includes(`${bodyId}:${c}:${rr}`) && !s.settlements.some(st => st.body === bodyId && st.buildings.some(bl => bl.c === c && bl.r === rr))) {
+        const fm = this.featureModel(t.f);
+        fm.position.set(p.x + 0.35, y, p.z + 0.3);
+        this.decorations.add(fm);
+      }
+    }
+    im.instanceMatrix.needsUpdate = true;
+    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    const inst = (geo: THREE.BufferGeometry, material: THREE.Material, list: THREE.Vector3[], scale: (i: number) => THREE.Vector3) => {
+      if (!list.length) return;
+      const x = new THREE.InstancedMesh(geo, material, list.length);
+      const mm = new THREE.Matrix4();
+      list.forEach((p, i) => { mm.compose(p, new THREE.Quaternion(), scale(i)); x.setMatrixAt(i, mm); });
+      x.castShadow = true; this.decorations.add(x);
+    };
+    const tg = new THREE.ConeGeometry(0.16, 0.5, 6); tg.translate(0, 0.25, 0);
+    inst(tg, mat(U.bodies[bodyId].kind === 'jungle' || U.bodies[bodyId].kind === 'ocean' ? '#2f8a6a' : '#2f5a32'), trees, () => new THREE.Vector3(1, 0.8 + Math.random() * 0.6, 1));
+    const pg = new THREE.ConeGeometry(0.7, 1, 5); pg.translate(0, 0.5, 0);
+    inst(pg, mat('#8c8a88'), peaks.map(p => p[0]), i => new THREE.Vector3(peaks[i][1], peaks[i][1], peaks[i][1]));
+    const rg = new THREE.BoxGeometry(0.22, 0.4, 0.22); rg.translate(0, 0.2, 0);
+    inst(rg, mat('#5e5a58'), ruins, () => new THREE.Vector3(1, 0.5 + Math.random() * 1.6, 1));
+    this.root.add(this.decorations);
+  }
+
+  private featureModel(f: string): THREE.Group {
+    const G = new THREE.Group();
+    const c = FEATURE_INFO[f as keyof typeof FEATURE_INFO]?.color ?? '#fff';
+    const add = (o: THREE.Mesh) => { o.castShadow = true; G.add(o); };
+    switch (f) {
+      case 'ore': case 'rare': for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.1 + i * 0.03), mat(c, { emissive: f === 'rare' ? '#4a1a6a' : undefined })); m.position.set(i * 0.12 - 0.1, 0.1, (i % 2) * 0.1); add(m); } break;
+      case 'fuel': { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.1, 0.1, 0.22, 8), mat(c)); m.position.y = 0.11; add(m); break; }
+      case 'salvage': { const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.35), mat('#2a3a3a', { metal: 0.8 })); m.scale.set(1.4, 0.5, 0.8); m.rotation.z = 0.5; m.position.y = 0.12; add(m);
+        const gl = new THREE.Mesh(new THREE.SphereGeometry(0.07), mat('#3ef0c0', { emissive: '#3ef0c0' })); gl.position.set(0.1, 0.25, 0); add(gl); break; }
+      case 'exotic': { const m = new THREE.Mesh(new THREE.OctahedronGeometry(0.25), mat('#ff5fd2', { emissive: '#ff5fd2' })); m.position.y = 0.45; m.userData.spin = true; add(m); break; }
+      case 'scrap': for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.08, 0.1), mat('#7a6a5a', { metal: 0.6 })); m.position.set(i * 0.1 - 0.1, 0.05 + i * 0.03, 0); m.rotation.y = i; add(m); } break;
+      case 'nest': { const m = new THREE.Mesh(new THREE.SphereGeometry(0.3, 8, 6, 0, Math.PI * 2, 0, Math.PI / 2), mat('#6a2a20')); add(m); break; }
+      case 'camp': { const t = new THREE.Mesh(new THREE.ConeGeometry(0.2, 0.3, 4), mat('#8a6a4a')); t.position.y = 0.15; add(t);
+        const p = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.5, 0.02), mat('#444')); p.position.set(0.2, 0.25, 0); add(p);
+        const fl = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.01), mat('#e67e22')); fl.position.set(0.28, 0.45, 0); add(fl); break; }
+      case 'geo': { const m = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), mat('#ffffff', { opacity: 0.35 })); m.position.y = 0.3; add(m);
+        const v = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.06, 8), mat('#ffb347', { emissive: '#a04a10' })); add(v); break; }
+      case 'flora': for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 4), mat('#8fd16a')); m.position.set(i * 0.12 - 0.12, 0.06, (i % 2) * 0.1); add(m); } break;
+      case 'aquifer': { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.02, 12), mat('#5fb8ff', { emissive: '#1a4a7a' })); m.position.y = 0.01; add(m); break; }
+    }
+    return G;
+  }
+
+  private refreshBuildings() {
+    const s = this.s, bodyId = this.view.id;
+    const list = s.settlements.filter(x => !x.orbital && x.body === bodyId);
+    const sig = JSON.stringify(list.map(x => [x.id, x.owner, x.radius, x.buildings.map(b => [b.type, b.c, b.r, b.left > 0])])) + this.fogSig.length;
+    if (sig === this.buildSig) return;
+    this.buildSig = sig;
+    for (const o of [...this.root.children]) if (o.userData.building || o.userData.footprint) this.root.remove(o);
+    this.clearGroup(this.ambient);
+    const surf = getSurface(this.U, bodyId);
+    const labels: Parameters<Engine['setLabels']>[0] = [];
+    for (const st of list) {
+      if (st.owner !== 'player' && !isExplored(s, bodyId, st.c, st.r)) continue;
+      const color = OWNER_COLOR(st.owner);
+      for (const bl of st.buildings) {
+        const t = tileAt(surf, bl.c, bl.r);
+        const p = hexToWorld(bl.c, bl.r);
+        const model = buildingModel(BUILDING_MAP[bl.type].model, color);
+        model.position.set(p.x, tileTop(t.e), p.z);
+        model.rotation.y = (hashStr(`${bl.c},${bl.r}`) % 6) * (Math.PI / 3);
+        if (bl.left) {
+          model.traverse(o => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).material = mat('#9fb8d0', { opacity: 0.35 }); });
+          const scaffold = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 0.8, 1)), new THREE.LineBasicMaterial({ color: '#ffd166' }));
+          scaffold.position.y = 0.4; model.add(scaffold);
+        }
+        model.userData.building = true;
+        model.traverse(o => { o.userData.pick = { kind: 'settlement', id: st.id }; });
+        this.root.add(model); this.pickables.push(model);
+      }
+      // footprint outline
+      if (st.owner === 'player') {
+        const ring = new THREE.Group(); ring.userData.footprint = true;
+        for (const bl of footprintHexes(this.U, st)) {
+          const p = hexToWorld(bl.c, bl.r);
+          const e = new THREE.LineLoop(hexOutline(0.97), new THREE.LineBasicMaterial({ color: '#4fe3ff', transparent: true, opacity: 0.25 }));
+          e.position.set(p.x, tileTop(tileAt(surf, bl.c, bl.r).e) + 0.02, p.z); ring.add(e);
+        }
+        this.root.add(ring);
+        this.spawnCitizens(st);
+      }
+      const p = hexToWorld(st.c, st.r);
+      labels.push({ text: st.name, pos: new THREE.Vector3(p.x, tileTop(tileAt(surf, st.c, st.r).e) + 1.6, p.z), cls: st.owner === 'player' ? 'own' : 'xeno' });
+    }
+    this.setLabels(labels);
+  }
+
+  /** Little people and carts walking between a settlement's buildings. */
+  private spawnCitizens(st: GameState['settlements'][number]) {
+    const surf = getSurface(this.U, st.body);
+    const spots = st.buildings.filter(b => !b.left).map(b => { const p = hexToWorld(b.c, b.r); return new THREE.Vector3(p.x, tileTop(tileAt(surf, b.c, b.r).e), p.z); });
+    if (spots.length < 2) return;
+    const n = Math.min(24, Math.round(st.pop * 0.8) + 2);
+    const r = mulberry(st.id * 7919);
+    const bodyGeo = new THREE.CapsuleGeometry(0.035, 0.07, 2, 4);
+    const cols = ['#d0c8b8', '#a0b8c8', '#c8a890', '#90a8a0'];
+    for (let i = 0; i < n; i++) {
+      const cart = i % 6 === 5;
+      const m = cart ? new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 0.08), mat('#d4ac0d')) : new THREE.Mesh(bodyGeo, mat(cols[i % 4]));
+      m.castShadow = false;
+      m.userData.walk = { a: Math.floor(r() * spots.length), b: Math.floor(r() * spots.length), t: r(), speed: (cart ? 0.25 : 0.12) * (0.7 + r() * 0.6), spots, off: new THREE.Vector3((r() - 0.5) * 0.5, 0, (r() - 0.5) * 0.5) };
+      this.ambient.add(m);
+    }
+  }
+
+  // ------------------------------------------------------------ units
+  unitWorldPos(u: Unit, idx = 0): THREE.Vector3 | null {
+    const U = this.U, v = this.view, l = u.loc;
+    if (v.kind === 'surface') {
+      if (l.k !== 'surf' || l.body !== v.id) return null;
+      return this.hexPos(l.body, l, idx);
+    }
+    if (v.kind === 'orbit') {
+      const b = U.bodies[v.id];
+      const R = b.kind === 'gas' ? 9 : b.kind === 'asteroid' ? 3 : 6;
+      if (l.k === 'orbit' && l.body === v.id) {
+        const a = idx * 0.9 + (u.id % 7);
+        return new THREE.Vector3(Math.cos(a) * (R + 3 + (idx % 3)), 1 + (idx % 4) * 0.6, Math.sin(a) * (R + 3 + (idx % 3)));
+      }
+      return null;
+    }
+    if (v.kind === 'system') {
+      if (l.k === 'orbit' && U.bodies[l.body].system === v.id) {
+        const p = new THREE.Vector3(...bodyPos(U, l.body));
+        const b = U.bodies[l.body];
+        const a = idx * 1.1 + u.id;
+        return p.add(new THREE.Vector3(Math.cos(a) * (b.size + 1.2), 0.8, Math.sin(a) * (b.size + 1.2)));
+      }
+      if (l.k === 'transit' && l.system === v.id) {
+        const A = new THREE.Vector3(...bodyPos(U, l.from)), B = new THREE.Vector3(...bodyPos(U, l.to));
+        return A.lerp(B, (l.t + 0.5) / l.total).add(new THREE.Vector3(0, 0.8, 0));
+      }
+      return null;
+    }
+    if (l.k === 'ftl') {
+      const A = new THREE.Vector3(...U.systems[l.path[l.leg]].pos), B = new THREE.Vector3(...U.systems[l.path[l.leg + 1]].pos);
+      return A.lerp(B, (l.t + 0.5) / l.legTotal).add(new THREE.Vector3(0, 1, 0));
+    }
+    const sys = l.k === 'orbit' ? U.bodies[l.body].system : l.k === 'transit' ? l.system : null;
+    if (!sys) return null;
+    return new THREE.Vector3(...U.systems[sys].pos).add(new THREE.Vector3(1.5 + (idx % 3) * 0.6, 1.2, 1.5 + Math.floor(idx / 3) * 0.6));
+  }
+
+  hexPos(body: string, h: Hex, idx = 0) {
+    const t = tileAt(getSurface(this.U, body), h.c, h.r);
+    const p = hexToWorld(h.c, h.r);
+    const off = idx ? [[0, 0], [0.42, 0.2], [-0.42, 0.2], [0, -0.45], [0.4, -0.3], [-0.4, -0.3]][idx % 6] : [0, 0];
+    return new THREE.Vector3(p.x + off[0], TERRAIN[t.t].water ? 0.12 : tileTop(t.e), p.z + off[1]);
+  }
+
+  private syncUnits() {
+    const s = this.s;
+    const seen = new Set<number>();
+    const stackIdx = new Map<string, number>();
+    const scale = this.view.kind === 'surface' ? 1.35 : this.view.kind === 'orbit' ? 1.6 : this.view.kind === 'system' ? 1.3 : 1.6;
+    for (const u of s.units) {
+      if (!unitVisible(s, u)) continue;
+      const k = JSON.stringify(u.loc.k === 'surf' ? [u.loc.body, u.loc.c, u.loc.r] : u.loc.k === 'orbit' ? u.loc.body : u.id);
+      const idx = stackIdx.get(k) ?? 0; stackIdx.set(k, idx + 1);
+      const pos = this.unitWorldPos(u, idx);
+      if (!pos) continue;
+      seen.add(u.id);
+      const d = UNIT_MAP[u.type];
+      const key = `${u.type}|${u.owner}|${u.count}|${this.view.kind}`;
+      let uv = this.unitVis.get(u.id);
+      if (uv && uv.key !== key) { this.unitLayer.remove(uv.obj); uv = undefined; this.unitVis.delete(u.id); }
+      if (!uv) {
+        const obj = new THREE.Group();
+        const model = unitModel(d.model, OWNER_COLOR(u.owner));
+        const copies = Math.min(3, u.count);
+        for (let i = 0; i < copies; i++) { const m = i ? model.clone() : model; m.position.set(-i * 0.18, 0, i * 0.18); obj.add(m); }
+        if (this.view.kind === 'surface') {
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.03, 16), mat(OWNER_COLOR(u.owner), { emissive: OWNER_COLOR(u.owner), opacity: 0.85 }));
+          disc.position.y = 0.015; obj.add(disc);
+        }
+        obj.scale.setScalar(scale);
+        obj.traverse(o => { o.userData.pick = { kind: 'unit', id: u.id }; (o as THREE.Mesh).castShadow = true; });
+        this.unitLayer.add(obj);
+        uv = { obj, segs: [], t: 0, pos: pos.clone(), key };
+        obj.position.copy(pos);
+        this.unitVis.set(u.id, uv);
+      }
+      uv.pos.copy(pos);
+      (uv.obj.userData as any).hp = u.hp;
+    }
+    for (const [id, uv] of this.unitVis) if (!seen.has(id) && uv.dying === undefined) uv.dying = 0;
+    this.pickables = this.pickables.filter(p => !p.userData.isUnit);
+    for (const uv of this.unitVis.values()) { uv.obj.userData.isUnit = true; this.pickables.push(uv.obj); }
+  }
+
+  /** Read new simulation events and queue animations by turn phase. */
+  private ingestEvents() {
+    let phase = this.maxPhase;
+    for (; this.eventCursor < EVENTS.length; this.eventCursor++) {
+      const e: SimEvent = EVENTS[this.eventCursor];
+      if (e.k === 'phase') { phase++; this.phaseOwners[phase] = e.owner; continue; }
+      if (e.k === 'move' && this.view.kind === 'surface' && e.body === this.view.id) {
+        const u = this.s.units.find(x => x.id === e.unit);
+        const visible = u?.owner === 'player' || e.path.some(h => tileVisible(this.s, e.body, h.c, h.r));
+        if (!visible) continue;
+        const uv = this.unitVis.get(e.unit);
+        const pts = e.path.map(h => this.hexPos(e.body, h));
+        if (uv) uv.segs.push({ phase, pts });
+        else this.pendingSegs.push({ unit: e.unit, seg: { phase, pts } });
+      }
+      if (e.k === 'battle') this.fxQueue.push({ phase, e });
+    }
+    this.maxPhase = phase;
+    if (EVENTS.length < this.eventCursor) this.eventCursor = EVENTS.length;
+  }
+  private pendingSegs: { unit: number; seg: Seg }[] = [];
+  private fxQueue: { phase: number; e: Extract<SimEvent, { k: 'battle' }> }[] = [];
+
+  /** Is the engine still playing back AI turns? */
+  get busy() { return this.phase < this.maxPhase; }
+
+  skipAnimations() {
+    for (const uv of this.unitVis.values()) uv.segs = [];
+    this.fxQueue = []; this.phase = this.maxPhase; this.onPhase(null);
+  }
+
+  private spawnBattleFx(e: Extract<SimEvent, { k: 'battle' }>) {
+    let p: THREE.Vector3 | null = null;
+    if (e.body && this.view.kind === 'surface' && e.body === this.view.id) {
+      if (!tileVisible(this.s, e.body, e.c, e.r) && !this.s.units.some(u => u.id === e.attacker && u.owner === 'player')) return;
+      p = this.hexPos(e.body, { c: e.c, r: e.r }).add(new THREE.Vector3(0, 0.4, 0));
+    } else if (e.orbit && this.view.kind === 'orbit' && e.orbit === this.view.id) p = new THREE.Vector3(9, 1.5, 0);
+    else if (e.orbit && this.view.kind === 'system' && this.U.bodies[e.orbit].system === this.view.id) p = new THREE.Vector3(...bodyPos(this.U, e.orbit)).add(new THREE.Vector3(0, 1, 0));
+    if (!p) return;
+    const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: '#ffaa44', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+    sp.position.copy(p); sp.userData.life = 0; sp.scale.setScalar(0.5);
+    this.fx.add(sp);
+    const el = document.createElement('div');
+    el.className = 'lbl dmg'; el.textContent = e.killed.length ? '✖ destroyed' : `-${e.dmgD}`;
+    this.labelsEl.appendChild(el);
+    this.labels.push({ el, pos: p.clone().add(new THREE.Vector3(0, 0.6, 0)) });
+    sp.userData.label = el;
+  }
+
+  // ------------------------------------------------------------ selection overlays
+  showReach(hexes: Hex[], attackable: Hex[], body: string) {
+    this.clearGroup(this.overlay);
+    if (this.view.kind !== 'surface' || this.view.id !== body) return;
+    const geo = new THREE.CylinderGeometry(0.9, 0.9, 0.04, 6);
+    const add = (list: Hex[], color: string, op: number) => {
+      if (!list.length) return;
+      const im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color, transparent: true, opacity: op, depthWrite: false }), list.length);
+      const m = new THREE.Matrix4();
+      list.forEach((h, i) => { const p = this.hexPos(body, h); m.makeTranslation(p.x, p.y + 0.03, p.z); im.setMatrixAt(i, m); });
+      this.overlay.add(im);
+    };
+    add(hexes, '#4fe3ff', 0.22); add(attackable, '#ff4040', 0.45);
+  }
+  showPath(path: Hex[] | null, body: string) {
+    for (const o of [...this.overlay.children]) if (o.userData.path) this.overlay.remove(o);
+    if (!path || path.length < 2 || this.view.kind !== 'surface') return;
+    const pts = path.map(h => this.hexPos(body, h).add(new THREE.Vector3(0, 0.12, 0)));
+    const line = new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineBasicMaterial({ color: '#ffd166' }));
+    line.userData.path = true; this.overlay.add(line);
+  }
+  showPlacement(hexes: Hex[], body: string) {
+    this.clearGroup(this.overlay);
+    const geo = new THREE.CylinderGeometry(0.85, 0.85, 0.05, 6);
+    if (!hexes.length) return;
+    const im = new THREE.InstancedMesh(geo, new THREE.MeshBasicMaterial({ color: '#8fd16a', transparent: true, opacity: 0.45, depthWrite: false }), hexes.length);
+    const m = new THREE.Matrix4();
+    hexes.forEach((h, i) => { const p = this.hexPos(body, h); m.makeTranslation(p.x, p.y + 0.03, p.z); im.setMatrixAt(i, m); });
+    this.overlay.add(im);
+  }
+  focusHex(body: string, h: Hex) {
+    if (this.view.kind !== 'surface' || this.view.id !== body) return;
+    const p = this.hexPos(body, h);
+    const d = this.camera.position.clone().sub(this.controls.target);
+    this.controls.target.copy(p); this.camera.position.copy(p.clone().add(d));
+  }
+
+  // ------------------------------------------------------------ per-frame
+  sync(s: GameState) {
+    this.s = s;
+    if (this.view.kind === 'surface') { this.refreshTiles(); this.refreshBuildings(); }
+    this.syncUnits();
+    this.ingestEvents();
+    for (const p of [...this.pendingSegs]) { const uv = this.unitVis.get(p.unit); if (uv) { uv.segs.push(p.seg); this.pendingSegs.splice(this.pendingSegs.indexOf(p), 1); } }
+    if (this.pendingSegs.length > 200) this.pendingSegs = [];
+  }
+
+  frame() {
+    const dt = Math.min(0.05, this.clock.getDelta());
+    const t = this.clock.elapsedTime;
+    // keyboard panning
+    const pan = new THREE.Vector3();
+    if (this.keys.has('w') || this.keys.has('arrowup')) pan.z -= 1;
+    if (this.keys.has('s') || this.keys.has('arrowdown')) pan.z += 1;
+    if (this.keys.has('a') || this.keys.has('arrowleft')) pan.x -= 1;
+    if (this.keys.has('d') || this.keys.has('arrowright')) pan.x += 1;
+    if (pan.lengthSq()) {
+      const yaw = Math.atan2(this.camera.position.x - this.controls.target.x, this.camera.position.z - this.controls.target.z);
+      pan.applyAxisAngle(new THREE.Vector3(0, 1, 0), yaw).multiplyScalar(dt * this.camera.position.distanceTo(this.controls.target) * 0.9);
+      this.camera.position.add(pan); this.controls.target.add(pan);
+    }
+    this.controls.update();
+    // phase playback
+    while (this.phase < this.maxPhase) {
+      const next = this.phase + 1;
+      const active = [...this.unitVis.values()].some(uv => uv.segs.some(sg => sg.phase <= next));
+      const fx = this.fxQueue.filter(f => f.phase <= next);
+      if (!active && !fx.length && this.phaseTimer === 0) { this.phase = next; if (this.phase >= this.maxPhase) this.onPhase(null); continue; }
+      if (this.phaseTimer === 0) {
+        for (const f of fx) this.spawnBattleFx(f.e);
+        this.fxQueue = this.fxQueue.filter(f => f.phase > next);
+        const owner = this.phaseOwners[next];
+        if (active || fx.length) this.onPhase(owner);
+      }
+      this.phaseTimer += dt;
+      if ((!active && this.phaseTimer > (fx.length ? 0.6 : 0)) || this.phaseTimer > 6) { this.phase = next; this.phaseTimer = 0; if (this.phase >= this.maxPhase) this.onPhase(null); }
+      break;
+    }
+    for (const [id, uv] of this.unitVis) {
+      if (uv.dying !== undefined) {
+        uv.dying += dt;
+        uv.obj.scale.multiplyScalar(0.94);
+        if (uv.dying > 0.8) { this.unitLayer.remove(uv.obj); this.unitVis.delete(id); }
+        continue;
+      }
+      const seg = uv.segs[0];
+      if (seg && seg.phase <= this.phase + 1 && (seg.phase <= this.phase || this.phase < this.maxPhase)) {
+        uv.t += dt * 5;
+        const i = Math.floor(uv.t);
+        if (i >= seg.pts.length - 1) { uv.segs.shift(); uv.t = 0; uv.obj.position.copy(seg.pts[seg.pts.length - 1]); }
+        else {
+          const a = seg.pts[i], b = seg.pts[i + 1];
+          uv.obj.position.lerpVectors(a, b, uv.t - i);
+          uv.obj.rotation.y = Math.atan2(-(b.z - a.z), b.x - a.x);
+        }
+      } else if (seg) {
+        uv.obj.position.copy(seg.pts[0]);
+      } else {
+        uv.obj.position.lerp(uv.pos, Math.min(1, dt * 6));
+      }
+      if (this.view.kind !== 'surface') uv.obj.rotation.y += dt * 0.3;
+      const sel = this.selectedUnit === id;
+      const ring = uv.obj.userData.ring as THREE.Mesh | undefined;
+      if (sel && !ring) {
+        const r = new THREE.Mesh(new THREE.TorusGeometry(0.48, 0.035, 6, 24), new THREE.MeshBasicMaterial({ color: '#ffffff' }));
+        r.rotation.x = Math.PI / 2; r.position.y = 0.05; uv.obj.add(r); uv.obj.userData.ring = r;
+      } else if (!sel && ring) { uv.obj.remove(ring); uv.obj.userData.ring = undefined; }
+      if (ring) ring.rotation.z += dt * 2;
+    }
+    // ambient citizens
+    for (const m of this.ambient.children) {
+      const w = m.userData.walk; if (!w) continue;
+      w.t += dt * w.speed;
+      if (w.t >= 1) { w.t = 0; w.a = w.b; w.b = Math.floor(Math.random() * w.spots.length); }
+      const A = w.spots[w.a] as THREE.Vector3, B = w.spots[w.b] as THREE.Vector3;
+      m.position.lerpVectors(A, B, w.t).add(w.off);
+      m.position.y = Math.min(A.y, B.y) + 0.06 + Math.abs(Math.sin(w.t * 40)) * 0.01;
+      m.rotation.y = Math.atan2(-(B.z - A.z), B.x - A.x);
+    }
+    for (const o of this.root.children) if (o.type === 'Group') o.traverse(c => { if (c.userData.spin) c.rotation.y += dt; });
+    for (const sp of [...this.fx.children]) {
+      sp.userData.life += dt;
+      const l = sp.userData.life;
+      sp.scale.setScalar(0.5 + l * 3);
+      ((sp as THREE.Sprite).material as THREE.SpriteMaterial).opacity = Math.max(0, 1 - l / 0.9);
+      if (l > 0.9) { this.fx.remove(sp); const el = sp.userData.label as HTMLElement; el?.remove(); this.labels = this.labels.filter(x => x.el !== el); }
+    }
+    if (this.view.kind !== 'surface') this.root.rotation.y = 0;
+    this.renderer.render(this.scene, this.camera);
+    // labels
+    const w = this.renderer.domElement.clientWidth, h = this.renderer.domElement.clientHeight;
+    const v = new THREE.Vector3();
+    for (const L of this.labels) {
+      v.copy(L.pos).project(this.camera);
+      const dist = this.camera.position.distanceTo(L.pos);
+      const show = v.z < 1 && Math.abs(v.x) < 1.1 && Math.abs(v.y) < 1.1 && (this.view.kind !== 'surface' || dist < 55);
+      L.el.style.display = show ? '' : 'none';
+      if (show) L.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * w}px, ${(-v.y * 0.5 + 0.5) * h}px) translate(-50%, -50%)`;
+    }
+    void t;
+  }
+
+  // ------------------------------------------------------------ picking
+  pickAt(cx: number, cy: number): Pick | null {
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    const ndc = new THREE.Vector2(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
+    this.raycaster.setFromCamera(ndc, this.camera);
+    const hits = this.raycaster.intersectObjects(this.pickables, true);
+    for (const hit of hits) {
+      let o: THREE.Object3D | null = hit.object;
+      while (o && !o.userData.pick && !o.userData.pickHex) o = o.parent;
+      if (!o) continue;
+      if (o.userData.pickHex && hit.instanceId !== undefined) {
+        const surf = getSurface(this.U, o.userData.pickHex);
+        return { kind: 'hex', body: o.userData.pickHex, c: hit.instanceId % surf.w, r: Math.floor(hit.instanceId / surf.w) };
+      }
+      if (o.userData.pick) {
+        const p = o.userData.pick as Pick;
+        // clicking a building/unit on the surface also identifies its hex
+        return p;
+      }
+    }
+    return null;
+  }
+}
+
+function hexOutline(r: number) {
+  const pts: THREE.Vector3[] = [];
+  for (let i = 0; i < 6; i++) { const a = (Math.PI / 3) * i; pts.push(new THREE.Vector3(Math.sin(a) * r, 0, Math.cos(a) * r)); }
+  return new THREE.BufferGeometry().setFromPoints(pts);
+}
+
+function footprintHexes(U: Universe, st: GameState['settlements'][number]): Hex[] {
+  const b = U.bodies[st.body];
+  const out: Hex[] = [];
+  for (let r = Math.max(0, st.r - st.radius); r <= Math.min(b.h - 1, st.r + st.radius); r++)
+    for (let c = Math.max(0, st.c - st.radius - 1); c <= Math.min(b.w - 1, st.c + st.radius + 1); c++) {
+      const A = { c, r };
+      const ax = A.c - (A.r - (A.r & 1)) / 2, bx = st.c - (st.r - (st.r & 1)) / 2;
+      const d = Math.max(Math.abs(ax - bx), Math.abs(A.r - st.r), Math.abs((-ax - A.r) - (-bx - st.r)));
+      if (d <= st.radius) out.push(A);
+    }
+  return out;
+}

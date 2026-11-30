@@ -40,7 +40,7 @@ export interface Mods {
   groundSpeedMult: number; spaceSpeedMult: number; ftlSpeedMult: number;
   constructionMult: number; stolenRecovery: number; workerMult: number;
   growthMult: number; patrolMult: number; tradeMult: number; diplomacyMult: number;
-  studyMult: number; storageMult: number; upkeepMult: number;
+  studyMult: number; storageMult: number; upkeepMult: number; sightBonus: number;
 }
 
 export const BASE_MODS: Mods = {
@@ -53,5 +53,5 @@ export const BASE_MODS: Mods = {
   groundSpeedMult: 1, spaceSpeedMult: 1, ftlSpeedMult: 1,
   constructionMult: 1, stolenRecovery: 0, workerMult: 1,
   growthMult: 1, patrolMult: 1, tradeMult: 1, diplomacyMult: 1, studyMult: 1,
-  storageMult: 1, upkeepMult: 1,
+  storageMult: 1, upkeepMult: 1, sightBonus: 0,
 };
