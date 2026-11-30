@@ -21,6 +21,8 @@ import {
 } from './ui/hud';
 import { icon } from './ui/icons';
 import { RouteDialog } from './ui/routeDialog';
+import { audio, type Env } from './audio/audio';
+import { FACTION_MAP as FMAP } from './data/factions';
 
 const SAVE_KEY = 'humanity-evolution-save';
 let s: GameState = load() ?? newGame();
@@ -62,6 +64,7 @@ const engine = new Engine($('viewport'), $('labels'));
 const dialog = new RouteDialog(() => s, msg => { toast(msg); refresh(); });
 
 function toast(msg: string, ok = true) {
+  if (!ok) audio.play('error', { minGap: 0.3 });
   const el = document.createElement('div'); el.className = 'toast' + (ok ? '' : ' err'); el.textContent = msg;
   $('toasts').appendChild(el); setTimeout(() => el.remove(), 3700);
 }
@@ -74,7 +77,58 @@ function askConfirm(text: string, okLabel: string, onOk: () => void) {
 }
 
 // ------------------------------------------------------------ views
-function setView(v: ViewRef) { engine.setView(s, v); placing = null; landing = null; refresh(); }
+function setView(v: ViewRef) { engine.setView(s, v); placing = null; landing = null; audio.setEnvironment(envFor(v)); refresh(); }
+
+// ------------------------------------------------------------ sound
+function envFor(v: ViewRef): Env {
+  if (v.kind === 'galaxy' || v.kind === 'system' || v.kind === 'orbit') return v.kind;
+  const k = uni(s).bodies[v.id]?.kind as string;
+  return (['terran', 'ruined', 'ocean', 'jungle', 'desert', 'ice', 'tundra', 'lava', 'barren', 'toxic', 'crystal', 'asteroid'].includes(k) ? k : 'barren') as Env;
+}
+/**
+ * How tense the moment is, 0..1: recent fighting on screen, hostiles closing on our units or settlements in
+ * this view, or the forces of a faction we are at war with present here. Above ~0.5 the combat score plays.
+ */
+function tension() {
+  const recent = Math.max(0, 1 - (performance.now() - engine.lastCombat) / 25000);
+  let level = recent > 0 ? 0.6 + recent * 0.4 : 0;
+  // our forces fought this turn or last, anywhere
+  for (let i = s.log.length - 1; i >= 0 && s.log[i].turn >= s.turn - 1; i--) if (s.log[i].kind === 'combat' || s.log[i].text.startsWith('⚠')) { level = Math.max(level, 0.6); break; }
+  const v = engine.view, U = uni(s);
+  const sysOf = (u: Unit) => u.loc.k === 'surf' || u.loc.k === 'orbit' ? U.bodies[u.loc.body].system : u.loc.k === 'transit' ? u.loc.system : null;
+  const viewSys = v.kind === 'galaxy' ? null : v.kind === 'system' ? v.id : U.bodies[v.id].system;
+  for (const o of s.units) {
+    if (o.owner === 'player' || !isHostile(s, 'player', o.owner) || !unitVisible(s, o)) continue;
+    if (v.kind === 'surface') {
+      if (o.loc.k !== 'surf' || o.loc.body !== v.id) continue;
+      const ol = o.loc;
+      // an armed hostile right next to our troops or inside a settlement's footprint
+      if (UNIT_MAP[o.type].atk + UNIT_MAP[o.type].nrg <= 0) continue;
+      const seaBeast = UNIT_MAP[o.type].cat === 'water';   // can't reach troops or towns on land
+      const near = s.units.some(u => u.owner === 'player' && u.route == null && u.loc.k === 'surf' && u.loc.body === ol.body && hexDist(u.loc, ol) <= 1 && (!seaBeast || UNIT_MAP[u.type].cat === 'water' || !!UNIT_MAP[u.type].amphib))
+        || (!seaBeast && s.settlements.some(x => x.owner === 'player' && !x.orbital && x.body === ol.body && hexDist(x, ol) <= x.radius));
+      if (near) level = Math.max(level, 0.6);
+    } else if (viewSys && sysOf(o) === viewSys && (o.name === 'raid' || UNIT_MAP[o.type].atk + UNIT_MAP[o.type].nrg > 0) && UNIT_MAP[o.type].cat !== 'land' && UNIT_MAP[o.type].cat !== 'infantry' && UNIT_MAP[o.type].cat !== 'water') level = Math.max(level, 0.7);
+    // open war with a known faction whose forces are here
+    const f = s.factions[o.owner];
+    if (f?.contacted && f.status === 'war' && FMAP[o.owner] && viewSys && sysOf(o) === viewSys) level = Math.max(level, 0.55);
+  }
+  return level;
+}
+let audioUnlocked = false;
+const unlockAudio = () => { if (audioUnlocked) return; audioUnlocked = true; audio.unlock(); audio.setEnvironment(envFor(engine.view)); };
+document.addEventListener('pointerdown', unlockAudio, true);
+document.addEventListener('keydown', unlockAudio, true);
+let audioDirty = false;
+document.addEventListener('input', e => {
+  const el = e.target as HTMLInputElement;
+  if (!el.dataset.snd) return;
+  audio.set(el.dataset.snd as any, Number(el.value) / 100);
+  const v = el.parentElement?.querySelector('.v'); if (v) v.textContent = el.value;
+});
+function toggleMute() { audio.set('muted', !audio.settings.muted); audioDirty = true; toast(audio.settings.muted ? 'Sound muted (M).' : 'Sound on.'); }
+let turnPending = false;
+let shownScreen: string | null = null;
 function ctx() {
   const U = uni(s), v = engine.view;
   const sys = v.kind === 'galaxy' ? 'sol' : v.kind === 'system' ? v.id : U.bodies[v.id].system;
@@ -210,17 +264,17 @@ engine.onPick = (p: Pick | null, button: number, shift = false) => {
     const ownHere = unitsAt(s, h.body, h.c, h.r).some(o => o.owner === 'player' && o.route == null);
     if (!hostile && (shift || button === 2 || (p?.kind === 'hex' && !ownHere))) {
       const err = queueMove(s, u, h, shift);
-      if (err) toast(err, false); else if (shift) toast(`Waypoint queued (${(u.dest ? 1 : 0) + (u.waypoints?.length ?? 0)} in orders).`);
+      if (err) toast(err, false); else { audio.play(shift ? 'queue' : 'move'); if (shift) toast(`Waypoint queued (${(u.dest ? 1 : 0) + (u.waypoints?.length ?? 0)} in orders).`); }
       return refresh();
     }
   }
   if (!p) { sel = null; cityId = null; return refresh(); }
-  if (p.kind === 'unit') { sel = { kind: 'unit', id: p.id }; cityId = null; }
+  if (p.kind === 'unit') { sel = { kind: 'unit', id: p.id }; cityId = null; if (unitById(s, p.id)?.owner === 'player') audio.play('select'); }
   else if (p.kind === 'settlement') { const st = settlementById(s, p.id); if (st?.owner === 'player') return openCity(p.id); sel = { kind: 'settlement', id: p.id }; cityId = null; }
   else if (p.kind === 'hex') {
     const own = unitsAt(s, p.body, p.c, p.r).filter(x => x.owner === 'player' && x.route == null);
     const st = settlementAt(s, p.body, p.c, p.r);
-    if (own.length) { const i = sel?.kind === 'unit' ? own.findIndex(x => x.id === (sel as any).id) : -1; sel = { kind: 'unit', id: own[(i + 1) % own.length].id }; cityId = null; }
+    if (own.length) { const i = sel?.kind === 'unit' ? own.findIndex(x => x.id === (sel as any).id) : -1; sel = { kind: 'unit', id: own[(i + 1) % own.length].id }; cityId = null; audio.play('select'); }
     else if (st && isExplored(s, p.body, p.c, p.r)) { if (st.owner === 'player') return openCity(st.id); sel = { kind: 'settlement', id: st.id }; }
     else { sel = p; cityId = null; }
   } else if (p.kind === 'body') {
@@ -278,7 +332,13 @@ document.addEventListener('mouseover', e => {
 function scanLog() {
   for (; logCursor < s.log.length; logCursor++) {
     const t = s.log[logCursor].text;
-    if (t.startsWith('Turn 1.')) popups.push({ kind: 'intro', title: 'The Long Night', text: esc(t) + '<br><br><span class="dim">Scout the wasteland, find salvage and water, and keep your people alive. Press the help button on the left for the controls.</span>' });
+    const chime = (n: Parameters<typeof audio.play>[0]) => audio.play(n, { minGap: 1.2 });
+    if (t.includes('Research complete')) chime('research');
+    else if (/ completed\.$/.test(t)) chime('complete');
+    else if (/ ready\.$/.test(t)) chime('unitready');
+    else if (t.startsWith('★') && t.includes('founded')) chime('found');
+    else if (t.startsWith('⚠') || t.startsWith('☠')) chime('alert');
+    if (t.startsWith('Turn 1.') && logCursor < 3) popups.push({ kind: 'intro', title: 'The Long Night', text: esc(t) + '<br><br><span class="dim">Scout the wasteland, find salvage and water, and keep your people alive. Press the help button on the left for the controls.</span>' });
     const fc = /First contact with the (.+?) \(/.exec(t);
     if (fc) { const f = FACTIONS.find(x => x.name === fc[1]); if (f) popups.push({ kind: 'contact', title: 'First Contact', faction: f.id, text: `<b style="color:${f.color}">${esc(f.name)}</b>, ${esc(f.species.toLowerCase())}.<br><br>${esc(f.desc)}<br><br><span class="dim">Their technology: <b>${esc(f.tech.name)}</b>. ${esc(f.tech.desc)}</span>` }); }
     const ob = /Objective complete: (.+)\.$/.exec(t);
@@ -297,6 +357,7 @@ function showPopup() {
   if (popupShown === popups[0]) return;
   popupShown = popups[0];
   el.innerHTML = popupHtml(popups[0]); el.classList.add('show');
+  audio.play(popups[0].kind === 'victory' ? 'victory' : popups[0].kind === 'raid' ? 'alert' : 'popup');
   const cv = el.querySelector('canvas') as HTMLCanvasElement | null; if (cv) paintPopupArt(cv);
 }
 
@@ -310,11 +371,15 @@ document.addEventListener('click', e => {
   const st = () => settlementById(s, Number(id))!;
   const un = () => unitById(s, Number(id))!;
   hideTip();
+  if (a === 'place' || a === 'train' || a === 'improve') audio.play('build');
+  else if (a === 'flyto') audio.play('launch');
+  else if (a === 'jumpto') audio.play('jump');
+  else if (a !== 'endturn' && a !== 'selunit' && a !== 'prompt') audio.play('click');
   switch (a) {
     case 'screen': screen = screen === id ? null : id; break;
     case 'closescreen': screen = null; break;
     case 'og': collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); break;
-    case 'selunit': screen = null; selectUnit(Number(id)); return;
+    case 'selunit': screen = null; audio.play('select'); selectUnit(Number(id)); return;
     case 'selst': screen = null; { const x = st(); if (x.owner === 'player') return openCity(x.id); sel = { kind: 'settlement', id: x.id }; cityId = null; if (!x.orbital) { setView({ kind: 'surface', id: x.body }); engine.focusHex(x.body, x); } } break;
     case 'goto': { screen = null; const at = JSON.parse(arg); if (engine.view.kind !== 'surface' || engine.view.id !== at.body) setView({ kind: 'surface', id: at.body }); engine.focusHex(at.body, at); sel = { kind: 'hex', ...at }; break; }
     case 'citymgr': return openCity(Number(id));
@@ -362,6 +427,7 @@ document.addEventListener('click', e => {
     case 'load': { const g = load(); if (g) { s = g; sel = null; cityId = null; logCursor = s.log.length; popups.length = 0; setView({ kind: 'surface', id: hqOf(s).orbital ? 'sol:terra' : hqOf(s).body }); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
     case 'newgame': askConfirm('Start a new game? Progress since your last save will be lost.', 'New game', () => { s = newGame(); sel = null; cityId = null; logCursor = 0; popups.length = 0; setView({ kind: 'surface', id: 'sol:terra' }); }); return;
     case 'help': screen = 'help'; break;
+    case 'mute': toggleMute(); break;
     case 'prompt': { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); break; }
     case 'endturn': doEndTurn(); return;
     case 'mode': { const [k, v] = arg.split('|'); setView(k === 'galaxy' ? { kind: 'galaxy', id: '' } : { kind: k as any, id: v }); return; }
@@ -390,6 +456,7 @@ window.addEventListener('keyup', e => { if (e.key === 'Shift') shiftHeld = false
 function doEndTurn() {
   if (engine.busy || s.victory || s.defeat || popups.length) return;
   placing = null; landing = null;
+  audio.play('endturn'); turnPending = true;
   endTurn(s);
   if (s.turn % 5 === 0) save(true);
   refresh();
@@ -413,6 +480,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'k' && u?.owner === 'player') { u.mp = 0; nextUnit(); return; }
   else if (k === 'f' && u?.owner === 'player' && u.loc.k === 'surf' && UNIT_MAP[u.type].role === 'colony') { const err = foundSettlement(s, u, u.loc.body, u.loc.c, u.loc.r, nextName()); if (err) toast(err, false); else return openCity(s.settlements[s.settlements.length - 1].id); }
   else if (k === 'n') { nextUnit(); return; }
+  else if (k === 'm') toggleMute();
   else if (k === 'e' && u?.owner === 'player' && u.loc.k === 'surf' && u.route == null) toggleExplore(u);
   else if (k === 'c' && u?.owner === 'player') clearOrders(u);
   else if (k >= '1' && k <= '4') { const btns = $('modes').querySelectorAll('button'); (btns[Number(k) - 1] as HTMLButtonElement)?.click(); return; }
@@ -445,12 +513,15 @@ function refresh() {
   const mode = placing ? `Placing ${BUILDING_MAP[placing.b].name}: click a green hex inside the footprint · Esc cancels` : landing != null ? 'Choose a landing site: click a green hex · Esc cancels' : '';
   $('modebar').textContent = mode; $('modebar').style.display = mode ? 'block' : 'none';
   $('screen').classList.toggle('show', !!screen);
-  if (screen) { const sc = ($('scrframe').querySelector('.scr-body') as HTMLElement | null)?.scrollTop ?? 0; put('scrframe', screenHtml(s, screen)); const b = $('scrframe').querySelector('.scr-body') as HTMLElement | null; if (b) b.scrollTop = sc; }
-  else cache.scrframe = '';
+  audio.setTension(tension());
+  if (screen === 'audio' && shownScreen === 'audio' && !audioDirty) { /* keep sliders live while dragging */ }
+  else if (screen) { audioDirty = false; shownScreen = screen; const sc = ($('scrframe').querySelector('.scr-body') as HTMLElement | null)?.scrollTop ?? 0; put('scrframe', screenHtml(s, screen)); const b = $('scrframe').querySelector('.scr-body') as HTMLElement | null; if (b) b.scrollTop = sc; }
+  else { cache.scrframe = ''; shownScreen = null; }
   showPopup();
 }
 engine.onPhase = o => {
   const el = $('phase');
+  if (!o && turnPending) { turnPending = false; audio.play('newturn'); }
   if (!o || o === 'upkeep' || o === 'player') { el.style.display = 'none'; refresh(); return; }
   el.textContent = `${OWNER_NAME(s, o)} ${o === 'raiders' || o === 'wild' ? 'are' : 'is'} moving`;
   el.style.display = 'block';
@@ -467,6 +538,7 @@ setInterval(refresh, 500);
 requestAnimationFrame(loop);
 (window as any).game = {
   get state() { return s; }, engine, endTurn: () => doEndTurn(), refresh,
+  audio,
   pathLen(id: number, c: number, r: number) { const u = unitById(s, id); return u ? (pathTo(s, u, { c, r }, true)?.length ?? -1) : -1; },
   hexScreen(body: string, c: number, r: number) {
     const v = engine.hexPos(body, { c, r }).project(engine.camera);

@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { KEY_LIGHT, SKY_BOUNCE, GROUND_BOUNCE } from './palette';
+import { audio, type SfxName } from '../audio/audio';
 import { UNIT_MAP } from '../data/units';
 import { BUILDING_MAP, bkind } from '../data/buildings';
 import { FACTION_MAP, laneId } from '../data/factions';
@@ -67,10 +68,10 @@ function waterMaterial() {
   return m;
 }
 
-interface Seg { phase: number; pts: THREE.Vector3[] }
+interface Seg { phase: number; pts: THREE.Vector3[]; started?: boolean }
 interface UnitVis {
   obj: THREE.Group; segs: Seg[]; t: number; dying?: number; pos: THREE.Vector3; key: string;
-  cat: string; models: THREE.Object3D[]; yaw: number; moving: number; lunge?: { dir: THREE.Vector3; t: number; dist: number }; shake?: number; flash?: number;
+  cat: string; model: string; models: THREE.Object3D[]; yaw: number; moving: number; lunge?: { dir: THREE.Vector3; t: number; dist: number }; shake?: number; flash?: number;
 }
 /** A short-lived effect: returns false when finished. */
 type Anim = (dt: number) => boolean;
@@ -719,7 +720,7 @@ export class Engine {
         obj.scale.setScalar(scale);
         obj.traverse(o => { o.userData.pick = { kind: 'unit', id: u.id }; (o as THREE.Mesh).castShadow = true; });
         this.unitLayer.add(obj);
-        uv = { obj, segs: [], t: 0, pos: pos.clone(), key, cat: d.cat, models, yaw: 0, moving: 0 };
+        uv = { obj, segs: [], t: 0, pos: pos.clone(), key, cat: d.cat, model: d.model, models, yaw: 0, moving: 0 };
         obj.position.copy(pos);
         this.unitVis.set(u.id, uv);
       }
@@ -779,6 +780,21 @@ export class Engine {
   skipAnimations() {
     for (const uv of this.unitVis.values()) uv.segs = [];
     this.fxQueue = []; this.phase = this.maxPhase; this.onPhase(null);
+  }
+
+  /** Time of the last fight seen on screen (drives combat music). */
+  lastCombat = -1e9;
+  /** Stereo pan and volume for a sound at a world position: louder when close, quieter off screen. */
+  private placeSound(p: THREE.Vector3) {
+    const v = p.clone().project(this.camera);
+    const d = this.camera.position.distanceTo(p);
+    const off = Math.max(0, Math.max(Math.abs(v.x), Math.abs(v.y)) - 1);
+    const vol = Math.max(0, Math.min(1, 14 / Math.max(6, d))) * Math.max(0, 1 - off * 1.5) * (v.z > 1 ? 0 : 1);
+    return { pan: Math.max(-1, Math.min(1, v.x * 0.8)), vol };
+  }
+  private sfx(name: SfxName, p: THREE.Vector3, vol = 1, minGap?: number) {
+    const sp = this.placeSound(p);
+    if (sp.vol * vol > 0.02) audio.play(name, { pan: sp.pan, vol: sp.vol * vol, minGap });
   }
 
   private uvPos(id: number | null) {
@@ -857,17 +873,22 @@ export class Engine {
       if (auv) { auv.lunge = { dir: dir.clone().normalize(), t: 0, dist: melee ? Math.min(0.75, dir.length() * 0.6) : 0.18 }; auv.yaw = Math.atan2(-dir.z, dir.x); }
       const duv = e.defender != null ? this.unitVis.get(e.defender) : undefined;
       const hit = () => { if (duv) { duv.shake = 0.35; duv.flash = 0.25; } };
+      this.lastCombat = performance.now();
+      const killedDef = e.killed.includes(e.defender ?? -1);
       const up = new THREE.Vector3(0, 0.35, 0);
       if (melee) {
-        this.anims.push(((t = 0, done = false) => (dt: number) => { t += dt; if (t > 0.18 && !done) { done = true; hit(); this.burst(D.clone().add(up), '#ff5040', 0.9); } return t < 0.3; })());
+        this.sfx('roar', A, 0.8);
+        this.anims.push(((t = 0, done = false) => (dt: number) => { t += dt; if (t > 0.18 && !done) { done = true; hit(); this.sfx('melee', D); if (killedDef) this.sfx('explosion', D, 0.7); this.burst(D.clone().add(up), '#ff5040', 0.9); } return t < 0.3; })());
       } else {
         const shots = ad && ad.atk + ad.nrg >= 10 ? 4 : 3;
         for (let i = 0; i < shots; i++) {
           const last = i === shots - 1;
           const jitter = new THREE.Vector3((Math.random() - 0.5) * 0.25, Math.random() * 0.15, (Math.random() - 0.5) * 0.25);
           this.burst(A.clone().add(up).addScaledVector(dir.clone().normalize(), 0.3), energy ? '#9fe8ff' : '#ffd080', 0.35);
+          const heavyGun = !!ad && ad.atk >= 10;
+          setTimeout(() => this.sfx(energy ? 'shot-energy' : heavyGun ? 'shot-heavy' : 'shot-kinetic', A, 0.9, 0.03), i * 90);
           this.bolt(A.clone().add(up), D.clone().add(up).add(jitter), energy ? '#6fe8ff' : '#ffb347', i * 0.09, 0.025,
-            () => { hit(); this.burst(D.clone().add(up).add(jitter), energy ? '#6fd8ff' : '#ff9a40', last && e.killed.length ? 1.6 : 0.6, last && e.killed.length ? 10 : 2); });
+            () => { hit(); this.sfx(last && e.killed.length ? 'explosion' : 'impact', D, last && e.killed.length ? 0.9 : 0.6, 0.03); this.burst(D.clone().add(up).add(jitter), energy ? '#6fd8ff' : '#ff9a40', last && e.killed.length ? 1.6 : 0.6, last && e.killed.length ? 10 : 2); });
         }
       }
       setTimeout(() => this.damageLabel(D, e.killed.includes(e.defender ?? -1) || (e.defender == null && e.killed.length === 0 && false) ? 'DESTROYED' : `-${e.dmgD}`, e.killed.includes(e.defender ?? -1) ? 'kill' : ''), 250);
@@ -881,6 +902,10 @@ export class Engine {
     } else if (e.orbit && this.view.kind === 'orbit' && e.orbit === this.view.id) p = new THREE.Vector3(9, 1.5, 0);
     else if (e.orbit && this.view.kind === 'system' && this.U.bodies[e.orbit].system === this.view.id) p = new THREE.Vector3(...bodyPos(this.U, e.orbit)).add(new THREE.Vector3(0, 1, 0));
     if (!p) return;
+    this.lastCombat = performance.now();
+    const at = p;
+    this.sfx('shot-energy', at, 0.8); setTimeout(() => this.sfx('shot-heavy', at, 0.6), 120);
+    setTimeout(() => this.sfx(e.killed.length ? 'explosion' : 'impact', at, 0.8), 350);
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: '#ffaa44', transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     sp.position.copy(p); sp.userData.life = 0; sp.scale.setScalar(0.5);
     this.fx.add(sp);
@@ -899,6 +924,9 @@ export class Engine {
     const B = this.uvPos(e.target) ?? this.hexPos(e.body, e.to);
     const up = new THREE.Vector3(0, 0.3, 0);
     const tuv = this.unitVis.get(e.target);
+    this.lastCombat = performance.now();
+    this.sfx(e.heavy ? 'missile' : 'turret', A);
+    setTimeout(() => this.sfx(e.killed ? 'explosion' : e.heavy ? 'explosion' : 'impact', B, e.heavy ? 0.8 : 0.6), e.heavy ? 700 : 200);
     if (e.heavy) {
       this.burst(A, '#ffe0a0', 0.8);
       this.bolt(A, B.clone().add(up), '#ffcf70', 0, 0.045, () => { if (tuv) tuv.shake = 0.4; this.burst(B.clone().add(up), '#ff7a30', 1.8, e.killed ? 12 : 6); this.damageLabel(B, e.killed ? 'DESTROYED' : `-${e.dmg}`, e.killed ? 'kill' : ''); }, 1.6);
@@ -1142,7 +1170,12 @@ export class Engine {
       let moving = false;
       if (seg && seg.phase <= this.phase + 1 && (seg.phase <= this.phase || this.phase < this.maxPhase)) {
         // one hex every ~0.45 s, eased within each step so troops accelerate and settle
-        uv.t += dt * (uv.cat === 'infantry' ? 2.0 : 2.6);
+        const speed = uv.cat === 'infantry' ? 2.0 : 2.6;
+        if (!seg.started) {
+          seg.started = true;
+          if (this.view.kind === 'surface') { const sp = this.placeSound(seg.pts[0]); audio.movement(uv.cat, uv.model, (seg.pts.length - 1) / speed, sp.pan, sp.vol * 0.7); }
+        }
+        uv.t += dt * speed;
         const i = Math.floor(uv.t);
         if (i >= seg.pts.length - 1) { uv.segs.shift(); uv.t = 0; uv.obj.position.copy(seg.pts[seg.pts.length - 1]); }
         else {

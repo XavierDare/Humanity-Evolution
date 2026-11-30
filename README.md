@@ -67,6 +67,11 @@ on the two ends: ground, sea, lift (surface↔station), tether (instant, unraida
 interstellar. Raiders, beasts and hostile fleets attack convoys and steal cargo, so clear the camps, guard
 the roads with troops and research convoy armor. A destroyed convoy is rebuilt when the origin can afford it.
 
+**Sound.** Everything is synthesized live with the Web Audio API (no audio files): a soundscape and generative
+score per environment (galaxy, system, orbit, and each world type), with calm and combat arrangements that
+crossfade on fighting, nearby threats or war; positional weapon, impact, engine and footstep sounds; and
+interface and event cues. Volume per channel in the Sound panel, M to mute.
+
 **Weapons.** Human units fight with kinetic mass drivers that improve along the Mass Driver research
 line. Energy weapons come from reverse-engineered alien tech and are better against shielded enemies.
 

@@ -15,6 +15,7 @@ import { OBJECTIVES, OWNER_NAME, hqOf, researchRate, researchable, totalPop } fr
 import { docksUsed } from '../sim/logistics';
 import { OWNER_COLOR } from '../render/engine';
 import { emblem, icon, RES_ICON } from './icons';
+import { audio } from '../audio/audio';
 import { buildingPortrait, unitPortrait } from './portraits';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -64,7 +65,7 @@ export function strip(s: GameState, screen: string | null) {
   const b = (id: string, ic: string, name: string, badge = '') => `<button class="btn${screen === id ? ' on' : ''}" data-act="screen" data-id="${id}"${tip(`<h4>${name}</h4>`)}>${icon(ic, '', 22)}${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
   return b('tech', 'tech', 'Technology (T)', !s.research.current && TECHS.some(t => researchable(s, t.id)) ? '!' : '') + b('logistics', 'logistics', 'Logistics (L)', s.routes.some(r => r.convoy == null) ? '!' : '')
     + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
-    + '<div style="height:10px"></div>' + b('help', 'help', 'How to play') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="newgame"${tip('<h4>New game</h4>')}>${icon('newgame', '', 20)}</button>`;
+    + '<div style="height:10px"></div>' + b('help', 'help', 'How to play') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="newgame"${tip('<h4>New game</h4>')}>${icon('newgame', '', 20)}</button>`;
 }
 
 function ring(frac: number, label: string, color = '#d9b46a') {
@@ -367,6 +368,7 @@ export function screenHtml(s: GameState, id: string): string {
     case 'diplomacy': return head('diplomacy', 'Diplomacy') + `<div class="scr-body">${diplomacy(s)}</div>`;
     case 'objectives': return head('objective', 'Objectives') + `<div class="scr-body">${objectives(s)}</div>`;
     case 'log': return head('log', 'Event log') + `<div class="scr-body">${[...s.log].reverse().slice(0, 250).map(l => `<div class="logl l-${l.kind}"${l.at ? ` data-act="goto" data-arg="${esc(JSON.stringify(l.at))}" style="cursor:pointer"` : ''}><span class="t">T${l.turn}</span>${icon(l.kind === 'bad' ? 'warning' : l.kind === 'combat' ? 'attack' : l.kind === 'story' ? 'star' : l.kind === 'good' ? 'fortify' : 'log', '', 16)}<span>${esc(cleanMsg(l.text))}</span></div>`).join('')}</div>`;
+    case 'audio': return head('sound', 'Sound') + `<div class="scr-body" style="max-width:640px">${soundPanel()}</div>`;
     case 'help': return head('help', 'How to play') + `<div class="scr-body" style="max-width:900px;font-size:16px">${HELP}</div>`;
   }
   return '';
@@ -462,7 +464,19 @@ const HELP = `<p>The Vharr burned Terra. From Cheyenne Deep, scout the wasteland
 <h3 class="gold">Settlements</h3><p>Click a city banner to open its management screen. Most buildings are part of the city itself: no hex to pick, they share the settlement tile, and how many fit grows with population. Only <b>defenses</b> (gun and missile batteries, perimeters, sensor towers) and <b>wonders</b> are placed on a hex of their own inside the footprint. Each settlement has its own stockpile, power and workforce.</p>
 <h3 class="gold">Engineers and improvements</h3><p>Mines, salvage yards, derricks, wells, orchards, solar fields and roads are <b>tile improvements</b>. Train an Engineer Crew in any settlement, move it onto a deposit inside a footprint and choose what to build. The crew must stay on site until it is finished. New improvements are unlocked by research.</p>
 <h3 class="gold">Logistics</h3><p>Supply routes are run by your settlements: the origin pays for the trucks, barges or ships, and they drive the route by themselves. You can see them on the map but not command them. Raiders and beasts can still ambush them, so clear camps, guard roads with troops, build roads and research convoy armor. Lost convoys are rebuilt automatically when the origin can afford it.</p>
+<h3 class="gold">Sound</h3><p>Each map and world type has its own soundscape and music. The score switches to a combat arrangement when our forces are fighting, armed hostiles reach our troops or settlements, or a faction we are at war with has forces nearby. Volume sliders are on the Sound button in the left bar; M mutes.</p>
 <h3 class="gold">Victory</h3><p>Capture the Vharr Throne, sign Accords with five star-faring powers, or build five Atmospheric Terraformers on Terra.</p>`;
+
+function soundPanel() {
+  const S = audio.settings;
+  const row = (k: string, label: string, hint: string) => `<div class="snd-row"><label>${label}<small>${hint}</small></label>
+    <input type="range" min="0" max="100" value="${Math.round((S as any)[k] * 100)}" data-snd="${k}"><span class="v">${Math.round((S as any)[k] * 100)}</span></div>`;
+  return `<p class="dim">All sound is synthesized live: each map and world type has its own soundscape and score, which shifts to a combat
+    arrangement when fighting breaks out near you, hostile forces close in, or an enemy you are at war with is in the area.</p>
+    ${row('master', 'Master volume', '')}${row('music', 'Music', 'Calm and combat scores')}${row('ambience', 'Ambience', 'Wind, sea, wildlife, station hum')}${row('sfx', 'Effects', 'Weapons, engines, footsteps, interface')}
+    <div class="row" style="margin-top:12px;gap:12px;align-items:center">${btn('mute', S.muted ? `${icon('sound', '', 16)} Unmute` : `${icon('mute', '', 16)} Mute all`, { cls: 'gold' })}<span class="dim small">Hotkey: M</span></div>
+    <p class="small dim" style="margin-top:10px">Now playing: <b>${esc(audio.nowPlaying)}</b></p>`;
+}
 
 // ------------------------------------------------------------ popups
 export interface PopupData { title: string; text: string; kind: 'contact' | 'objective' | 'raid' | 'tech' | 'victory' | 'defeat' | 'intro'; faction?: string }

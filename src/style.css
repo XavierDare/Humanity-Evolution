@@ -256,3 +256,9 @@ table.tbl tr.click:hover td { background: rgba(95,211,230,.06); cursor: pointer;
 .uflag .cnt { position: absolute; top: -6px; right: -8px; font-size: 10px; font-weight: 800; color: var(--gold-hi); text-shadow: 0 0 3px #000; }
 .lensico { pointer-events: none; display: grid; place-items: center; width: 22px; height: 22px; border-radius: 50%; background: rgba(5,8,12,.8); border: 1px solid var(--c); color: var(--c); }
 ::-webkit-scrollbar { width: 8px; height: 8px; } ::-webkit-scrollbar-thumb { background: #2a3a4c; } ::-webkit-scrollbar-track { background: transparent; }
+
+.snd-row { display: grid; grid-template-columns: 220px 1fr 44px; align-items: center; gap: 12px; padding: 8px 0; border-bottom: 1px solid rgba(120,160,190,.12); }
+.snd-row label { display: flex; flex-direction: column; font: 700 15px var(--f-title); color: #e8f2fb; }
+.snd-row label small { font: 500 12px var(--f-ui); color: #7f8fa0; }
+.snd-row input[type=range] { width: 100%; accent-color: #d9b46a; }
+.snd-row .v { text-align: right; color: var(--gold-hi); font-weight: 700; }
