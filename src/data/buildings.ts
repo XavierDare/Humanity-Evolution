@@ -53,7 +53,7 @@ export const BUILDINGS: BuildingDef[] = [
     workers: 1, energy: -1, outputs: { water: 10 }, featureBonus: { aquifer: 2.5 }, model: 'reclaimer' },
 
   // --------------- extraction (feature-bound)
-  { id: 'scavyard', name: 'Scavenger Yard', desc: 'Strips ruins and scrap fields.', cost: { scrap: 10 }, turns: 1, where: 'surface',
+  { id: 'scavyard', name: 'Scavenger Yard', desc: 'Strips ruins and scrap fields. In city ruins it also turns up fragments of alien debris (salvage).', cost: { scrap: 10 }, turns: 1, where: 'surface',
     needFeature: ['scrap'], needTerrain: ['ruins'], workers: 2, energy: 0, outputs: { scrap: 12 }, featureBonus: { scrap: 1.5 }, model: 'scavyard' },
   { id: 'mine', name: 'Strip Mine', desc: 'Excavates an ore seam.', cost: { scrap: 30, alloys: 10 }, turns: 2, where: 'surface',
     needFeature: ['ore'], workers: 2, energy: -2, outputs: { ore: 12 }, model: 'mine' },

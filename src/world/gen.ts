@@ -281,7 +281,8 @@ function generateSurface(seed: number, b: BodyDef): Surface {
     const near: [Feature, number, number][] = [['scrap', 2, 3], ['aquifer', 2, 3], ['ore', 3, 5], ['scrap', 3, 6], ['fuel', 4, 7], ['rare', 4, 8], ['geo', 2, 4]];
     for (const [f, a, z] of near) { const x = placeNear(hq, a, z); if (x) put(x, f); }
     // alien wrecks: one close-ish, one far (the mothership: exotics)
-    const wreck1 = placeNear(hq, 5, 8); if (wreck1) { put(wreck1, 'salvage'); tiles[wreck1.r * w + wreck1.c].t = 'glass'; }
+    const wreck0 = placeNear(hq, 3, 4); if (wreck0) { put(wreck0, 'salvage'); tiles[wreck0.r * w + wreck0.c].t = 'glass'; }
+    const wreck1 = placeNear(hq, 6, 9); if (wreck1) { put(wreck1, 'salvage'); tiles[wreck1.r * w + wreck1.c].t = 'glass'; }
     const wreck2 = placeNear(hq, 9, 14); if (wreck2) { put(wreck2, 'salvage'); tiles[wreck2.r * w + wreck2.c].t = 'glass'; }
     const mother = placeNear(hq, 15, 26); if (mother) { put(mother, 'exotic'); tiles[mother.r * w + mother.c].t = 'glass';
       for (const n of neighbors(mother.c, mother.r, w, h)) if (land(n.c, n.r) && rr() < 0.6) put(n, 'salvage'); }

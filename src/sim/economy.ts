@@ -190,6 +190,8 @@ export function tickSettlement(s: GameState, st: Settlement) {
     }
     // Salvage yards on the exotic anomaly also recover exotic matter once drive cores are understood
     if (b.type === 'salvageyard' && tile?.f === 'exotic' && (hasTech(s, 'x_drive') || !isPlayer)) { add(st.stock, 'exotics', 0.6 * eff); add(net, 'exotics', 0.6 * eff); }
+    // ruins hide fragments of the alien bombardment
+    if (b.type === 'scavyard' && tile?.t === 'ruins') { add(st.stock, 'salvage', 0.8 * eff); add(net, 'salvage', 0.8 * eff); }
     if (d.research) stats.research += d.research * eff;
   }
   stats.research *= mm('researchMult');
@@ -205,7 +207,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
     stats.starving = sat < 0.999 && st.pop > 0;
     if (stats.starving) {
       st.pop = Math.max(0, st.pop * (1 - 0.15 * (1 - sat)) - 0.3 * (1 - sat));
-      log(s, `${st.name}: people are dying of ${fs < ws ? 'starvation' : 'thirst'}!`, 'bad');
+      if (s.turn % 4 === 0 || !st.stats.starving) log(s, `${st.name}: people are dying of ${fs < ws ? 'starvation' : 'thirst'}!`, 'bad');
     } else if (st.pop > 0 && st.pop < stats.housing) {
       st.pop = Math.min(stats.housing, st.pop + (st.pop * 0.03 + 0.15) * mm('growthMult'));
     } else if (st.pop > stats.housing + 0.5) st.pop -= (st.pop - stats.housing) * 0.1;

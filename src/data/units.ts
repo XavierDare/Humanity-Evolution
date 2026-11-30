@@ -98,6 +98,8 @@ export const UNITS: UnitDef[] = [
     cost: {}, turns: 0, facility: 'none', mp: 4, sight: 2, atk: 8, nrg: 0, def: 8, shield: 0, model: 'leviathan' },
   { id: 'reaver', name: 'Void Reaver', cat: 'ftl', role: 'combat', desc: 'Pirate raider ship preying on shipping lanes.',
     cost: {}, turns: 0, facility: 'none', mp: 6, sight: 2, atk: 16, nrg: 8, def: 16, shield: 0.4, model: 'reaver' },
+  { id: 'vraider', name: 'Vharr Raider', cat: 'ftl', role: 'combat', desc: 'Fast Vharr strike ship sent to harass human orbital assets.',
+    cost: {}, turns: 0, facility: 'none', mp: 6, sight: 2, atk: 7, nrg: 7, def: 10, shield: 0.4, model: 'xcruiser' },
   { id: 'x_infantry', name: 'Xeno Warriors', cat: 'infantry', role: 'combat', desc: 'Native soldiers.',
     cost: {}, turns: 0, facility: 'none', mp: 2, sight: 2, atk: 5, nrg: 0, def: 6, shield: 0, model: 'xinfantry' },
   { id: 'x_walker', name: 'Xeno Walker', cat: 'land', role: 'combat', desc: 'Alien war machine.',

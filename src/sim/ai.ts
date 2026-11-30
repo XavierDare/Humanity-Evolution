@@ -106,6 +106,11 @@ function spaceAI(s: GameState, u: Unit) {
   const U = uni(s);
   const sys = U.bodies[l.body].system;
   // Raid fleets home in on the player's orbital assets in Sol
+  if (u.name === 'raid' && u.home && s.turn >= u.home.c) {
+    s.units = s.units.filter(x => x !== u);
+    if (sys === 'sol') log(s, 'A Vharr raider folds out of Sol.', 'info');
+    return;
+  }
   if (u.name === 'raid') {
     const targets = s.units.filter(o => o.owner === 'player' && o.loc.k === 'orbit' && U.bodies[o.loc.body].system === sys).map(o => (o.loc as any).body as string);
     const stations = s.settlements.filter(x => x.owner === 'player' && x.orbital && U.bodies[x.body].system === sys).map(x => x.body);
@@ -177,10 +182,10 @@ function spawns(s: GameState, owner: Owner) {
     fs.raidTimer--;
     if (fs.raidTimer <= 0) {
       fs.raidTimer = 28 + Math.floor(rand(s) * 16);
-      const n = 1 + Math.floor(s.turn / 150);
+      const n = 1 + Math.floor(s.turn / 120);
       for (let i = 0; i < n; i++) {
-        const u = spawnUnit(s, 'x_cruiser', 'vharr', { k: 'orbit', body: 'sol:jump' }, { name: 'raid' });
-        u.hp = Math.min(10, 4 + Math.floor(s.turn / 40));
+        const u = spawnUnit(s, s.turn > 300 ? 'x_cruiser' : 'vraider', 'vharr', { k: 'orbit', body: 'sol:jump' }, { name: 'raid' });
+        u.home = { c: s.turn + 8, r: 0 }; // withdraw turn
       }
       log(s, `⚠ Vharr warships have folded into Sol (${n} raider${n > 1 ? 's' : ''})! They will strike our orbital assets.`, 'bad');
     }
@@ -196,7 +201,16 @@ function lairBodies(s: GameState) {
 // ------------------------------------------------------------ defensive turrets (player and xeno cities)
 export function turretFire(s: GameState) {
   for (const st of s.settlements) {
-    if (st.orbital) continue;
+    if (st.orbital) {
+      const guns = st.buildings.filter(b => !b.left && b.type === 'turret').length;
+      for (let g = 0; g < guns; g++) {
+        const target = s.units.find(u => u.loc.k === 'orbit' && u.loc.body === st.body && isHostile(s, st.owner, u.owner));
+        if (!target) break;
+        target.hp -= 3;
+        if (target.hp <= 0) { s.units = s.units.filter(x => x !== target); log(s, `${st.name}'s batteries destroyed a hostile ship.`, 'good'); }
+      }
+      continue;
+    }
     const def = st.buildings.filter(b => !b.left && (b.type === 'turret' || b.type === 'xeno_capital'));
     for (const t of def) {
       const target = s.units.find(u => u.loc.k === 'surf' && u.loc.body === st.body && hexDist(u.loc, t) <= 2 && isHostile(s, st.owner, u.owner));
@@ -216,7 +230,7 @@ export function populateWorld(s: GameState) {
     const h = { c: i % terra.w, r: Math.floor(i / terra.w) };
     if (t.f === 'camp') for (let k = 0; k < 2; k++) { const at = freeHexNear(s, 'raiders', 'raiders', 'sol:terra', h); if (at) spawnUnit(s, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
     if (t.f === 'nest') { const at = freeHexNear(s, 'stalker', 'wild', 'sol:terra', h); if (at) spawnUnit(s, 'stalker', 'wild', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
-    if (t.f === 'salvage' && hexDist(h, U.terraHQ) > 4) { const at = freeHexNear(s, 'drone', 'wild', 'sol:terra', h); if (at) spawnUnit(s, 'drone', 'wild', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
+    if (t.f === 'salvage' && hexDist(h, U.terraHQ) > 5) { const at = freeHexNear(s, 'drone', 'wild', 'sol:terra', h); if (at) spawnUnit(s, 'drone', 'wild', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
     if (t.f === 'exotic') for (let k = 0; k < 2; k++) { const at = freeHexNear(s, 'drone', 'wild', 'sol:terra', h); if (at) spawnUnit(s, 'drone', 'wild', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
   });
   // sea monsters
