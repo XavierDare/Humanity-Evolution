@@ -145,7 +145,7 @@ for (let t = 0; t < TURNS && !s.victory && !s.defeat; t++) {
     if (u.loc.k === 'surf' && (d.role === 'scout')) scout(u);
     else if (u.loc.k === 'surf' && d.role === 'combat') {
       // guard home, push out to clear camps/drones near settlements
-      const anchor = mine().filter(x => !x.orbital && x.body === u.loc.body).sort((a, b) => hexDist(a, u.loc as Hex) - hexDist(b, u.loc as Hex))[0] ?? C;
+      const anchor = mine().filter(x => !x.orbital && x.body === (u.loc as any).body).sort((a, b) => hexDist(a, u.loc as Hex) - hexDist(b, u.loc as Hex))[0] ?? C;
       const ex = exoticSite();
       if (ex && s.turn > 70 && ['marines', 'tank', 'exo'].includes(u.type) && !mine().some(x => hexDist(x, ex) <= 1)) {
         const foes = hostilesNear('sol:terra', ex, 3);
@@ -201,7 +201,7 @@ for (let t = 0; t < TURNS && !s.victory && !s.defeat; t++) {
     if (s.research.done.includes('p_ftl')) {
       train(haven, 'foldscout', 2);
       for (const sc of units('foldscout')) if (sc.loc.k === 'orbit') {
-        const target = s.knownSystems.find(x => !s.exploredSystems.includes(x) && !units('foldscout').some(o => o.loc.k === 'ftl' && o.loc.dest === x) && lanePath(U, U.bodies[sc.loc.body].system, x));
+        const target = s.knownSystems.find(x => !s.exploredSystems.includes(x) && !units('foldscout').some(o => o.loc.k === 'ftl' && o.loc.dest === x) && lanePath(U, U.bodies[(sc.loc as any).body].system, x));
         if (target) orderJump(s, sc, target);
       }
     }

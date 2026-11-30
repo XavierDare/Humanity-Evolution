@@ -189,7 +189,10 @@ export function tickSettlement(s: GameState, st: Settlement) {
       add(st.stock, r, amt); add(net, r, amt);
     }
     // Salvage yards on the exotic anomaly also recover exotic matter once drive cores are understood
-    if (b.type === 'salvageyard' && tile?.f === 'exotic' && (hasTech(s, 'x_drive') || !isPlayer)) { add(st.stock, 'exotics', 0.6 * eff); add(net, 'exotics', 0.6 * eff); }
+    if (b.type === 'salvageyard' && (hasTech(s, 'x_drive') || !isPlayer)) {
+      const ex = (tile?.f === 'exotic' ? 0.6 : 0.15) * eff; // intact drive cores
+      add(st.stock, 'exotics', ex); add(net, 'exotics', ex);
+    }
     // ruins hide fragments of the alien bombardment
     if (b.type === 'scavyard' && tile?.t === 'ruins') { add(st.stock, 'salvage', 0.8 * eff); add(net, 'salvage', 0.8 * eff); }
     if (d.research) stats.research += d.research * eff;

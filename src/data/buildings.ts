@@ -59,7 +59,7 @@ export const BUILDINGS: BuildingDef[] = [
     needFeature: ['ore'], workers: 2, energy: -2, outputs: { ore: 12 }, model: 'mine' },
   { id: 'rare_ext', name: 'Rare Earth Extractor', desc: 'Leaches lanthanides.', cost: { scrap: 30, alloys: 20 }, turns: 2, where: 'surface',
     needFeature: ['rare'], workers: 2, energy: -3, outputs: { rare: 5 }, model: 'extractor' },
-  { id: 'salvageyard', name: 'Salvage Yard', desc: 'Cuts apart alien wreckage. On the Mothership anomaly it also recovers exotic matter.', cost: { scrap: 25, alloys: 5 }, turns: 2, where: 'surface',
+  { id: 'salvageyard', name: 'Salvage Yard', desc: 'Cuts apart alien wreckage. Once drive cores are understood it also recovers traces of exotic matter (much more on the Mothership anomaly).', cost: { scrap: 25, alloys: 5 }, turns: 2, where: 'surface',
     needFeature: ['salvage', 'exotic'], workers: 2, energy: -1, outputs: { salvage: 5 }, model: 'salvageyard' },
   { id: 'derrick', name: 'Fuel Derrick', desc: 'Pumps fuel from a deposit.', cost: { scrap: 30, alloys: 10 }, turns: 2, where: 'surface',
     needFeature: ['fuel'], workers: 2, energy: -2, outputs: { fuel: 6 }, model: 'derrick' },
