@@ -49,7 +49,7 @@ function patrol(region: string, unit: string, n: number) {
 const milestones: Record<string, number> = {};
 let lastObj = 0;
 const DBG = process.env.DBG ? Number(process.env.DBG) : 0;
-for (let day = 0; day < 4000 && !s.victory && !s.defeat; day++) {
+for (let day = 0; day < Number(process.env.DAYS ?? 4000) && !s.victory && !s.defeat; day++) {
   tick(s, 1);
   if (!s.research.current) for (const t of s.research.queue) if (researchable(s, t) && !startResearch(s, t)) break;
   if (s.objective !== lastObj) { milestones[OBJECTIVES[lastObj].title] = s.day; lastObj = s.objective; }
@@ -130,3 +130,4 @@ console.log(s.log.filter(l => l.kind === 'story' || l.kind === 'bad').slice(-25)
 console.log('research', s.research.current, 'next researchable:', s.research.queue.filter(t => researchable(s, t)).slice(0, 5));
 console.log('exotics by site', Object.values(s.sites).filter(x => x.owned).map(x => `${x.id}:${Math.round(x.stock.exotics ?? 0)}`).join(' '));
 console.log('buildings mothership', JSON.stringify(s.sites.mothership.buildings), 'kappa', JSON.stringify(s.sites.kappa.buildings));
+if (process.env.SAVE) { (await import('node:fs')).writeFileSync(process.env.SAVE, JSON.stringify(s)); }

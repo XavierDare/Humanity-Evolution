@@ -85,9 +85,9 @@ export const TERRA_SITES: SiteDef[] = [
 // ------------------------------------------------------------------ Sol
 export const SOL_JUMP = { x: 940, y: 60 };
 export const SOL_SITES: SiteDef[] = [
-  { id: 'haven', name: 'Haven Station', view: 'sol', x: 360, y: 300, region: 'terra_orbit', tags: ['orbit', 'space'],
+  { id: 'haven', name: 'Haven Station', view: 'sol', x: 372, y: 288, region: 'terra_orbit', tags: ['orbit', 'space'],
     deposits: {}, solar: 1.2, desc: 'Terra orbit. Humanity\'s future home base, once built.' },
-  { id: 'luna', name: 'Luna', view: 'sol', x: 395, y: 250, region: 'terra_orbit', tags: ['moon', 'space'],
+  { id: 'luna', name: 'Luna', view: 'sol', x: 410, y: 235, region: 'terra_orbit', tags: ['moon', 'space'],
     deposits: { ore: 1.5, rare: 1.2, water: 0.4 }, solar: 1.3, claimTech: 'c_luna', claimCost: { alloys: 80, components: 20 },
     desc: 'Regolith rich in metals and helium. Low gravity makes it a perfect shipyard.' },
   { id: 'mercury', name: 'Mercury', view: 'sol', x: 180, y: 250, region: 'sol_inner', tags: ['planet', 'space'],
@@ -108,7 +108,7 @@ export const SOL_SITES: SiteDef[] = [
     deposits: { fuel: 2.5, water: 1.5, ore: 0.5 }, solar: 0.1, claimTech: 'c_outer', claimCost: { alloys: 200, components: 60, fuel: 40 },
     desc: 'Lakes of hydrocarbons under an orange sky.' },
 ];
-export const SOL_TERRA = { x: 340, y: 320 }; // where Terra is drawn in the Sol view
+export const SOL_TERRA = { x: 336, y: 324 }; // where Terra is drawn in the Sol view
 
 // ------------------------------------------------------------------ Factions
 export const FACTIONS: FactionDef[] = [

@@ -167,13 +167,14 @@ export class MapView {
     const isSel = this.selected?.type === 'site' && this.selected.id === id;
     const owned = st.owned;
     const fac = d.faction ? FACTION_MAP[d.faction] : null;
-    const c = color ?? (owned ? '#4fe3ff' : fac ? fac.color : d.tags.includes('wreck') ? '#3ef0c0' : '#8a8f99');
+    const c = color ?? (owned ? '#4fe3ff' : fac ? fac.color : d.tags.includes('wreck') ? '#2c7a5e' : '#8a8f99');
     if (owned) {
       ctx.strokeStyle = 'rgba(79,227,255,0.35)'; ctx.lineWidth = 2;
       ctx.beginPath(); ctx.arc(d.x, d.y, radius + 5 + Math.sin(t * 2) * 1.5, 0, 7); ctx.stroke();
     }
     ctx.fillStyle = c;
     ctx.beginPath(); ctx.arc(d.x, d.y, radius, 0, 7); ctx.fill();
+    if (!owned && d.tags.includes('wreck')) { ctx.strokeStyle = '#3ef0c0'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.moveTo(d.x - 5, d.y - 5); ctx.lineTo(d.x + 5, d.y + 5); ctx.moveTo(d.x + 5, d.y - 5); ctx.lineTo(d.x - 5, d.y + 5); ctx.stroke(); }
     ctx.strokeStyle = 'rgba(0,0,0,0.6)'; ctx.lineWidth = 2; ctx.stroke();
     if (s.hq === id) { this.label('★', d.x, d.y + 4, '#000', 12); }
     if (isSel) {
@@ -227,7 +228,7 @@ export class MapView {
     // Terra
     ctx.fillStyle = '#7a5a40'; ctx.beginPath(); ctx.arc(SOL_TERRA.x, SOL_TERRA.y, 14, 0, 7); ctx.fill();
     ctx.strokeStyle = '#ff9050'; ctx.lineWidth = 1.5; ctx.stroke();
-    this.label('Terra', SOL_TERRA.x - 26, SOL_TERRA.y + 28, '#ffd0a0');
+    this.label('Terra', SOL_TERRA.x - 22, SOL_TERRA.y + 4, '#ffd0a0');
     this.hits.push({ x: SOL_TERRA.x, y: SOL_TERRA.y, r: 16, label: 'Terra — open surface map', onClick: () => this.onView('terra') });
     if (s.sites.haven.buildings.station_tether) {
       ctx.strokeStyle = 'rgba(200,240,255,0.7)'; ctx.lineWidth = 1.5;
@@ -241,7 +242,7 @@ export class MapView {
     }
     if (s.research.done.includes('p_ftl')) this.navButton(SOL_JUMP.x, SOL_JUMP.y, '⟁ Fold Point → Galaxy', 'galaxy');
     else this.label('Fold Point (requires Fold Drive)', SOL_JUMP.x - 60, SOL_JUMP.y + 4, 'rgba(255,255,255,0.3)', 11);
-    this.navButton(SOL_TERRA.x - 30, SOL_TERRA.y - 40, '▼ Terra surface', 'terra');
+    this.navButton(90, 40, '▼ Terra surface', 'terra');
   }
 
   drawGalaxy(s: GameState, t: number) {

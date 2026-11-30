@@ -21,6 +21,7 @@ export interface UIState { tab: Tab; selected: Selection; view: string }
 
 const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export const fmt = (n: number, d = 0) => {
+  if (n === null || n === undefined) return '∞';
   if (!isFinite(n)) return '∞';
   const a = Math.abs(n);
   if (a >= 10000) return (n / 1000).toFixed(1) + 'k';
@@ -48,14 +49,14 @@ export function dateStr(day: number) {
 export function renderTopBar(s: GameState, speed: number) {
   const r = s.research.current ? TECH_MAP[s.research.current] : null;
   const pop = Object.values(s.sites).filter(x => x.owned).reduce((a, b) => a + b.pop, 0);
-  const speeds = [['⏸', 0], ['▶', 1], ['▶▶', 2], ['▶▶▶', 3]] as const;
+  const speeds = [['❚❚', 0], ['1×', 1], ['3×', 2], ['8×', 3], ['20×', 4]] as const;
   return `
     <div class="brand">TERRA ASCENDANT</div>
     <div class="tb-item"><b>Day ${Math.floor(s.day)}</b><small>${dateStr(s.day)}</small></div>
     <div class="speed">${speeds.map(([l, v]) => btn('speed', l, { id: v, cls: speed === v ? 'on' : '' })).join('')}</div>
     <div class="tb-item" title="Total population (thousands)">👥 <b>${fmt(pop, 1)}k</b></div>
     <div class="tb-item" title="Credits — from population and xeno trade">₡ <b>${fmt(s.credits)}</b></div>
-    <div class="tb-item tb-research" title="Current research">🔬 ${r ? `${esc(r.name)} ${bar(s.research.progress / r.cost, '#ffd166')}` : '<i class="warn">No research!</i>'} <small>${fmt(totalResearch(s), 1)}/day</small></div>
+    <div class="tb-item tb-research" title="Current research">🔬 ${r ? `${esc(r.name)} ${bar(s.research.progress / r.cost, '#ffd166')}` : TECHS.some(t => researchable(s, t.id)) ? '<i class="warn">No research!</i>' : '<i class="muted">All research complete</i>'} <small>${fmt(totalResearch(s), 1)}/day</small></div>
     <div class="tb-item" title="Headquarters">★ ${esc(SITE_MAP[s.hq].name)}</div>
     <div class="tb-spacer"></div>
     ${btn('help', '?', { title: 'How to play' })}
@@ -91,7 +92,7 @@ function overview(s: GameState) {
     if (st.queue.length && !st.queue.some(q => q.paid)) alerts.push(`<li class="warn">${n}: construction stalled — waiting for materials</li>`);
   }
   for (const r of s.routes) if (r.transports <= 0) alerts.push(`<li class="bad">Route ${esc(r.name)} has no transports</li>`);
-  if (!s.research.current) alerts.push('<li class="warn">No active research</li>');
+  if (!s.research.current && TECHS.some(t => researchable(s, t.id))) alerts.push('<li class="warn">No active research — open the Research tab</li>');
   const victoryText = s.victory ? `<div class="victory">VICTORY — ${({ liberation: 'Liberation of the Galaxy', concord: 'The Grand Concord', restoration: 'Terra Reborn' } as Record<string, string>)[s.victory]}</div>` : '';
   return `
     ${victoryText}
@@ -430,4 +431,4 @@ export const HELP_HTML = `
 <p>Each of the 15 systems holds a unique civilization with a unique technology (7 are star-faring). Learn it by <b>Study</b>, <b>Trade</b>, <b>Diplomacy</b> or <b>Occupation</b>.</p>
 <h3>Victory</h3>
 <p><b>Liberation</b>: occupy the Vharr Throne. <b>Concord</b>: Accords with 5 star-faring powers. <b>Terra Reborn</b>: complete the Terra Restoration megaproject.</p>
-<p class="muted">Controls: click sites on the map; Space pauses; 1–3 set speed; Tab cycles map views. The game autosaves every 30 days.</p>`;
+<p class="muted">Controls: click sites on the map; Space pauses; 1–4 set speed; Tab cycles map views. The game autosaves every 30 days.</p>`;

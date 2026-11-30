@@ -202,7 +202,7 @@ export function tick(s: GameState, dt = 1) {
   tickRegions(s, dt);
   let pop = 0;
   for (const st of Object.values(s.sites)) if (st.owned) pop += st.pop;
-  s.credits += pop * 0.01 * dt;
+  s.credits += pop * 0.02 * dt;
   tickEvents(s);
   checkObjectives(s);
   if (pop < 0.5) { s.defeat = true; log(s, 'The last human settlement has gone silent. Humanity is extinct.', 'bad'); }

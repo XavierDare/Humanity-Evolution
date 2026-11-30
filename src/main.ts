@@ -12,7 +12,7 @@ import { RouteDialog } from './ui/routeDialog';
 import { unitsFree } from './sim/state';
 
 const SAVE_KEY = 'terra-ascendant-save';
-const SPEEDS = [0, 1, 3, 8]; // days per second
+const SPEEDS = [0, 1, 3, 8, 20]; // days per second
 
 let s: GameState = loadAutosave() ?? freshGame();
 let speed = 1;
@@ -64,7 +64,7 @@ map.onView = v => setView(v);
 map.selected = ui.selected;
 
 function setView(v: string) {
-  ui.view = v; map.view = v;
+  ui.view = v; map.view = v; map.hover = null;
   refresh(true);
 }
 
@@ -100,7 +100,7 @@ function refresh(force = false) {
     panelEl.scrollTop = scroll;
   }
   const last = s.log[s.log.length - 1];
-  $('ticker').innerHTML = s.log.slice(-3).reverse().map((l, i) => `<div class="l-${l.kind}" style="opacity:${1 - i * 0.3}">D${Math.floor(l.day)} · ${l.text.replace(/</g, '&lt;')}</div>`).join('');
+  $('ticker').innerHTML = s.log.slice(-2).reverse().map((l, i) => `<div class="l-${l.kind}" style="opacity:${1 - i * 0.3}">D${Math.floor(l.day)} · ${l.text.replace(/</g, '&lt;')}</div>`).join('');
   void last;
 }
 
@@ -186,7 +186,7 @@ document.addEventListener('click', e => {
 document.addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input, select, textarea')) return;
   if (e.key === ' ') { speed = speed ? 0 : 1; e.preventDefault(); }
-  if (e.key >= '1' && e.key <= '3') speed = Number(e.key);
+  if (e.key >= '1' && e.key <= '4') speed = Number(e.key);
   if (e.key === 'Escape') { dialog.close(); $('help').classList.remove('open'); }
   if (e.key === 'Tab') {
     e.preventDefault();
@@ -216,7 +216,9 @@ function frame(now: number) {
 if (s.day === 0) tick(s, 0);
 refresh(true);
 requestAnimationFrame(frame);
-if (!localStorage.getItem('terra-ascendant-seen-help')) { $('help').classList.add('open'); try { localStorage.setItem('terra-ascendant-seen-help', '1'); } catch { /* ignore */ } }
+let seenHelp = false;
+try { seenHelp = !!localStorage.getItem('terra-ascendant-seen-help'); localStorage.setItem('terra-ascendant-seen-help', '1'); } catch { /* storage unavailable */ }
+if (!seenHelp) $('help').classList.add('open');
 
 // expose for debugging / tests
 (window as any).game = { get state() { return s; }, tick: (n = 1) => { for (let i = 0; i < n; i++) tick(s, 1); refresh(true); } };

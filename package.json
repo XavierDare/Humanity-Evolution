@@ -1,21 +1,46 @@
 {
   "name": "terra-ascendant",
-  "version": "1.0.0",
-  "description": "",
-  "main": "index.js",
+  "version": "0.1.0",
+  "description": "A post-apocalyptic space logistics strategy game.",
+  "main": "electron/main.cjs",
   "scripts": {
-    "test": "tsx tests/smoke.ts",
     "dev": "vite",
-    "build": "tsc -p . && vite build"
+    "build": "tsc -p . && vite build",
+    "preview": "vite preview",
+    "test": "tsx tests/smoke.ts && tsx tests/bot.ts",
+    "desktop": "npm run build && electron .",
+    "dist:win": "npm run build && electron-builder --win zip --x64",
+    "dist:linux": "npm run build && electron-builder --linux AppImage --x64"
   },
-  "keywords": [],
-  "author": "",
   "license": "ISC",
   "devDependencies": {
     "@types/node": "^22.10.2",
+    "electron": "^33.2.1",
+    "electron-builder": "^25.1.8",
     "tsx": "^4.19.2",
     "typescript": "^5.6.3",
     "vite": "^5.4.11"
   },
-  "type": "module"
+  "type": "module",
+  "productName": "Terra Ascendant",
+  "build": {
+    "appId": "com.terraascendant.game",
+    "productName": "Terra Ascendant",
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "package.json"
+    ],
+    "directories": {
+      "output": "release"
+    },
+    "win": {
+      "target": "zip",
+      "signAndEditExecutable": false
+    },
+    "linux": {
+      "target": "AppImage",
+      "category": "Game"
+    }
+  }
 }
