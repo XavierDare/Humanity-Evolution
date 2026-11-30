@@ -1,0 +1,468 @@
+// Strategy-game HUD rendering (Stellaris top bar/outliner/screens + Civ unit panel/end turn/city view).
+import { RES_INFO, RESOURCES, type Res, type Stock } from '../data/types';
+import { BUILDINGS, BUILDING_MAP, type BuildingDef } from '../data/buildings';
+import { UNITS, UNIT_MAP } from '../data/units';
+import { BRANCH_INFO, TECHS, TECH_MAP, type TechDef } from '../data/techs';
+import { FACTIONS, FACTION_MAP } from '../data/factions';
+import { BODY_KIND_INFO, bodyDistance, getSurface, lanePath, tileAt } from '../world/gen';
+import { TERRAIN, FEATURE_INFO } from '../world/terrain';
+import { canAfford, getMods, hasTech, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
+import { canFoundStation, canPlace, canTrain, footprint, maxModules, STATION_COST } from '../sim/economy';
+import { canFoundAt, colonyTechFor, ftlLegTurns, unitLabel } from '../sim/units';
+import { isExplored, tileVisible, unitVisible } from '../sim/fog';
+import { envoyCost } from '../sim/diplomacy';
+import { OBJECTIVES, OWNER_NAME, hqOf, researchRate, researchable, totalPop } from '../sim/turn';
+import { docksUsed } from '../sim/logistics';
+import { OWNER_COLOR } from '../render/engine';
+import { emblem, icon, RES_ICON } from './icons';
+import { buildingPortrait, unitPortrait } from './portraits';
+
+export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+export const fmt = (n: number | null | undefined, d = 0) => {
+  if (n === null || n === undefined || !isFinite(n)) return '—';
+  if (Math.abs(n) >= 10000) return (n / 1000).toFixed(1) + 'k';
+  return n.toFixed(Math.abs(n) < 10 && n % 1 !== 0 ? 1 : d);
+};
+const sgn = (n: number) => (n > 0.05 ? '+' : n < -0.05 ? '' : '±') + fmt(Math.abs(n) < 0.05 ? 0 : n);
+const dcls = (n: number) => (n > 0.05 ? 'good' : n < -0.05 ? 'bad' : 'dim');
+const tip = (html: string) => ` data-tip="${esc(html)}"`;
+export const cleanMsg = (t: string) => t.replace(/^[^\p{L}\p{N}]+/u, '');
+const resIco = (r: Res, size = 16) => `<span style="color:${RES_INFO[r].color}">${icon(RES_ICON[r], '', size)}</span>`;
+export const costHtml = (c: Stock, have?: Stock) => Object.entries(c).map(([r, v]) =>
+  `<span class="cost${have && (have[r as Res] ?? 0) + 1e-9 < (v as number) ? ' short' : ''}"${tip(RES_INFO[r as Res].name)}>${resIco(r as Res, 13)}${fmt(v as number)}</span>`).join('');
+const btn = (act: string, label: string, o: { id?: string | number; arg?: string; dis?: string | null; cls?: string; tip?: string } = {}) =>
+  `<button class="btn ${o.cls ?? ''}" data-act="${act}"${o.id !== undefined ? ` data-id="${esc(o.id)}"` : ''}${o.arg !== undefined ? ` data-arg="${esc(o.arg)}"` : ''}${o.dis ? ` disabled${tip(o.dis)}` : o.tip ? tip(o.tip) : ''}>${label}</button>`;
+const hpColor = (hp: number) => (hp > 6 ? '#8fd16a' : hp > 3 ? '#ffc04d' : '#ff6b5e');
+const mine = (s: GameState) => s.settlements.filter(x => x.owner === 'player');
+
+// ------------------------------------------------------------ top bar
+export function topBar(s: GameState) {
+  const sts = mine(s);
+  const show: Res[] = ['food', 'water', 'scrap', 'alloys', 'rare', 'components', 'salvage', 'fuel', 'exotics'];
+  const items = show.map(r => {
+    const total = sts.reduce((a, x) => a + (x.stock[r] ?? 0), 0);
+    const net = sts.reduce((a, x) => a + (x.stats.net[r] ?? 0), 0);
+    const rows = sts.filter(x => (x.stock[r] ?? 0) > 0.5 || Math.abs(x.stats.net[r] ?? 0) > 0.05)
+      .map(x => `<div class="kv"><span>${esc(x.name)}</span><span>${fmt(x.stock[r] ?? 0)} <span class="${dcls(x.stats.net[r] ?? 0)}">${sgn(x.stats.net[r] ?? 0)}</span></span></div>`).join('');
+    return `<div class="rv"${tip(`<h4>${RES_INFO[r].name}</h4><div class="dim small">Each settlement keeps its own stockpile. Move goods with supply routes.</div>${rows || '<div class="dim">None stored</div>'}`)}>${resIco(r)}<b>${fmt(total)}</b><i class="${dcls(net)}">${sgn(net)}</i></div>`;
+  });
+  const eNet = sts.reduce((a, x) => a + x.stats.energyProd - x.stats.energyCons, 0);
+  const pop = totalPop(s), housing = sts.reduce((a, x) => a + x.stats.housing, 0);
+  const rr = researchRate(s);
+  const credit = pop * 0.2;
+  items.push(`<div class="rv"${tip('<h4>Energy surplus</h4>Power is local to each settlement. A shortage slows every building there.' + sts.map(x => `<div class="kv"><span>${esc(x.name)}</span><span class="${x.stats.energyRatio < 1 ? 'bad' : ''}">${fmt(x.stats.energyProd, 1)} / ${fmt(x.stats.energyCons, 1)}</span></div>`).join(''))}><span style="color:#ffd166">${icon('energy', '', 16)}</span><b class="${eNet < 0 ? 'bad' : ''}">${sgn(eNet)}</b></div>`);
+  items.push(`<div class="rv"${tip(`<h4>Research</h4>${fmt(rr, 1)} points per turn from labs and command centres.`)}><span style="color:#7fc8ff">${icon('research', '', 16)}</span><b>${fmt(rr, 1)}</b></div>`);
+  items.push(`<div class="rv"${tip('<h4>Credits</h4>Used for envoys and buying from xeno traders. Earned from population and trade.')}><span style="color:#f4d995">${icon('credits', '', 16)}</span><b>${fmt(s.credits)}</b><i class="good">+${fmt(credit, 1)}</i></div>`);
+  items.push(`<div class="rv"${tip(`<h4>Population</h4>${fmt(pop, 1)}k people in ${sts.length} settlements, housing for ${fmt(housing)}k.`)}><span style="color:#e6edf3">${icon('pop', '', 16)}</span><b>${fmt(pop, 1)}k</b><i class="dim">/${fmt(housing)}</i></div>`);
+  return `<div class="empire">${emblem('humanity', '#5fd3e6', 28)} UNITED EARTH REMNANT</div><div class="res">${items.join('')}</div>
+    <div class="turn"><span class="dim">${turnDate(s.turn)}</span><b>TURN ${s.turn}</b></div>`;
+}
+
+// ------------------------------------------------------------ left strip
+export function strip(s: GameState, screen: string | null) {
+  const contacts = Object.values(s.factions).filter(f => f.contacted).length;
+  const b = (id: string, ic: string, name: string, badge = '') => `<button class="btn${screen === id ? ' on' : ''}" data-act="screen" data-id="${id}"${tip(`<h4>${name}</h4>`)}>${icon(ic, '', 22)}${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
+  return b('tech', 'tech', 'Technology (T)', !s.research.current && TECHS.some(t => researchable(s, t.id)) ? '!' : '') + b('logistics', 'logistics', 'Logistics (L)', s.routes.some(r => r.convoy == null) ? '!' : '')
+    + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
+    + '<div style="height:10px"></div>' + b('help', 'help', 'How to play') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="newgame"${tip('<h4>New game</h4>')}>${icon('newgame', '', 20)}</button>`;
+}
+
+function ring(frac: number, label: string, color = '#d9b46a') {
+  const r = 20, c = 2 * Math.PI * r;
+  return `<div class="ring"><svg width="46" height="46"><circle cx="23" cy="23" r="${r}" stroke="#0a1015" stroke-width="5" fill="none"/><circle cx="23" cy="23" r="${r}" stroke="${color}" stroke-width="5" fill="none" stroke-dasharray="${c * Math.max(0, Math.min(1, frac))} ${c}"/></svg><span>${label}</span></div>`;
+}
+
+export function tracker(s: GameState) {
+  const cur = s.research.current ? TECH_MAP[s.research.current] : null;
+  const rate = researchRate(s);
+  if (!cur) return `<div class="head">${icon('research', '', 14)} Research</div><div class="row">${ring(0, '!', '#ff6b5e')}<div><b class="warn">Choose a research project</b><div class="small dim">Open the technology tree (T)</div></div></div>`;
+  const turns = rate > 0 ? Math.ceil((cur.cost - s.research.progress) / rate) : '∞';
+  return `<div class="head">${icon('research', '', 14)} Research</div><div class="row">${ring(s.research.progress / cur.cost, String(turns))}<div style="min-width:0"><b style="color:${BRANCH_INFO[cur.branch].color}">${esc(cur.name)}</b><div class="small dim" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.desc)}</div>${s.research.queue.length ? `<div class="tiny dim">Next: ${esc(TECH_MAP[s.research.queue[0]].name)}</div>` : ''}</div></div>`;
+}
+
+export function objectiveCard(s: GameState) {
+  const o = OBJECTIVES[s.objective];
+  if (!o) return `<div class="head">${icon('objective', '', 14)} Objective</div><div class="body">All objectives complete.</div>`;
+  return `<div class="head">${icon('objective', '', 14)} Objective ${s.objective + 1}/${OBJECTIVES.length}</div><div class="body"><b class="gold">${esc(o.title)}</b><div>${esc(o.text)}</div><div class="small dim" style="margin-top:3px">${esc(o.hint)}</div></div>`;
+}
+
+// ------------------------------------------------------------ outliner
+export function outliner(s: GameState, sel: Sel, collapsed: Set<string>) {
+  const U = uni(s);
+  const group = (id: string, ic: string, title: string, rows: string[]) => `<div class="og"><div class="og-h" data-act="og" data-id="${id}">${icon(collapsed.has(id) ? 'next' : 'move', '', 12)}${icon(ic, '', 14)} ${title}<span class="n">${rows.length}</span></div>${collapsed.has(id) ? '' : rows.join('')}</div>`;
+  const where = (u: Unit) => {
+    const l = u.loc;
+    if (l.k === 'surf' || l.k === 'orbit') return U.bodies[l.body].name + (l.k === 'orbit' ? ' orbit' : '');
+    if (l.k === 'transit') return `→ ${U.bodies[l.to].name}`;
+    return `→ ${U.systems[l.dest].name}`;
+  };
+  const unitRow = (u: Unit) => `<div class="oi${sel?.kind === 'unit' && sel.id === u.id ? ' sel' : ''}" data-act="selunit" data-id="${u.id}">${icon(catIcon(u), '', 14)}${esc(unitLabel(s, u))}<span class="r">${esc(where(u))}</span><span class="hpb"><div style="width:${u.hp * 10}%;background:${hpColor(u.hp)}"></div></span></div>`;
+  const sts = mine(s).map(st => `<div class="oi${sel?.kind === 'settlement' && sel.id === st.id ? ' sel' : ''}" data-act="selst" data-id="${st.id}">${icon(st.orbital ? 'station' : st.id === s.hq ? 'star' : 'city', '', 14)}${esc(st.name)}<span class="r">${fmt(st.pop, 1)}k${st.stats.starving ? ' ⚠' : ''}${st.queue.length ? ' ' + icon('build', '', 11) : ''}</span></div>`);
+  const mil = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'combat' && u.escortOf == null);
+  const armies = mil.filter(u => u.loc.k === 'surf').map(unitRow);
+  const fleets = mil.filter(u => u.loc.k !== 'surf').map(unitRow);
+  const civ = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role !== 'combat' && u.route == null).map(unitRow);
+  const convoys = s.routes.map(r => { const c = unitById(s, r.convoy); return `<div class="oi" data-act="${c ? 'selunit' : 'screen'}" data-id="${c ? c.id : 'logistics'}">${icon('route', '', 14)}${esc(r.name)}<span class="r ${c ? '' : 'bad'}">${c ? (r.phase === 'out' ? 'outbound' : 'returning') : 'no convoy'}</span></div>`; });
+  return `<div class="head">${icon('menu', '', 14)} Outliner</div><div class="scroll">${group('st', 'city', 'Settlements', sts)}${group('ar', 'infantry', 'Armies', armies)}${group('fl', 'ftl', 'Fleets', fleets)}${group('cv', 'transport', 'Civilian units', civ)}${group('rt', 'route', 'Supply routes', convoys)}</div>`;
+}
+
+export function catIcon(u: Unit) {
+  const d = UNIT_MAP[u.type];
+  if (d.role === 'transport') return 'transport';
+  if (d.role === 'colony') return 'colony';
+  if (d.role === 'probe') return 'probe';
+  if (d.role === 'scout') return 'scout';
+  return ({ infantry: 'infantry', land: 'vehicle', water: 'boat', space: 'space', ftl: 'ftl' } as Record<string, string>)[d.cat];
+}
+
+// ------------------------------------------------------------ selection panel
+export type Sel =
+  | { kind: 'unit'; id: number } | { kind: 'settlement'; id: number } | { kind: 'hex'; body: string; c: number; r: number }
+  | { kind: 'body'; id: string } | { kind: 'system'; id: string } | null;
+
+const stat = (ic: string, v: string, t: string, color = '') => `<span class="stat"${tip(t)}><span style="color:${color || '#9fb6c9'}">${icon(ic, '', 14)}</span>${v}</span>`;
+const act = (actName: string, ic: string, t: string, key: string, o: { id?: string | number; arg?: string; dis?: string | null; cls?: string } = {}) =>
+  `<button class="btn act ${o.cls ?? ''}" data-act="${actName}"${o.id !== undefined ? ` data-id="${esc(o.id)}"` : ''}${o.arg !== undefined ? ` data-arg="${esc(o.arg)}"` : ''}${o.dis ? ` disabled${tip(`<h4>${t}</h4>${esc(o.dis)}`)}` : tip(`<h4>${t}</h4>${key ? `Hotkey: ${key}` : ''}`)}>${icon(ic, '', 22)}${key ? `<kbd>${key}</kbd>` : ''}</button>`;
+
+export function selectionPanel(s: GameState, sel: Sel): string {
+  if (!sel) return '';
+  switch (sel.kind) {
+    case 'unit': { const u = unitById(s, sel.id); return u ? unitPanel(s, u) : ''; }
+    case 'settlement': { const st = settlementById(s, sel.id); return st ? settlementSummary(s, st) : ''; }
+    case 'hex': return hexPanel(s, sel.body, sel.c, sel.r);
+    case 'body': return bodyPanel(s, sel.id);
+    case 'system': return systemPanel(s, sel.id);
+  }
+}
+
+function unitPanel(s: GameState, u: Unit) {
+  const d = UNIT_MAP[u.type], own = u.owner === 'player', U = uni(s), l = u.loc;
+  const m = getMods(s);
+  const statsHtml = [
+    d.atk + d.nrg > 0 ? stat('attack', `${d.atk}`, '<h4>Kinetic attack</h4>Mass-driver weapons. Weaker against shields.', '#ffb070') : '',
+    d.nrg ? stat('energy', `${d.nrg}${own && !m.energyWeapons ? '*' : ''}`, `<h4>Energy attack</h4>Strong against shields.${own && !m.energyWeapons ? ' <span class="bad">Offline until Pulse Lasers.</span>' : ''}`, '#9fe0ff') : '',
+    stat('defense', `${d.def}`, '<h4>Defense</h4>', '#c8d4e0'),
+    d.shield ? stat('integrity', `${Math.round(d.shield * 100)}%`, '<h4>Shields</h4>Reduces kinetic damage taken.', '#5fd3e6') : '',
+    stat('move', own ? `${fmt(u.mp, 1)}/${d.mp}` : `${d.mp}`, '<h4>Movement</h4>', '#8fd16a'),
+    stat('sight', `${d.sight}`, '<h4>Sight</h4>', '#c8d4e0'),
+    d.cargo ? stat('cargo', `${d.cargo * u.count}`, '<h4>Cargo capacity</h4>', '#f4d995') : '',
+  ].join('');
+  const cargo = Object.entries(u.cargo).filter(([, v]) => v).map(([k, v]) => `<span class="stat">${resIco(k as Res, 13)}${fmt(v as number)}</span>`).join('');
+  let actions = '', hint = '';
+  if (own) {
+    if (u.route != null) hint = `Running supply route: ${esc(s.routes.find(r => r.id === u.route)?.name ?? '')}`;
+    else if (u.escortOf != null) { hint = 'Escorting a convoy.'; actions = act('unescort', 'disband', 'Release from escort duty', '', { id: u.id }); }
+    else if (l.k === 'surf') {
+      hint = u.mp > 0 ? 'Click a highlighted hex to move, a red hex to attack. Distant targets become multi-turn orders.' : 'No movement left this turn.';
+      if (d.role === 'colony') actions += act('found', 'found', 'Found outpost here', 'F', { id: u.id, cls: 'gold', dis: canFoundAt(s, l.body, l.c, l.r) });
+      actions += act('fortify', 'fortify', u.fortified ? 'Fortified (click to wake)' : 'Fortify / sentry: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
+      actions += act('skip', 'skip', 'Skip this turn', 'K', { id: u.id });
+      if (u.dest) actions += act('cancelmove', 'disband', 'Cancel move order', 'C', { id: u.id });
+      actions += act('disband', 'disband', 'Disband unit', 'Del', { id: u.id, cls: 'red' });
+    } else if (l.k === 'orbit') {
+      const b = U.bodies[l.body], sys = U.systems[b.system];
+      hint = `In orbit of ${esc(b.name)}.${d.survey && b.w ? (s.surveyed.includes(b.id) ? ' This world is mapped.' : ' Stay one turn to map it from orbit.') : ''}`;
+      if (d.role === 'colony' && b.w) { const t = colonyTechFor(s, b.id); actions += act('landmode', 'landing', 'Choose landing site', 'L', { id: u.id, cls: 'gold', dis: t && !hasTech(s, t) ? `Requires ${TECH_MAP[t].name}` : null }); }
+      actions += act('fortify', 'fortify', u.fortified ? 'On station (click to wake)' : 'Hold station: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
+      actions += act('disband', 'disband', 'Scrap ship', 'Del', { id: u.id, cls: 'red' });
+      const dests = sys.bodies.filter(x => x !== l.body && (s.exploredSystems.includes(sys.id) || x.endsWith(':jump')));
+      hint += `<div class="stats" style="margin-top:6px">${dests.map(x => {
+        const t = Math.max(1, Math.ceil(bodyDistance(U, l.body, x) / (d.mp * m.spaceSpeedMult)));
+        return btn('flyto', `${icon('fly', '', 13)} ${esc(U.bodies[x].name)} <span class="dim">${t}t</span>`, { id: u.id, arg: x, cls: 'sm', dis: u.mp <= 0 ? 'Already moved this turn' : null });
+      }).join('')}</div>`;
+      if (d.cat === 'ftl') {
+        const targets = s.knownSystems.filter(x => x !== b.system && lanePath(U, b.system, x)?.every(p => s.knownSystems.includes(p)));
+        hint += `<div class="stats">${targets.map(x => { const p = lanePath(U, b.system, x)!; let t = 0; for (let i = 0; i < p.length - 1; i++) t += ftlLegTurns(s, u, p[i], p[i + 1]);
+          return btn('jumpto', `${icon('jump', '', 13)} ${esc(U.systems[x].name)}${s.exploredSystems.includes(x) ? '' : ' ?'} <span class="dim">${t}t</span>`, { id: u.id, arg: x, cls: 'sm', dis: u.mp <= 0 ? 'Already moved this turn' : null }); }).join('')}</div>`;
+      }
+      const foes = s.units.filter(o => o.loc.k === 'orbit' && o.loc.body === l.body && o.owner !== 'player' && unitVisible(s, o));
+      if (foes.length && d.atk + d.nrg > 0) hint += `<div class="stats">${foes.map(f => btn('spaceattack', `${icon('attack', '', 13)} ${esc(unitLabel(s, f))}`, { id: u.id, arg: String(f.id), cls: 'sm red', dis: u.acted ? 'Already attacked' : null })).join('')}</div>`;
+    } else if (l.k === 'transit') hint = `In transit to ${esc(U.bodies[l.to].name)}: arrives in ${l.total - l.t} turn(s).`;
+    else hint = `Folding to ${esc(U.systems[l.dest].name)}: ${l.legTotal - l.t} turn(s) to the next star.`;
+  }
+  const img = unitPortrait(d.model, OWNER_COLOR(u.owner));
+  return `<div class="head">${icon(catIcon(u), '', 14)} ${esc(d.cat === 'ftl' ? 'FTL craft' : d.cat === 'space' ? 'Sub-light craft' : d.cat)} · ${esc(d.role)}<span class="sp"></span><span style="color:${OWNER_COLOR(u.owner)}">${esc(OWNER_NAME(s, u.owner))}</span></div>
+    <div class="sel-wrap"><div class="portrait">${img ? `<img src="${img}" alt="">` : icon(catIcon(u), '', 48)}</div>
+    <div class="sel-info"><div class="sel-title">${esc(unitLabel(s, u))}</div><div class="sel-sub">${esc(d.desc)}</div>
+    <div class="hpbar"${tip(`<h4>Health ${u.hp}/10</h4>Units heal 1 per turn when idle, 3 inside a friendly settlement.`)}><div style="width:${u.hp * 10}%;background:${hpColor(u.hp)}"></div></div>
+    <div class="stats">${statsHtml}</div>${cargo ? `<div class="stats">${cargo}</div>` : ''}</div></div>
+    ${actions ? `<div class="actions">${actions}</div>` : ''}${hint ? `<div class="hint">${hint}</div>` : ''}`;
+}
+
+function settlementSummary(s: GameState, st: Settlement) {
+  const own = st.owner === 'player';
+  const U = uni(s);
+  const f = FACTION_MAP[st.owner];
+  const img = buildingPortrait(BUILDING_MAP[st.buildings[0].type].model, OWNER_COLOR(st.owner));
+  const actions = own ? `<div class="actions">${act('citymgr', 'build', 'Manage settlement', 'Enter', { id: st.id, cls: 'gold' })}${act('newroute', 'route', 'New supply route from here', 'R', { id: st.id })}
+    ${!st.orbital && hasTech(s, 'p_orbital') ? act('foundstation', 'station', `Found orbital station (${Object.entries(STATION_COST).map(([k, v]) => `${v} ${k}`).join(', ')})`, '', { id: st.id, dis: canFoundStation(s, st) }) : ''}
+    ${st.id !== s.hq && st.buildings.some(b => b.type === 'bunker' || b.type === 'station_core') ? act('makehq', 'star', 'Make headquarters', '', { id: st.id }) : ''}</div>` : '';
+  return `<div class="head">${icon(st.orbital ? 'station' : 'city', '', 14)} ${st.orbital ? 'Orbital station' : 'Settlement'}<span class="sp"></span><span style="color:${OWNER_COLOR(st.owner)}">${esc(OWNER_NAME(s, st.owner))}</span></div>
+    <div class="sel-wrap"><div class="portrait">${img ? `<img src="${img}" alt="">` : ''}</div><div class="sel-info"><div class="sel-title">${st.id === s.hq ? '★ ' : ''}${esc(st.name)}</div>
+    <div class="sel-sub">${st.orbital ? 'In orbit of' : 'On'} ${esc(U.bodies[st.body].name)}${f ? ` · ${esc(f.species)}` : ''}</div>
+    <div class="hpbar"${tip('<h4>Integrity</h4>Falls when attacked; recovers 5 per turn.')}><div style="width:${st.integrity}%;background:${st.integrity > 60 ? '#5fd3e6' : '#ff6b5e'}"></div></div>
+    <div class="stats">${stat('pop', `${fmt(st.pop, 1)}k`, '<h4>Population</h4>')}${own ? stat('housing', fmt(st.stats.housing), '<h4>Housing</h4>') + stat('defense', fmt(st.stats.defense), '<h4>Defense</h4>Gun batteries and garrison.') + stat('dock', `${docksUsed(s, st)}/${st.stats.docks}`, '<h4>Route docks</h4>Each supply route uses one dock at both ends.') + stat('research', fmt(st.stats.research, 1), '<h4>Research</h4>', '#7fc8ff') : ''}</div>
+    ${!own && f ? `<div class="small dim">${esc(f.desc)}</div>` : ''}</div></div>${actions}`;
+}
+
+function hexPanel(s: GameState, body: string, c: number, r: number) {
+  if (!isExplored(s, body, c, r)) return `<div class="head">${icon('surface', '', 14)} Unexplored</div><div class="body">Send scouts to reveal this area.</div>`;
+  const t = tileAt(getSurface(uni(s), body), c, r);
+  const T = TERRAIN[t.t];
+  const units = s.units.filter(u => u.loc.k === 'surf' && u.loc.body === body && u.loc.c === c && u.loc.r === r && unitVisible(s, u));
+  const feat = t.f && !s.cleared.includes(`${body}:${c}:${r}`) ? FEATURE_INFO[t.f] : null;
+  return `<div class="head">${icon('surface', '', 14)} ${esc(T.name)}<span class="sp"></span><span class="dim">${c}, ${r}</span></div><div class="body">
+    <div>${esc(T.desc)} ${tileVisible(s, body, c, r) ? '' : '<span class="dim">(not in sight)</span>'}</div>
+    <div class="stats">${stat('move', isFinite(T.cost) ? String(T.cost) : '—', '<h4>Movement cost</h4>')}</div>
+    ${feat ? `<div style="margin-top:4px"><b style="color:${feat.color}">${feat.name}</b> <span class="dim">${feat.desc}</span></div>` : ''}
+    ${units.map(u => `<div class="oi" data-act="selunit" data-id="${u.id}">${icon(catIcon(u), '', 14)}${esc(unitLabel(s, u))}<span class="r">${esc(OWNER_NAME(s, u.owner))}</span></div>`).join('')}</div>`;
+}
+
+function bodyPanel(s: GameState, id: string) {
+  const U = uni(s), b = U.bodies[id];
+  const exploredAny = (s.explored[id] ?? '').includes('1') || s.surveyed.includes(id);
+  const tech = b.w ? colonyTechFor(s, id) : null;
+  const sts = s.settlements.filter(x => x.body === id && (x.owner === 'player' || s.factions[x.owner]?.contacted));
+  return `<div class="head">${icon('planet', '', 14)} ${esc(BODY_KIND_INFO[b.kind].name)}<span class="sp"></span><span class="dim">${esc(U.systems[b.system].name)}</span></div>
+    <div class="body"><div class="sel-title">${esc(b.name)}</div>
+    <div class="dim">${b.w ? `Surface ${b.w}×${b.h} hexes · ${s.surveyed.includes(id) ? '<span class="good">mapped</span>' : exploredAny ? 'partly explored' : '<span class="warn">unexplored</span>'}` : b.kind === 'jump' ? 'Fold point: FTL ships enter and leave the system here.' : 'No solid surface.'}</div>
+    ${b.homeworldOf && s.factions[b.homeworldOf].contacted ? `<div>Homeworld of the <b style="color:${FACTION_MAP[b.homeworldOf].color}">${esc(FACTION_MAP[b.homeworldOf].name)}</b></div>` : ''}
+    ${tech ? `<div class="small">Colonizing needs ${esc(TECH_MAP[tech].name)} ${hasTech(s, tech) ? '<span class="good">✓</span>' : '<span class="bad">✗</span>'}</div>` : ''}
+    ${sts.map(x => `<div class="oi" data-act="selst" data-id="${x.id}">${icon(x.orbital ? 'station' : 'city', '', 14)}${esc(x.name)}</div>`).join('')}</div>
+    <div class="actions">${btn('vieworbit', `${icon('planet', '', 16)} Orbit view`, { arg: id })}${b.w && exploredAny ? btn('viewsurf', `${icon('surface', '', 16)} Surface`, { arg: id, cls: 'gold' }) : ''}</div>`;
+}
+
+function systemPanel(s: GameState, id: string) {
+  const U = uni(s), sys = U.systems[id];
+  const explored = s.exploredSystems.includes(id);
+  const f = sys.faction ? FACTION_MAP[sys.faction] : null;
+  return `<div class="head">${icon('system', '', 14)} Star system</div><div class="body"><div class="sel-title">${esc(sys.name)}</div>
+    <div class="dim">${explored ? `${sys.bodies.length - 1} worlds charted.` : 'Uncharted. Send a Fold Scout.'}</div>
+    ${explored && f && s.factions[f.id].contacted ? `<div>Home of the <b style="color:${f.color}">${esc(f.name)}</b></div>` : ''}</div>
+    ${explored ? `<div class="actions">${btn('viewsys', `${icon('system', '', 16)} Enter system`, { arg: id, cls: 'gold' })}</div>` : ''}`;
+}
+
+// ------------------------------------------------------------ end turn cluster
+export interface Prompt { label: string; act: string; need: boolean }
+export function endTurnPrompt(s: GameState, busy: boolean, idle: Unit[]): Prompt {
+  if (busy) return { label: 'Resolving', act: '', need: false };
+  if (s.victory || s.defeat) return { label: s.victory ? 'Victory' : 'Defeat', act: 'screen:objectives', need: false };
+  if (!s.research.current && TECHS.some(t => researchable(s, t.id))) return { label: 'Choose research', act: 'screen:tech', need: true };
+  if (idle.length) return { label: idle.length === 1 ? 'Unit needs orders' : `${idle.length} units need orders`, act: 'nextunit', need: true };
+  return { label: 'Next turn', act: 'endturn', need: false };
+}
+export function endTurnCluster(p: Prompt, busy: boolean) {
+  const center = busy ? 'WAIT' : p.need ? (p.act === 'nextunit' ? 'NEXT<br>UNIT' : 'CHOOSE<br>RESEARCH') : 'END<br>TURN';
+  return `<div class="prompt">${esc(p.label)}</div><div class="big${p.need ? ' need' : ''}${busy ? ' busy' : ''}" data-act="${busy ? '' : 'prompt'}"${tip(p.need ? '<h4>' + esc(p.label) + '</h4>Shift+Enter ends the turn anyway.' : '<h4>End turn</h4>Enter')}>${center}</div>${p.need && !busy ? '<div class="force" data-act="endturn">End turn anyway</div>' : ''}`;
+}
+
+// ------------------------------------------------------------ city drawer (Civ city screen)
+const CATS: [string, string[]][] = [
+  ['Survival', ['hab', 'hydro', 'reclaimer']], ['Extraction', ['scavyard', 'mine', 'rare_ext', 'salvageyard', 'derrick', 'exotictap']],
+  ['Industry', ['recycler', 'smelter', 'fabricator', 'refinery']], ['Power', ['solar', 'geothermal', 'fission', 'fusion', 'zpt']],
+  ['Science', ['lab', 'xenolab', 'observatory']], ['Logistics', ['warehouse', 'depot', 'distcenter']],
+  ['Military & yards', ['barracks', 'vehiclebay', 'navaldock', 'launch', 'turret', 'sensor']], ['Station modules', ['ring', 'orbitalyard', 'foldyard', 'tether']],
+  ['Megaprojects', ['terraformer']],
+];
+function bLine(b: BuildingDef) {
+  const p: string[] = [];
+  if (b.inputs) p.push(Object.entries(b.inputs).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', ') + ' →');
+  if (b.outputs) p.push(Object.entries(b.outputs).map(([r, v]) => `+${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', '));
+  if (b.research) p.push(`+${b.research} research`);
+  if (b.energy > 0) p.push(`+${b.energy} energy${b.solar ? ' (solar)' : ''}`);
+  if (b.housing) p.push(`+${b.housing} housing`);
+  if (b.storage) p.push(`+${b.storage} storage`);
+  if (b.docks) p.push(`+${b.docks} docks`);
+  if (b.defense) p.push(`defense ${b.defense}`);
+  if (b.facility && !['hq', 'observatory', 'tether'].includes(b.facility)) p.push('builds units');
+  if (b.needFeature) p.push(`needs ${b.needFeature.map(f => FEATURE_INFO[f].name).join('/')}`);
+  return p.join(' · ') || b.desc;
+}
+
+export function cityDrawer(s: GameState, st: Settlement, tab: string) {
+  const S = st.stats;
+  const yr = (r: Res) => `<div class="yield"${tip(`<h4>${RES_INFO[r].name}</h4>${fmt(st.stock[r] ?? 0)} stored, ${sgn(S.net[r] ?? 0)} per turn`)}>${resIco(r, 15)}${fmt(st.stock[r] ?? 0)}<i class="${dcls(S.net[r] ?? 0)}">${sgn(S.net[r] ?? 0)}</i></div>`;
+  const yields = (['food', 'water', 'alloys', 'scrap', 'components', 'rare', 'fuel', 'salvage'] as Res[]).map(yr).join('')
+    + `<div class="yield"${tip('<h4>Energy</h4>Produced / consumed')}><span style="color:#ffd166">${icon('energy', '', 15)}</span>${fmt(S.energyProd)}<i class="${S.energyRatio < 1 ? 'bad' : 'dim'}">/${fmt(S.energyCons)}</i></div>`
+    + `<div class="yield"${tip('<h4>Workers</h4>Needed by buildings')}><span>${icon('workers', '', 15)}</span>${fmt(S.workers, 1)}<i class="${S.workRatio < 1 ? 'bad' : 'dim'}">${Math.round(S.workRatio * 100)}%</i></div>`
+    + `<div class="yield"${tip('<h4>Research</h4>')}><span style="color:#7fc8ff">${icon('research', '', 15)}</span>${fmt(S.research, 1)}</div>`
+    + `<div class="yield"${tip('<h4>Storage</h4>Per resource')}><span>${icon('storage', '', 15)}</span>${fmt(S.storage)}</div>`;
+  let body = '';
+  if (tab === 'build') {
+    const fp = footprint(s, st);
+    for (const [cat, ids] of CATS) {
+      const opts = ids.map(id => BUILDING_MAP[id]).filter(B => B && B.buildable !== false && (!B.tech || hasTech(s, B.tech)) && (st.orbital ? B.where !== 'surface' : B.where !== 'orbital'));
+      if (!opts.length) continue;
+      body += `<div class="cat">${cat}</div>`;
+      for (const B of opts) {
+        const spots = st.orbital ? (canPlace(s, st, B, 0, 0) ? 0 : 1) : fp.filter(h => !canPlace(s, st, B, h.c, h.r)).length;
+        const n = st.buildings.filter(x => x.type === B.id).length;
+        const why = !spots ? (st.orbital ? canPlace(s, st, B, 0, 0) : B.max && n >= B.max ? 'Limit reached' : B.needFeature ? `No ${B.needFeature.map(f => FEATURE_INFO[f].name).join('/')} inside the footprint` : B.coastal ? 'No coastal hex in the footprint' : 'No free hex: grow the population to expand the footprint')
+          : !canAfford(st.stock, B.cost) ? 'Not enough materials stored here' : null;
+        const img = buildingPortrait(B.model, '#5fd3e6');
+        body += `<div class="opt${why ? ' dis' : ''}" ${why ? tip(`<h4>${B.name}</h4>${esc(why)}`) : `data-act="place" data-id="${st.id}" data-arg="${B.id}"${tip(`<h4>${B.name}</h4>${esc(B.desc)}`)}`}>
+          ${img ? `<img src="${img}" alt="">` : ''}<div class="t"><b>${esc(B.name)}${n ? ` <span class="dim tiny">×${n}</span>` : ''}</b><span>${esc(bLine(B))}</span></div>
+          <div class="c">${costHtml(B.cost, st.stock)}<div class="dim">${B.turns} turns</div></div></div>`;
+      }
+    }
+  } else if (tab === 'units') {
+    const groups: [string, string][] = [['infantry', 'Infantry'], ['land', 'Land vehicles'], ['water', 'Naval'], ['space', 'Sub-light craft'], ['ftl', 'FTL craft']];
+    if (st.queue.length) body += `<div class="cat">Production queue</div>` + st.queue.map((q, i) => { const d = UNIT_MAP[q.unit]; const waiting = q.left === d.turns && !canAfford(st.stock, d.cost);
+      return `<div class="q">${esc(d.name)}${waiting ? `<span class="small bad">waiting for ${costHtml(d.cost, st.stock)}</span>` : `<div class="pbar"><div style="width:${(1 - q.left / d.turns) * 100}%"></div></div><span class="small">${q.left}t</span>`}${btn('cancelq', icon('close', '', 12), { id: st.id, arg: String(i), cls: 'sm' })}</div>`; }).join('');
+    for (const [cat, title] of groups) {
+      const us = UNITS.filter(x => x.human && x.cat === cat && !canTrain(s, st, x.id));
+      if (!us.length) continue;
+      body += `<div class="cat">${title}</div>`;
+      for (const x of us) {
+        const img = unitPortrait(x.model, '#4fe3ff');
+        const line = x.role === 'transport' ? `cargo ${x.cargo}` : x.role === 'combat' ? `attack ${x.atk}/${x.nrg} · defense ${x.def}` : x.role;
+        body += `<div class="opt" data-act="train" data-id="${st.id}" data-arg="${x.id}"${tip(`<h4>${x.name}</h4>${esc(x.desc)}`)}>${img ? `<img src="${img}" alt="">` : ''}<div class="t"><b>${esc(x.name)}</b><span>${line} · move ${x.mp} · sight ${x.sight}</span></div><div class="c">${costHtml(x.cost, st.stock)}<div class="dim">${x.turns} turns</div></div></div>`;
+      }
+    }
+    if (!body) body = '<div class="dim">Build a Barracks, Vehicle Bay, Naval Dock, Launch Complex or station shipyard to produce units here.</div>';
+  } else {
+    const rows = RESOURCES.filter(r => r !== 'colonists' && ((st.stock[r] ?? 0) > 0.05 || Math.abs(S.net[r] ?? 0) > 0.01));
+    body = `<div class="cat">Stockpile</div><table class="tbl">${rows.map(r => `<tr><td>${resIco(r, 14)} ${RES_INFO[r].name}</td><td>${fmt(st.stock[r] ?? 0)}</td><td class="${dcls(S.net[r] ?? 0)}">${sgn(S.net[r] ?? 0)}/turn</td></tr>`).join('')}</table>`;
+    const groups = new Map<string, { n: number; b: number }>();
+    for (const b of st.buildings) { const g = groups.get(b.type) ?? { n: 0, b: 0 }; g.n++; if (b.left) g.b++; groups.set(b.type, g); }
+    body += `<div class="cat">Structures ${st.orbital ? `(${st.buildings.length}/${maxModules(st)} modules)` : `(radius ${st.radius})`}</div>` + [...groups].map(([t, g]) => `<div class="q">${esc(BUILDING_MAP[t].name)} ×${g.n}${g.b ? ` <span class="warn small">${g.b} under construction</span>` : ''}</div>`).join('');
+  }
+  return `<div class="head">${icon(st.orbital ? 'station' : 'city', '', 14)} ${st.orbital ? 'Station' : 'Settlement'} management<span class="sp"></span><button class="btn sm" data-act="closecity">${icon('close', '', 12)}</button></div>
+    <div class="banner"><div class="pop">${Math.round(st.pop)}</div><div><h2>${st.id === s.hq ? '★ ' : ''}${esc(st.name)}</h2><div class="small dim">Housing ${fmt(st.stats.housing)} · Integrity ${Math.round(st.integrity)}% · Docks ${docksUsed(s, st)}/${st.stats.docks}${st.stats.starving ? ' · <span class="bad">STARVING</span>' : ''}</div></div></div>
+    <div class="yields">${yields}</div>
+    <div class="tabs">${[['build', 'Buildings'], ['units', 'Units'], ['info', 'Stockpile']].map(([k, l]) => `<div class="tab${tab === k ? ' on' : ''}" data-act="citytab" data-id="${k}">${l}</div>`).join('')}</div>
+    <div class="drawer-body">${body}</div>`;
+}
+
+// ------------------------------------------------------------ full screens
+export function screenHtml(s: GameState, id: string): string {
+  const head = (ic: string, title: string, extra = '') => `<div class="head">${icon(ic, '', 18)} ${title}<span class="sp"></span>${extra}<button class="btn sm" data-act="closescreen">${icon('close', '', 14)} Close</button></div>`;
+  switch (id) {
+    case 'tech': return head('tech', 'Technology', `<span class="dim" style="text-transform:none;letter-spacing:0;font:500 14px var(--f-ui)">Click to research · Clicking a locked tech queues its whole path · Shift-click adds to queue</span>&nbsp;&nbsp;`) + `<div class="scr-body">${techTree(s)}</div>`;
+    case 'logistics': return head('logistics', 'Logistics network', btn('newroute', `${icon('route', '', 14)} New route`, { cls: 'gold sm' }) + '&nbsp;') + `<div class="scr-body">${logistics(s)}</div>`;
+    case 'diplomacy': return head('diplomacy', 'Diplomacy') + `<div class="scr-body">${diplomacy(s)}</div>`;
+    case 'objectives': return head('objective', 'Objectives') + `<div class="scr-body">${objectives(s)}</div>`;
+    case 'log': return head('log', 'Event log') + `<div class="scr-body">${[...s.log].reverse().slice(0, 250).map(l => `<div class="logl l-${l.kind}"${l.at ? ` data-act="goto" data-arg="${esc(JSON.stringify(l.at))}" style="cursor:pointer"` : ''}><span class="t">T${l.turn}</span>${icon(l.kind === 'bad' ? 'warning' : l.kind === 'combat' ? 'attack' : l.kind === 'story' ? 'star' : l.kind === 'good' ? 'fortify' : 'log', '', 16)}<span>${esc(cleanMsg(l.text))}</span></div>`).join('')}</div>`;
+    case 'help': return head('help', 'How to play') + `<div class="scr-body" style="max-width:900px;font-size:16px">${HELP}</div>`;
+  }
+  return '';
+}
+
+function depthOf(t: TechDef, memo: Map<string, number>): number {
+  if (memo.has(t.id)) return memo.get(t.id)!;
+  const d = t.prereqs.length ? 1 + Math.max(...t.prereqs.map(p => depthOf(TECH_MAP[p], memo))) : 0;
+  memo.set(t.id, d); return d;
+}
+function techTree(s: GameState) {
+  const techs = TECHS.filter(t => !t.faction);
+  const memo = new Map<string, number>();
+  const order = Object.keys(BRANCH_INFO);
+  const cols = new Map<number, TechDef[]>();
+  for (const t of techs) { const d = depthOf(t, memo); (cols.get(d) ?? cols.set(d, []).get(d)!).push(t); }
+  const CW = 250, RH = 84, pos = new Map<string, [number, number]>();
+  let maxRows = 0;
+  for (const [d, list] of cols) {
+    list.sort((a, b) => order.indexOf(a.branch) - order.indexOf(b.branch) || a.cost - b.cost);
+    list.forEach((t, i) => pos.set(t.id, [d * CW, 26 + i * RH]));
+    maxRows = Math.max(maxRows, list.length);
+  }
+  const W = cols.size * CW, H = 26 + maxRows * RH;
+  const rate = researchRate(s);
+  let lines = '';
+  for (const t of techs) for (const p of t.prereqs) {
+    const a = pos.get(p), b = pos.get(t.id); if (!a || !b) continue;
+    const x1 = a[0] + 214, y1 = a[1] + 36, x2 = b[0], y2 = b[1] + 36;
+    const lit = hasTech(s, p);
+    lines += `<path d="M${x1} ${y1} C ${x1 + 22} ${y1}, ${x2 - 22} ${y2}, ${x2} ${y2}" stroke="${lit ? '#5f8fa8' : '#2a3a4c'}" stroke-width="${lit ? 2 : 1.5}" fill="none"/>`;
+  }
+  const cards = techs.map(t => {
+    const [x, y] = pos.get(t.id)!;
+    const done = hasTech(s, t.id), cur = s.research.current === t.id, avail = researchable(s, t.id);
+    const qi = s.research.queue.indexOf(t.id);
+    const turns = rate > 0 ? Math.ceil(t.cost / rate) : '∞';
+    return `<div class="tcard ${done ? 'done' : cur ? 'cur' : avail ? 'avail' : 'locked'}" style="left:${x}px;top:${y}px;--bc:${BRANCH_INFO[t.branch].color}" ${done ? '' : `data-act="tech" data-id="${t.id}"`}${tip(`<h4>${esc(t.name)}</h4>${esc(t.desc)}${t.prereqs.length ? `<div class="dim small">Requires ${t.prereqs.map(p => esc(TECH_MAP[p].name)).join(', ')}</div>` : ''}`)}>
+      <b>${esc(t.name)}</b><div class="meta">${icon('research', '', 12)}${t.cost}${done ? '' : ` · ${turns}t`}${t.resCost ? ' ' + costHtml(t.resCost, hqOf(s).stock) : ''}</div><div class="ds">${esc(t.desc)}</div>
+      ${qi >= 0 ? `<span class="qn">${qi + 1}</span>` : ''}${cur ? `<div class="pb" style="width:${(s.research.progress / t.cost) * 100}%"></div>` : ''}</div>`;
+  }).join('');
+  const heads = [...cols.keys()].map(d => `<div class="colhead" style="left:${d * CW}px">Tier ${d + 1}</div>`).join('');
+  const legend = `<div class="legend">${Object.entries(BRANCH_INFO).map(([, b]) => `<span style="--c:${b.color}">${b.name}</span>`).join('')}</div>`;
+  const xeno = TECHS.filter(t => t.faction);
+  const xenoHtml = `<div class="cat" style="margin-top:18px">Xeno technologies (${xeno.filter(t => hasTech(s, t.id)).length}/${xeno.length})</div><div class="fgrid">${xeno.map(t => {
+    const known = s.factions[t.faction!].contacted, done = hasTech(s, t.id);
+    return `<div class="fcard${known || done ? '' : ' unknown'}" style="--fc:${FACTION_MAP[t.faction!].color}"><b>${known || done ? esc(t.name) : 'Unknown technology'}</b>${done ? ' <span class="good">✓</span>' : ''}<div class="small dim">${known ? esc(FACTION_MAP[t.faction!].name) + ' · ' + esc(t.desc) : 'Held by an undiscovered civilization.'}</div></div>`;
+  }).join('')}</div>`;
+  return legend + `<div class="techtree" style="width:${W}px;height:${H}px"><svg width="${W}" height="${H}">${lines}</svg>${heads}${cards}</div>` + xenoHtml;
+}
+
+function logistics(s: GameState) {
+  if (!s.routes.length) return '<p class="dim">No supply routes yet. Every settlement keeps its own stockpile: nothing moves unless a convoy carries it. Click <b>New route</b>.</p>';
+  return `<table class="tbl"><tr><th>Route</th><th>Type</th><th>Convoy</th><th>Escorts</th><th>Outbound</th><th>Return</th><th>Aboard</th><th>Record</th><th></th></tr>${s.routes.map(r => {
+    const c = unitById(s, r.convoy);
+    const escs = r.escorts.map(e => unitById(s, e)).filter(Boolean) as Unit[];
+    const man = (l: typeof r.out) => l.map(m => `<span class="cost">${resIco(m.res, 13)}≤${m.target}</span>`).join('') || '<span class="dim">—</span>';
+    return `<tr><td><b>${esc(r.name)}</b>${r.active ? '' : ' <span class="warn small">paused</span>'}</td><td>${r.kind}</td>
+      <td>${c ? `${c.count}× ${esc(UNIT_MAP[r.transport].name)} <span class="dim">(${r.phase === 'out' ? 'outbound' : 'returning'})</span>` : `<span class="bad">destroyed</span> ${btn('refill', 'Reassign', { id: r.id, cls: 'sm' })}`}</td>
+      <td>${escs.length ? escs.map(e => esc(UNIT_MAP[e.type].name)).join(', ') : '<span class="bad">none</span>'}</td><td>${man(r.out)}</td><td>${man(r.back)}</td>
+      <td>${c ? Object.entries(c.cargo).filter(([, v]) => v).map(([k, v]) => `<span class="cost">${resIco(k as Res, 13)}${fmt(v as number)}</span>`).join('') || '<span class="dim">empty</span>' : ''}</td>
+      <td class="small">${r.stats.trips} trips · ${fmt(r.stats.delivered)} delivered${r.stats.stolen ? ` · <span class="bad">${fmt(r.stats.stolen)} stolen</span>` : ''}${r.stats.lost ? ` · <span class="bad">${r.stats.lost} lost</span>` : ''}</td>
+      <td style="white-space:nowrap">${btn('selconvoy', 'Find', { id: r.id, cls: 'sm', dis: c ? null : 'No convoy' })}${btn('editroute', 'Edit', { id: r.id, cls: 'sm' })}${btn('toggleroute', r.active ? 'Pause' : 'Resume', { id: r.id, cls: 'sm' })}${btn('delroute', icon('close', '', 12), { id: r.id, cls: 'sm red' })}</td></tr>`;
+  }).join('')}</table>`;
+}
+
+function diplomacy(s: GameState) {
+  const accords = FACTIONS.filter(f => f.starfaring && s.factions[f.id].status === 'accord').length;
+  return `<p class="dim">Learn each civilization's technology by <b>Study</b> (an Observation Post near their capital), <b>Trade</b> (route the goods they want to their capital), <b>Diplomacy</b> (envoys, then an Accord at 60 relations) or <b>Conquest</b>. Star-faring accords: <b class="gold">${accords}/5</b> for the Concord victory.</p>
+  <div class="fgrid">${FACTIONS.map(f => {
+    const fs = s.factions[f.id];
+    if (!fs.contacted) return `<div class="fcard unknown" style="--fc:#556"><div class="top">${emblem(f.id, '#556', 56)}<div><h3 style="color:#778">Unknown civilization</h3><div class="small dim">Somewhere in the ${f.starfaring ? 'stars' : 'dark'}. Explore to make contact.</div></div></div></div>`;
+    const cap = s.settlements.find(x => x.owner === f.id && !x.orbital);
+    const stc = fs.status === 'war' ? '#ff6b5e' : fs.status === 'accord' ? '#8fd16a' : fs.status === 'occupied' ? '#ffc04d' : '#8fa3b6';
+    const envErr = fs.envoyCooldown > 0 ? `Envoy returns in ${fs.envoyCooldown} turns` : s.credits < envoyCost(f.id) ? `Need ${envoyCost(f.id)} credits` : fs.status === 'occupied' ? 'Occupied' : null;
+    return `<div class="fcard" style="--fc:${f.color}"><div class="top">${emblem(f.id, f.color, 56)}<div style="flex:1"><h3>${esc(f.name)}</h3><div class="small dim">${esc(f.species)} · ${f.starfaring ? 'Star-faring' : 'Pre-FTL'} · ${f.temperament}</div></div><span class="badge2" style="color:${stc}">${fs.status}</span></div>
+      <div class="mrow" style="margin-top:8px"><span>Relations</span><div class="meter"><div style="width:${(fs.relation + 100) / 2}%;background:${fs.relation >= 0 ? '#8fd16a' : '#ff6b5e'}"></div><span>${fmt(fs.relation)}</span></div></div>
+      <div class="mrow"><span>Knowledge</span><div class="meter"><div style="width:${fs.knowledge}%;background:#ff5fd2"></div><span>${fmt(fs.knowledge)}%</span></div></div>
+      <div class="small" style="margin:6px 0">Technology: <b>${esc(f.tech.name)}</b> ${hasTech(s, f.tech.id) ? '<span class="good">✓ acquired</span>' : `<span class="dim">— ${esc(f.tech.desc)}</span>`}</div>
+      <div class="small">Wants ${f.wants.map(r => resIco(r, 14)).join('')} &nbsp; Sells ${f.offers.map(r => resIco(r, 14)).join('')}</div>
+      <div class="actions" style="padding:8px 0 0">${btn('envoy', `Envoy ${envoyCost(f.id)}₡`, { id: f.id, cls: 'sm', dis: envErr })}${btn('accord', f.starfaring ? 'Accord' : 'Uplift pact', { id: f.id, cls: 'sm gold', dis: fs.relation < 60 || fs.status === 'accord' || fs.status === 'occupied' ? 'Needs 60 relations' : null })}${cap ? btn('newroute', 'Trade route', { arg: String(cap.id), cls: 'sm', dis: fs.status === 'war' || fs.relation < -20 ? 'They refuse to trade' : null }) : ''}${cap ? btn('selst', 'Capital', { id: cap.id, cls: 'sm' }) : ''}${btn('war', 'Declare war', { id: f.id, cls: 'sm red', dis: fs.status === 'war' || fs.status === 'occupied' ? 'Already' : null })}</div></div>`;
+  }).join('')}</div>`;
+}
+
+function objectives(s: GameState) {
+  return `${s.victory ? `<h2 class="good">Victory: ${esc(({ liberation: 'Liberation', concord: 'The Grand Concord', restoration: 'Terra Reborn' } as Record<string, string>)[s.victory])}</h2>` : ''}${s.defeat ? '<h2 class="bad">Defeat</h2>' : ''}
+    <table class="tbl"><tr><th></th><th>Objective</th><th>Goal</th><th>How</th></tr>${OBJECTIVES.map((o, i) => `<tr><td>${i < s.objective ? '<span class="good">✓</span>' : i === s.objective ? '<span class="gold">▶</span>' : ''}</td><td><b class="${i === s.objective ? 'gold' : i < s.objective ? 'dim' : ''}">${esc(o.title)}</b></td><td>${esc(o.text)}</td><td class="dim small">${esc(o.hint)}</td></tr>`).join('')}</table>`;
+}
+
+const HELP = `<p>The Vharr burned Terra. From Cheyenne Deep, scout the wasteland, reverse-engineer alien wrecks, climb to orbit, settle the Sol system, fold space and face the fifteen civilizations beyond.</p>
+<h3 class="gold">Turns</h3><p>Give orders, then press the <b>End Turn</b> button (Enter). If something needs your attention the button shows it: <b>Choose research</b> or <b>Unit needs orders</b>. Click it to jump there, or press Shift+Enter to end the turn anyway. Fortify (H) units you don't want to be asked about. After your turn, every faction, raider band and creature moves, then the world updates.</p>
+<h3 class="gold">Maps</h3><p>Switch between <b>Galaxy, System, Orbit and Surface</b> with the buttons above the minimap. Left-drag pans, right-drag rotates, mouse wheel zooms, and WASD or the arrow keys also pan. Lenses show resources and supply routes.</p>
+<h3 class="gold">Settlements</h3><p>Click a city banner to open its management screen. Buildings go on hexes inside its footprint, which grows with population. Mines, salvage yards and derricks need the matching deposit underneath. Each settlement has its own stockpile, power and workforce.</p>
+<h3 class="gold">Logistics</h3><p>Supply routes run real convoys that drive, sail or fly the map. Raiders and beasts ambush them, so assign escorts and destroy raider camps. Use lifters to reach orbital stations, freighters between stations, and fold freighters between stars.</p>
+<h3 class="gold">Victory</h3><p>Capture the Vharr Throne, sign Accords with five star-faring powers, or build five Atmospheric Terraformers on Terra.</p>`;
+
+// ------------------------------------------------------------ popups
+export interface PopupData { title: string; text: string; kind: 'contact' | 'objective' | 'raid' | 'tech' | 'victory' | 'defeat' | 'intro'; faction?: string }
+export function popupHtml(p: PopupData) {
+  const f = p.faction ? FACTION_MAP[p.faction] : null;
+  return `<div class="frame"><div class="head">${icon(p.kind === 'raid' || p.kind === 'defeat' ? 'warning' : p.kind === 'contact' ? 'diplomacy' : p.kind === 'tech' ? 'tech' : 'star', '', 16)} ${esc(p.title)}</div>
+    <div style="position:relative"><canvas class="pop-art" width="536" height="190" data-kind="${p.kind}" data-color="${f?.color ?? ''}"></canvas>${f ? `<div style="position:absolute;right:28px;top:20px">${emblem(f.id, f.color, 120)}</div>` : ''}</div>
+    <div class="pop-text">${p.text}</div><div class="pop-btns">${f ? btn('popdiplo', 'Open diplomacy', { cls: '' }) : ''}${btn('popok', p.kind === 'raid' ? 'To arms' : 'Continue', { cls: 'gold' })}</div></div>`;
+}
+export function paintPopupArt(cv: HTMLCanvasElement) {
+  const g = cv.getContext('2d'); if (!g) return;
+  const W = cv.width, H = cv.height, kind = cv.dataset.kind, col = cv.dataset.color || '#5fd3e6';
+  const grad = g.createLinearGradient(0, 0, 0, H);
+  grad.addColorStop(0, kind === 'raid' ? '#2a0a08' : '#050a14'); grad.addColorStop(1, kind === 'raid' ? '#120404' : '#0a1420');
+  g.fillStyle = grad; g.fillRect(0, 0, W, H);
+  let seed = (kind ?? '').length * 77 + 13;
+  const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+  for (let i = 0; i < 220; i++) { const a = rnd(); g.fillStyle = `rgba(255,255,255,${a * a})`; g.fillRect(rnd() * W, rnd() * H, a > 0.9 ? 2 : 1, a > 0.9 ? 2 : 1); }
+  const neb = g.createRadialGradient(W * 0.3, H * 0.4, 5, W * 0.3, H * 0.4, 220);
+  neb.addColorStop(0, col + '55'); neb.addColorStop(1, 'transparent'); g.fillStyle = neb; g.fillRect(0, 0, W, H);
+  const px = kind === 'contact' ? W * 0.32 : W * 0.5, py = H * 1.25, pr = H * 0.95;
+  const pg = g.createRadialGradient(px - pr * 0.3, py - pr * 0.5, pr * 0.1, px, py, pr);
+  pg.addColorStop(0, kind === 'raid' ? '#8a4a30' : kind === 'objective' || kind === 'intro' ? '#7a6050' : '#3a6a7a'); pg.addColorStop(1, '#05080c');
+  g.fillStyle = pg; g.beginPath(); g.arc(px, py, pr, 0, 7); g.fill();
+  g.strokeStyle = (kind === 'raid' ? '#ff6b5e' : col) + '88'; g.lineWidth = 2; g.beginPath(); g.arc(px, py, pr + 3, Math.PI * 1.1, Math.PI * 1.9); g.stroke();
+  if (kind === 'raid') for (let i = 0; i < 5; i++) { const x = W * 0.55 + i * 34, y = 40 + (i % 2) * 26; g.fillStyle = '#ff4030'; g.beginPath(); g.moveTo(x, y); g.lineTo(x - 22, y - 7); g.lineTo(x - 22, y + 7); g.fill(); g.strokeStyle = 'rgba(255,90,60,.5)'; g.beginPath(); g.moveTo(x - 22, y); g.lineTo(x - 70, y); g.stroke(); }
+  if (kind === 'tech') { g.strokeStyle = '#7fc8ff'; g.lineWidth = 1.5; for (let i = 0; i < 3; i++) { g.beginPath(); g.ellipse(W * 0.72, H * 0.45, 70, 24, i * 1.05, 0, 7); g.stroke(); } g.fillStyle = '#cfefff'; g.beginPath(); g.arc(W * 0.72, H * 0.45, 8, 0, 7); g.fill(); }
+}

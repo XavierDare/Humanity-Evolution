@@ -12,6 +12,9 @@ import { EVENTS, type SimEvent } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
 import { buildingModel, mat, unitModel } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
+import { icon } from '../ui/icons';
+import { findPath } from '../world/hex';
+import { settlementById } from '../sim/state';
 
 export type ViewKind = 'galaxy' | 'system' | 'orbit' | 'surface';
 export interface ViewRef { kind: ViewKind; id: string } // system id or body id
@@ -59,6 +62,9 @@ export class Engine {
   onPick: (p: Pick | null, button: number) => void = () => {};
   onHover: (p: Pick | null) => void = () => {};
   selectedUnit: number | null = null;
+  flags = new Map<number, HTMLElement>();
+  lens: 'none' | 'resources' | 'logistics' = 'none';
+  lensGroup = new THREE.Group();
   clock = new THREE.Clock();
   private down = { x: 0, y: 0, b: 0 };
   private raycaster = new THREE.Raycaster();
@@ -77,7 +83,7 @@ export class Engine {
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 3000);
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.scene.add(this.root, this.unitLayer, this.fx, this.overlay, this.ambient);
+    this.scene.add(this.root, this.unitLayer, this.fx, this.overlay, this.ambient, this.lensGroup);
     this.scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x302820, 0.9));
     this.sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
     this.sun.castShadow = true;
@@ -119,6 +125,9 @@ export class Engine {
     this.clearGroup(this.root); this.clearGroup(this.overlay); this.clearGroup(this.ambient); this.clearGroup(this.fx);
     for (const uv of this.unitVis.values()) this.unitLayer.remove(uv.obj);
     this.unitVis.clear();
+    for (const f of this.flags.values()) f.remove();
+    this.flags.clear();
+    this.clearGroup(this.lensGroup);
     this.pickables = []; this.tileMesh = null; this.fogSig = ''; this.buildSig = '';
     this.setLabels([]);
     const c = this.controls;
@@ -151,6 +160,12 @@ export class Engine {
     this.camera.position.set(0, 70, 55); this.controls.target.set(0, 0, 0);
     this.controls.minDistance = 20; this.controls.maxDistance = 200;
     this.sun.position.set(0, 50, 0); this.sun.intensity = 0.5;
+    const neb = mulberry(4242);
+    for (let i = 0; i < 18; i++) {
+      const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color: ['#3a2a6a', '#1a3a6a', '#4a1a4a', '#1a4a5a'][i % 4], transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending }));
+      sp.position.set((neb() - 0.5) * 120, -12 - neb() * 10, (neb() - 0.5) * 80); sp.scale.setScalar(30 + neb() * 50);
+      this.root.add(sp);
+    }
     const labels: Parameters<Engine['setLabels']>[0] = [];
     for (const sys of Object.values(U.systems)) {
       if (!s.knownSystems.includes(sys.id)) continue;
@@ -416,7 +431,7 @@ export class Engine {
   private refreshBuildings() {
     const s = this.s, bodyId = this.view.id;
     const list = s.settlements.filter(x => !x.orbital && x.body === bodyId);
-    const sig = JSON.stringify(list.map(x => [x.id, x.owner, x.radius, x.buildings.map(b => [b.type, b.c, b.r, b.left > 0])])) + this.fogSig.length;
+    const sig = JSON.stringify(list.map(x => [x.id, x.owner, x.radius, Math.round(x.pop), x.queue.length, x.buildings.map(b => [b.type, b.c, b.r, b.left > 0])])) + this.fogSig.length + this.lens;
     if (sig === this.buildSig) return;
     this.buildSig = sig;
     for (const o of [...this.root.children]) if (o.userData.building || o.userData.footprint) this.root.remove(o);
@@ -453,7 +468,21 @@ export class Engine {
         this.spawnCitizens(st);
       }
       const p = hexToWorld(st.c, st.r);
-      labels.push({ text: st.name, pos: new THREE.Vector3(p.x, tileTop(tileAt(surf, st.c, st.r).e) + 1.6, p.z), cls: st.owner === 'player' ? 'own' : 'xeno' });
+      const bc = OWNER_COLOR(st.owner);
+      const prod = st.queue[0] ? ` <span class="s">${icon('build', '', 12)}</span>` : '';
+      labels.push({ text: `<div class="cbanner" style="--bc:${bc}" data-act="selst" data-id="${st.id}"><div class="p">${Math.max(1, Math.round(st.pop))}</div><div class="n">${st.id === this.s.hq ? '★ ' : ''}${st.name.replace(/</g, '')}${prod}</div></div>`,
+        pos: new THREE.Vector3(p.x, tileTop(tileAt(surf, st.c, st.r).e) + 1.9, p.z), html: true });
+    }
+    if (this.lens === 'resources') {
+      surf.tiles.forEach((t, i) => {
+        if (!t.f) return;
+        const c = i % surf.w, r = Math.floor(i / surf.w);
+        if (!isExplored(s, bodyId, c, r) || s.cleared.includes(`${bodyId}:${c}:${r}`)) return;
+        const col = FEATURE_INFO[t.f].color;
+        const ic = ({ ore: 'ore', rare: 'rare', fuel: 'fuel', salvage: 'salvage', exotic: 'exotics', scrap: 'scrap', nest: 'warning', camp: 'warning', geo: 'energy', flora: 'food', aquifer: 'water' } as Record<string, string>)[t.f];
+        const p = hexToWorld(c, r);
+        labels.push({ text: `<div class="lensico" style="--c:${col}" title="${FEATURE_INFO[t.f].name}">${icon(ic, '', 14)}</div>`, pos: new THREE.Vector3(p.x, tileTop(t.e) + 0.8, p.z), html: true });
+      });
     }
     this.setLabels(labels);
   }
@@ -555,8 +584,26 @@ export class Engine {
       }
       uv.pos.copy(pos);
       (uv.obj.userData as any).hp = u.hp;
+      if (this.view.kind === 'surface') {
+        let f = this.flags.get(u.id);
+        if (!f) {
+          f = document.createElement('div');
+          f.className = 'lbl uflag';
+          f.dataset.act = 'selunit'; f.dataset.id = String(u.id);
+          this.labelsEl.appendChild(f); this.flags.set(u.id, f);
+        }
+        const catIcon = ({ infantry: 'infantry', land: 'vehicle', water: 'boat', space: 'space', ftl: 'ftl' } as Record<string, string>)[d.cat];
+        const roleIcon = d.role === 'transport' ? 'transport' : d.role === 'colony' ? 'colony' : d.role === 'scout' ? 'scout' : catIcon;
+        const hpc = u.hp > 6 ? '#8fd16a' : u.hp > 3 ? '#ffc04d' : '#ff6b5e';
+        const html = `<div class="sh" style="--bc:${OWNER_COLOR(u.owner)}">${icon(roleIcon, '', 14)}</div><div class="hb"><div style="width:${u.hp * 10}%;background:${hpc}"></div></div>${u.count > 1 ? `<span class="cnt">×${u.count}</span>` : ''}`;
+        if (f.dataset.h !== html) { f.innerHTML = html; f.dataset.h = html; }
+        f.style.setProperty('--bc', OWNER_COLOR(u.owner));
+        f.classList.toggle('sel', this.selectedUnit === u.id);
+      }
     }
     for (const [id, uv] of this.unitVis) if (!seen.has(id) && uv.dying === undefined) uv.dying = 0;
+    for (const [id, f] of this.flags) if (!seen.has(id)) { f.remove(); this.flags.delete(id); }
+    if (this.lens === 'logistics') this.drawRouteLens();
     this.pickables = this.pickables.filter(p => !p.userData.isUnit);
     for (const uv of this.unitVis.values()) { uv.obj.userData.isUnit = true; this.pickables.push(uv.obj); }
   }
@@ -742,6 +789,15 @@ export class Engine {
     // labels
     const w = this.renderer.domElement.clientWidth, h = this.renderer.domElement.clientHeight;
     const v = new THREE.Vector3();
+    for (const [id, f] of this.flags) {
+      const uv = this.unitVis.get(id);
+      if (!uv) continue;
+      v.copy(uv.obj.position).add(new THREE.Vector3(0, 1.15, 0)).project(this.camera);
+      const dist = this.camera.position.distanceTo(uv.obj.position);
+      const show = v.z < 1 && Math.abs(v.x) < 1.05 && Math.abs(v.y) < 1.05 && dist < 48;
+      f.style.display = show ? '' : 'none';
+      if (show) f.style.transform = `translate(${(v.x * 0.5 + 0.5) * w}px, ${(-v.y * 0.5 + 0.5) * h}px) translate(-50%, -100%)`;
+    }
     for (const L of this.labels) {
       v.copy(L.pos).project(this.camera);
       const dist = this.camera.position.distanceTo(L.pos);
@@ -750,6 +806,83 @@ export class Engine {
       if (show) L.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * w}px, ${(-v.y * 0.5 + 0.5) * h}px) translate(-50%, -50%)`;
     }
     void t;
+  }
+
+  setLens(l: Engine['lens']) {
+    this.lens = l; this.buildSig = ''; this.clearGroup(this.lensGroup);
+    if (this.s) this.sync(this.s);
+  }
+  private routeSig = '';
+  private drawRouteLens() {
+    if (this.view.kind !== 'surface') return;
+    const s = this.s, body = this.view.id;
+    const sig = s.routes.map(r => r.id + ':' + r.kind).join(',') + body;
+    if (sig === this.routeSig && this.lensGroup.children.length) return;
+    this.routeSig = sig; this.clearGroup(this.lensGroup);
+    const b = this.U.bodies[body];
+    for (const r of s.routes) {
+      const a = settlementById(s, r.from), z = settlementById(s, r.to);
+      if (!a || !z || a.body !== body || z.body !== body || a.orbital || z.orbital) continue;
+      const surf = getSurface(this.U, body);
+      const path = findPath({ c: a.c, r: a.r }, { c: z.c, r: z.r }, b.w, b.h, (c, rr) => {
+        const T = TERRAIN[tileAt(surf, c, rr).t];
+        return r.kind === 'water' ? (T.water ? 1 : 3) : T.water || !isFinite(T.cost) ? Infinity : T.cost;
+      });
+      if (!path) continue;
+      const pts = path.map(h => this.hexPos(body, h).add(new THREE.Vector3(0, 0.18, 0)));
+      const col = r.stats.stolen > 0 ? '#ff8a5e' : '#5fd3e6';
+      this.lensGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: col, dashSize: 0.35, gapSize: 0.2 })).computeLineDistances());
+    }
+  }
+
+  // ------------------------------------------------------------ minimap
+  drawMinimap(cv: HTMLCanvasElement) {
+    const g = cv.getContext('2d'); if (!g || !this.s) return;
+    const W = cv.width, H = cv.height, s = this.s, v = this.view;
+    g.fillStyle = '#04070a'; g.fillRect(0, 0, W, H);
+    if (v.kind === 'surface') {
+      const surf = getSurface(this.U, v.id);
+      const cw = W / (surf.w + 0.5), ch = H / surf.h;
+      for (let r = 0; r < surf.h; r++) for (let c = 0; c < surf.w; c++) {
+        if (!isExplored(s, v.id, c, r)) continue;
+        const t = surf.tiles[r * surf.w + c];
+        g.fillStyle = TERRAIN[t.t].color;
+        g.globalAlpha = tileVisible(s, v.id, c, r) ? 1 : 0.55;
+        g.fillRect((c + (r & 1) * 0.5) * cw, r * ch, Math.ceil(cw), Math.ceil(ch));
+      }
+      g.globalAlpha = 1;
+      for (const st of s.settlements) if (!st.orbital && st.body === v.id && isExplored(s, v.id, st.c, st.r)) {
+        g.fillStyle = OWNER_COLOR(st.owner); g.strokeStyle = '#000';
+        g.fillRect((st.c + (st.r & 1) * 0.5) * cw - 3, st.r * ch - 3, 7, 7); g.strokeRect((st.c + (st.r & 1) * 0.5) * cw - 3, st.r * ch - 3, 7, 7);
+      }
+      for (const u of s.units) if (u.loc.k === 'surf' && u.loc.body === v.id && unitVisible(s, u)) {
+        g.fillStyle = OWNER_COLOR(u.owner);
+        g.beginPath(); g.arc((u.loc.c + (u.loc.r & 1) * 0.5 + 0.5) * cw, (u.loc.r + 0.5) * ch, 2, 0, 7); g.fill();
+      }
+      const t = this.controls.target;
+      const cx = t.x / (HEX_SIZE * Math.sqrt(3)) * cw, cz = t.z / (HEX_SIZE * 1.5) * ch;
+      const span = this.camera.position.distanceTo(t) * 0.55;
+      g.strokeStyle = '#fff'; g.lineWidth = 1;
+      g.strokeRect(cx - span * cw / 1.7, cz - span * ch / 2.4, span * cw / 0.85, span * ch / 1.2);
+      this.miniMap = { kind: 'surface', sx: (HEX_SIZE * Math.sqrt(3)) / cw, sz: (HEX_SIZE * 1.5) / ch, ox: 0, oz: 0 };
+    } else {
+      const pts: [number, number, string, number][] = [];
+      if (v.kind === 'galaxy') for (const sys of Object.values(this.U.systems)) { if (s.knownSystems.includes(sys.id)) pts.push([sys.pos[0], sys.pos[2], sys.star, s.exploredSystems.includes(sys.id) ? 3 : 2]); }
+      else { const sysId = v.kind === 'system' ? v.id : this.U.bodies[v.id].system; pts.push([0, 0, this.U.systems[sysId].star, 4]); for (const bid of this.U.systems[sysId].bodies) { const p = bodyPos(this.U, bid); pts.push([p[0], p[2], this.U.bodies[bid].kind === 'jump' ? '#b48cff' : '#9aa', 2]); } }
+      const xs = pts.map(p => p[0]), zs = pts.map(p => p[1]);
+      const minx = Math.min(...xs) - 5, maxx = Math.max(...xs) + 5, minz = Math.min(...zs) - 5, maxz = Math.max(...zs) + 5;
+      const sc = Math.min(W / (maxx - minx), H / (maxz - minz));
+      const ox = (W - (maxx - minx) * sc) / 2, oz = (H - (maxz - minz) * sc) / 2;
+      for (const [x, z, c, r] of pts) { g.fillStyle = c; g.beginPath(); g.arc(ox + (x - minx) * sc, oz + (z - minz) * sc, r, 0, 7); g.fill(); }
+      this.miniMap = { kind: 'space', sx: 1 / sc, sz: 1 / sc, ox: minx - ox / sc, oz: minz - oz / sc };
+    }
+  }
+  private miniMap: { kind: string; sx: number; sz: number; ox: number; oz: number } | null = null;
+  minimapClick(px: number, py: number) {
+    const m = this.miniMap; if (!m || (this.view.kind !== 'surface' && this.view.kind !== 'galaxy' && this.view.kind !== 'system')) return;
+    const x = m.ox + px * m.sx, z = m.oz + py * m.sz;
+    const d = this.camera.position.clone().sub(this.controls.target);
+    this.controls.target.set(x, 0, z); this.camera.position.copy(this.controls.target).add(d);
   }
 
   // ------------------------------------------------------------ picking

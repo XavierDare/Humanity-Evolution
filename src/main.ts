@@ -1,99 +1,134 @@
 import './style.css';
 import { UNIT_MAP } from './data/units';
 import { BUILDING_MAP } from './data/buildings';
+import { FACTIONS, FACTION_MAP } from './data/factions';
+import { TECH_MAP } from './data/techs';
 import { hexDist, neighbors, type Hex } from './world/hex';
-import { getSurface, type BodyDef } from './world/gen';
-import { isHostile, settlementAt, settlementById, uni, unitById, unitsAt, type GameState } from './sim/state';
-import { newGame, endTurn, startResearch, hqOf, OWNER_NAME } from './sim/turn';
-import { attackHex, foundSettlement, killUnit, moveUnitTo, orderJump, orderTransit, pathTo, reachableHexes, spaceAttack } from './sim/units';
-import { canPlace, cancelQueue, enqueueUnit, foundStation, placeBuilding, validHexes } from './sim/economy';
+import { getSurface, tileAt } from './world/gen';
+import { TERRAIN, FEATURE_INFO } from './world/terrain';
+import { isHostile, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
+import { newGame, endTurn, startResearch, researchable, hqOf, OWNER_NAME, OBJECTIVES } from './sim/turn';
+import { attackHex, canFoundAt, foundSettlement, killUnit, moveUnitTo, orderJump, orderTransit, pathTo, reachableHexes, spaceAttack, unitLabel } from './sim/units';
+import { cancelQueue, enqueueUnit, foundStation, placeBuilding, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
 import { declareWar, sendEnvoy, signAccord } from './sim/diplomacy';
-import { isExplored } from './sim/fog';
+import { isExplored, unitVisible } from './sim/fog';
 import { Engine, type Pick, type ViewRef } from './render/engine';
-import { HELP_HTML, hexTooltip, panel, topBar, type Sel, type Tab } from './ui/panels';
+import {
+  catIcon, cityDrawer, cleanMsg, endTurnCluster, endTurnPrompt, esc, objectiveCard, outliner, paintPopupArt, popupHtml, screenHtml,
+  selectionPanel, strip, topBar, tracker, type PopupData, type Sel,
+} from './ui/hud';
+import { icon } from './ui/icons';
 import { RouteDialog } from './ui/routeDialog';
 
 const SAVE_KEY = 'humanity-evolution-save';
 let s: GameState = load() ?? newGame();
 let sel: Sel = null;
-let tab: Tab = 'overview';
+let screen: string | null = null;
+let cityId: number | null = null;
+let cityTab = 'build';
 let placing: { st: number; b: string } | null = null;
 let landing: number | null = null;
+const collapsed = new Set<string>(['cv']);
+const popups: PopupData[] = [];
+let logCursor = s.turn === 1 ? 0 : s.log.length;
 
 function load(): GameState | null {
   try { const raw = localStorage.getItem(SAVE_KEY); const g = raw ? JSON.parse(raw) : null; return g?.version === 2 ? g : null; } catch { return null; }
 }
 function save(quiet = false) {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); if (!quiet) toast('Game saved.'); } catch { if (!quiet) toast('Could not save (browser storage unavailable).', false); }
+  try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); if (!quiet) toast('Game saved.'); } catch { if (!quiet) toast('Could not save: browser storage is unavailable.', false); }
 }
 
 document.body.innerHTML = `
-  <div id="top"></div>
-  <div id="main">
-    <div id="viewport"><div id="labels"></div><div id="crumbs"></div><div id="phase"></div><div id="tip"></div><div id="modebar"></div></div>
-    <div id="side"><div id="tabs"></div><div id="panel"></div></div>
-  </div>
-  <div id="modal"></div>
-  <div id="confirm" class="overlay"></div>
-  <div id="help" class="overlay"><div class="dialog">${HELP_HTML}<div class="row end"><button data-close>Start playing</button></div></div></div>
-  <div id="toasts"></div>`;
+  <div id="viewport"><div id="labels"></div></div>
+  <div id="topbar"></div><div id="strip"></div>
+  <div id="leftcol"><div id="tracker" class="frame" data-act="screen" data-id="tech"></div><div id="objective" class="frame" data-act="screen" data-id="objectives"></div></div>
+  <div id="outliner" class="frame"></div>
+  <div id="city" class="frame"></div>
+  <div id="selpanel" class="frame"></div>
+  <div id="mapctl" class="frame"><div id="modes"></div><div id="lenses"></div><canvas id="minimap" width="568" height="300"></canvas></div>
+  <div id="endturn"></div>
+  <div id="phase"></div><div id="modebar"></div>
+  <div id="screen"><div class="frame" id="scrframe"></div></div>
+  <div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div>`;
 const $ = (id: string) => document.getElementById(id)!;
 const engine = new Engine($('viewport'), $('labels'));
 const dialog = new RouteDialog(() => s, msg => { toast(msg); refresh(); });
 
 function toast(msg: string, ok = true) {
-  const el = document.createElement('div'); el.className = 'toast ' + (ok ? 'ok' : 'err'); el.textContent = msg;
-  $('toasts').appendChild(el); setTimeout(() => el.remove(), 3500);
+  const el = document.createElement('div'); el.className = 'toast' + (ok ? '' : ' err'); el.textContent = msg;
+  $('toasts').appendChild(el); setTimeout(() => el.remove(), 3700);
 }
 function askConfirm(text: string, okLabel: string, onOk: () => void) {
   const el = $('confirm');
-  el.innerHTML = `<div class="dialog small-dialog"><p></p><div class="row end"><button data-c="no">Cancel</button><button data-c="yes" class="primary"></button></div></div>`;
+  el.innerHTML = `<div class="dialog frame" style="width:min(440px,92vw)"><div class="head">Confirm</div><div class="body"><p></p><div class="row end"><button class="btn" data-c="no">Cancel</button><button class="btn gold" data-c="yes"></button></div></div></div>`;
   el.querySelector('p')!.textContent = text; el.querySelector('[data-c="yes"]')!.textContent = okLabel;
   el.classList.add('open');
   el.onclick = e => { const c = (e.target as HTMLElement).closest('[data-c]') as HTMLElement | null; if (!c && e.target !== el) return; el.classList.remove('open'); if (c?.dataset.c === 'yes') onOk(); refresh(); };
 }
 
 // ------------------------------------------------------------ views
-function setView(v: ViewRef) {
-  engine.setView(s, v);
-  placing = null; landing = null;
+function setView(v: ViewRef) { engine.setView(s, v); placing = null; landing = null; refresh(); }
+function ctx() {
+  const U = uni(s), v = engine.view;
+  const sys = v.kind === 'galaxy' ? 'sol' : v.kind === 'system' ? v.id : U.bodies[v.id].system;
+  const body = v.kind === 'orbit' || v.kind === 'surface' ? v.id : (sel?.kind === 'body' ? sel.id : 'sol:terra');
+  return { sys, body };
+}
+function modesHtml() {
+  const U = uni(s), v = engine.view, c = ctx();
+  const b = (k: string, id: string, ic: string, name: string, dis = false) => `<button class="btn sm${v.kind === k ? ' on' : ''}" data-act="mode" data-arg="${k}|${id}"${dis ? ' disabled' : ''} data-tip="${esc(`<h4>${name}</h4>`)}">${icon(ic, '', 15)}</button>`;
+  const surfBody = U.bodies[c.body].w ? c.body : 'sol:terra';
+  return b('galaxy', '', 'galaxy', 'Galaxy map', !(s.research.done.includes('p_ftl') || s.exploredSystems.length > 1))
+    + b('system', c.sys, 'system', `${U.systems[c.sys].name} system`) + b('orbit', c.body, 'planet', `${U.bodies[c.body].name} orbit`) + b('surface', surfBody, 'surface', `${U.bodies[surfBody].name} surface`)
+    + `<button class="btn sm" data-act="home" data-tip="${esc('<h4>Home</h4>Jump to your capital')}">${icon('star', '', 15)}</button>`;
+}
+function lensesHtml() {
+  const L = engine.lens;
+  const b = (id: string, label: string) => `<button class="btn sm${L === id ? ' on' : ''}" data-act="lens" data-id="${id}">${label}</button>`;
+  return b('none', 'No lens') + b('resources', 'Resources') + b('logistics', 'Routes');
+}
+
+// ------------------------------------------------------------ idle units & prompts
+function idleUnits(): Unit[] {
+  return s.units.filter(u => u.owner === 'player' && u.route == null && u.escortOf == null && !u.fortified && !u.dest && u.mp > 0 && u.mp >= UNIT_MAP[u.type].mp
+    && UNIT_MAP[u.type].role !== 'transport' && (u.loc.k === 'surf' || u.loc.k === 'orbit'));
+}
+function nextUnit() {
+  const idle = idleUnits(); if (!idle.length) return;
+  const cur = sel?.kind === 'unit' ? idle.findIndex(u => u.id === (sel as { id: number }).id) : -1;
+  const u = idle[(cur + 1) % idle.length];
+  selectUnit(u.id);
+}
+function selectUnit(id: number) {
+  sel = { kind: 'unit', id }; cityId = null; gotoUnit(id); refresh();
+}
+function gotoUnit(id: number) {
+  const u = unitById(s, id); if (!u) return;
+  const l = u.loc;
+  if (l.k === 'surf') { if (engine.view.kind !== 'surface' || engine.view.id !== l.body) setView({ kind: 'surface', id: l.body }); engine.focusHex(l.body, l); }
+  else if (l.k === 'orbit') { if (engine.view.kind !== 'orbit' || engine.view.id !== l.body) setView({ kind: 'orbit', id: l.body }); }
+  else if (l.k === 'transit') setView({ kind: 'system', id: l.system });
+  else setView({ kind: 'galaxy', id: '' });
+}
+function openCity(id: number) {
+  const st = settlementById(s, id); if (!st) return;
+  cityId = id; sel = { kind: 'settlement', id };
+  if (!st.orbital) { if (engine.view.kind !== 'surface' || engine.view.id !== st.body) setView({ kind: 'surface', id: st.body }); engine.focusHex(st.body, st); }
+  else if (engine.view.kind !== 'orbit' || engine.view.id !== st.body) setView({ kind: 'orbit', id: st.body });
   refresh();
 }
-function crumbs() {
-  const U = uni(s), v = engine.view;
-  const parts: string[] = [];
-  const b = (kind: string, id: string, label: string, on: boolean) => `<button class="${on ? 'on' : ''}" data-act="view" data-arg="${kind}|${id}">${label}</button>`;
-  if (s.research.done.includes('p_ftl') || s.exploredSystems.length > 1) parts.push(b('galaxy', '', 'Galaxy', v.kind === 'galaxy'));
-  const sys = v.kind === 'galaxy' ? null : v.kind === 'system' ? v.id : U.bodies[v.id].system;
-  if (sys) parts.push(b('system', sys, U.systems[sys].name, v.kind === 'system'));
-  else parts.push(b('system', 'sol', 'Sol', false));
-  if (v.kind === 'orbit' || v.kind === 'surface') {
-    const body = U.bodies[v.id];
-    parts.push(b('orbit', body.id, `${body.name} orbit`, v.kind === 'orbit'));
-    if (body.w) parts.push(b('surface', body.id, `${body.name} surface`, v.kind === 'surface'));
-  }
-  const hq = hqOf(s);
-  return parts.join('<span class="sep">›</span>') + `<span class="sep"> </span>` + b('surface', hq.orbital ? 'sol:terra' : hq.body, '⌂ Home', false);
-}
 
-// ------------------------------------------------------------ selection & orders
-function selectedUnit() { return sel?.kind === 'unit' ? unitById(s, sel.id) : undefined; }
-
+// ------------------------------------------------------------ overlays on the map
 function updateOverlays() {
-  const u = selectedUnit();
+  const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
   engine.selectedUnit = u?.id ?? null;
-  if (placing) {
-    const st = settlementById(s, placing.st)!;
-    engine.showPlacement(validHexes(s, st, BUILDING_MAP[placing.b]), st.body);
-    return;
-  }
+  if (placing) { const st = settlementById(s, placing.st)!; engine.showPlacement(validHexes(s, st, BUILDING_MAP[placing.b]), st.body); return; }
   if (landing != null && engine.view.kind === 'surface') {
-    const b = uni(s).bodies[engine.view.id];
-    const list: Hex[] = [];
-    for (let r = 0; r < b.h; r++) for (let c = 0; c < b.w; c++) if (isExplored(s, b.id, c, r) && !foundErr(b, c, r)) list.push({ c, r });
-    engine.showPlacement(list, b.id);
-    return;
+    const b = uni(s).bodies[engine.view.id]; const list: Hex[] = [];
+    for (let r = 0; r < b.h; r++) for (let c = 0; c < b.w; c++) if (isExplored(s, b.id, c, r) && !canFoundAt(s, b.id, c, r)) list.push({ c, r });
+    engine.showPlacement(list, b.id); return;
   }
   if (u && u.owner === 'player' && u.loc.k === 'surf' && u.route == null && u.escortOf == null) {
     const b = uni(s).bodies[u.loc.body];
@@ -103,63 +138,48 @@ function updateOverlays() {
     engine.showReach(u.mp > 0 ? reach : [], atk, b.id);
   } else engine.showReach([], [], '');
 }
-function foundErr(b: BodyDef, c: number, r: number) {
-  return foundSettlementCheck(b.id, c, r);
-}
-import { canFoundAt } from './sim/units';
-const foundSettlementCheck = (body: string, c: number, r: number) => canFoundAt(s, body, c, r);
 
 const NAMES = ['Ironvale', 'Saltreach', 'Glassford', 'New Denver', 'Hope Station', 'Redwater', 'Cinder Gap', 'Last Light', 'Fallowmere', 'Kestrel Point', 'Ashby', 'Tycho Base', 'Ares Landing', 'Frostholm', 'Meridian', 'Coldwell', 'Sentinel', 'Brightwater', 'Novaya', 'Port Ceres'];
-const nextName = () => NAMES[s.settlements.filter(x => x.owner === 'player').length % NAMES.length] + (s.settlements.filter(x => x.owner === 'player').length >= NAMES.length ? ' II' : '');
+const nextName = () => { const n = s.settlements.filter(x => x.owner === 'player').length; return NAMES[n % NAMES.length] + (n >= NAMES.length ? ' II' : ''); };
 
 engine.onPick = (p: Pick | null, button: number) => {
-  if (engine.busy) return;
+  if (engine.busy || popups.length || screen) return;
   const hexOf = (q: Pick | null): { body: string; c: number; r: number } | null => {
     if (!q) return null;
     if (q.kind === 'hex') return q;
     if (q.kind === 'unit') { const u = unitById(s, q.id); if (u?.loc.k === 'surf') return { body: u.loc.body, c: u.loc.c, r: u.loc.r }; }
     return null;
   };
-  // building placement
   if (placing) {
-    const h = hexOf(p) ?? (p?.kind === 'settlement' ? null : null);
-    const st = settlementById(s, placing.st)!;
-    if (h && h.body === st.body) {
-      const err = placeBuilding(s, st, placing.b, h.c, h.r);
-      if (err) toast(err, false); else { toast(`${BUILDING_MAP[placing.b].name} under construction.`); placing = null; sel = { kind: 'settlement', id: st.id }; }
-    } else placing = null;
+    const h = hexOf(p); const st = settlementById(s, placing.st)!;
+    if (h && h.body === st.body) { const err = placeBuilding(s, st, placing.b, h.c, h.r); if (err) toast(err, false); else { toast(`${BUILDING_MAP[placing.b].name}: construction started.`); placing = null; } }
+    else placing = null;
     return refresh();
   }
   if (landing != null) {
     const h = hexOf(p); const u = unitById(s, landing);
-    if (h && u) { const err = foundSettlement(s, u, h.body, h.c, h.r, nextName()); if (err) toast(err, false); else { landing = null; const st = s.settlements[s.settlements.length - 1]; sel = { kind: 'settlement', id: st.id }; } }
+    if (h && u) { const err = foundSettlement(s, u, h.body, h.c, h.r, nextName()); if (err) toast(err, false); else { landing = null; const st = s.settlements[s.settlements.length - 1]; openCity(st.id); return; } }
     else landing = null;
     return refresh();
   }
-  // orders for the selected surface unit
-  const u = selectedUnit();
+  const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
   const h = hexOf(p);
   if (u && u.owner === 'player' && u.loc.k === 'surf' && h && h.body === u.loc.body && u.route == null && u.escortOf == null && (h.c !== u.loc.c || h.r !== u.loc.r)) {
-    const hostile = unitsAt(s, h.body, h.c, h.r).some(o => isHostile(s, 'player', o.owner)) || (settlementAt(s, h.body, h.c, h.r) && isHostile(s, 'player', settlementAt(s, h.body, h.c, h.r)!.owner));
-    const reach = reachableHexes(s, u);
-    const b = uni(s).bodies[h.body];
-    const inReach = reach.has(h.r * b.w + h.c);
+    const st = settlementAt(s, h.body, h.c, h.r);
+    const hostile = unitsAt(s, h.body, h.c, h.r).some(o => isHostile(s, 'player', o.owner)) || (st && isHostile(s, 'player', st.owner));
     if (hostile && hexDist(u.loc, h) === 1) { const err = attackHex(s, u, h.c, h.r); if (err) toast(err, false); return refresh(); }
-    if (inReach || button === 2 || (p?.kind === 'hex' && isExplored(s, h.body, h.c, h.r) && !hostile)) {
-      if (!inReach && button !== 2 && p?.kind !== 'hex') { /* fallthrough to select */ }
-      else { const err = moveUnitTo(s, u, h); if (err) toast(err, false); return refresh(); }
-    }
+    const ownHere = unitsAt(s, h.body, h.c, h.r).some(o => o.owner === 'player');
+    if (!hostile && (button === 2 || (p?.kind === 'hex' && !ownHere && isExplored(s, h.body, h.c, h.r)))) { const err = moveUnitTo(s, u, h); if (err) toast(err, false); return refresh(); }
   }
-  // selection
-  if (!p) { sel = null; return refresh(); }
-  if (p.kind === 'unit') sel = { kind: 'unit', id: p.id };
-  else if (p.kind === 'settlement') sel = { kind: 'settlement', id: p.id };
+  if (!p) { sel = null; cityId = null; return refresh(); }
+  if (p.kind === 'unit') { sel = { kind: 'unit', id: p.id }; cityId = null; }
+  else if (p.kind === 'settlement') { const st = settlementById(s, p.id); if (st?.owner === 'player') return openCity(p.id); sel = { kind: 'settlement', id: p.id }; cityId = null; }
   else if (p.kind === 'hex') {
     const own = unitsAt(s, p.body, p.c, p.r).filter(x => x.owner === 'player');
     const st = settlementAt(s, p.body, p.c, p.r);
-    if (own.length) { const cur = selectedUnit(); const i = cur ? own.findIndex(x => x.id === cur.id) : -1; sel = { kind: 'unit', id: own[(i + 1) % own.length].id }; }
-    else if (st && isExplored(s, p.body, p.c, p.r)) sel = { kind: 'settlement', id: st.id };
-    else sel = p;
+    if (own.length) { const i = sel?.kind === 'unit' ? own.findIndex(x => x.id === (sel as any).id) : -1; sel = { kind: 'unit', id: own[(i + 1) % own.length].id }; cityId = null; }
+    else if (st && isExplored(s, p.body, p.c, p.r)) { if (st.owner === 'player') return openCity(st.id); sel = { kind: 'settlement', id: st.id }; }
+    else { sel = p; cityId = null; }
   } else if (p.kind === 'body') {
     if (engine.view.kind === 'orbit' && engine.view.id === p.id) { const b = uni(s).bodies[p.id]; if (b.w) return setView({ kind: 'surface', id: p.id }); }
     if (sel?.kind === 'body' && sel.id === p.id) return setView({ kind: 'orbit', id: p.id });
@@ -168,102 +188,145 @@ engine.onPick = (p: Pick | null, button: number) => {
     if (sel?.kind === 'system' && sel.id === p.id && s.exploredSystems.includes(p.id)) return setView({ kind: 'system', id: p.id });
     sel = p;
   }
-  tab = 'select';
   refresh();
 };
 
 engine.onHover = p => {
-  const tip = $('tip');
-  if (!p || engine.busy) { tip.style.display = 'none'; engine.showPath(null, ''); return; }
-  let text = '';
+  if (!p || engine.busy) { hideTip(); engine.showPath(null, ''); return; }
+  let html = '';
   if (p.kind === 'hex') {
-    text = hexTooltip(s, p.body, p.c, p.r);
-    const u = selectedUnit();
+    if (!isExplored(s, p.body, p.c, p.r)) html = '<h4>Unexplored</h4>';
+    else {
+      const t = tileAt(getSurface(uni(s), p.body), p.c, p.r);
+      const feat = t.f && !s.cleared.includes(`${p.body}:${p.c}:${p.r}`) ? FEATURE_INFO[t.f] : null;
+      const us = s.units.filter(u => u.loc.k === 'surf' && u.loc.body === p.body && u.loc.c === p.c && u.loc.r === p.r && unitVisible(s, u));
+      html = `<h4>${TERRAIN[t.t].name}</h4>${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
+    }
+    const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
     if (u && u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === p.body && !placing && u.route == null) engine.showPath(pathTo(s, u, p), p.body);
-  } else if (p.kind === 'unit') { const u = unitById(s, p.id); if (u) text = `${UNIT_MAP[u.type].name} · ${OWNER_NAME(s, u.owner)} · HP ${u.hp}`; }
-  else if (p.kind === 'settlement') { const st = settlementById(s, p.id); if (st) text = `${st.name} · ${OWNER_NAME(s, st.owner)}`; }
-  else if (p.kind === 'body') text = uni(s).bodies[p.id].name + (engine.view.kind === 'orbit' && engine.view.id === p.id && uni(s).bodies[p.id].w ? ' — click to land' : ' — double-click for orbit view');
-  else if (p.kind === 'system') text = uni(s).systems[p.id].name + (s.exploredSystems.includes(p.id) ? ' — double-click to enter' : ' (uncharted)');
-  tip.textContent = text; tip.style.display = text ? 'block' : 'none';
-};
-$('viewport').addEventListener('pointermove', e => { const r = $('viewport').getBoundingClientRect(); $('tip').style.transform = `translate(${e.clientX - r.left + 14}px, ${e.clientY - r.top + 14}px)`; });
-
-let phaseOwner: string | null = null;
-engine.onPhase = o => {
-  phaseOwner = o;
-  const el = $('phase');
-  if (!o || o === 'upkeep' || o === 'player') { el.style.display = 'none'; return; }
-  el.textContent = `${OWNER_NAME(s, o)} are moving…`;
-  el.style.display = 'block';
+  } else if (p.kind === 'unit') { const u = unitById(s, p.id); if (u) html = `<h4>${esc(unitLabel(s, u))}</h4>${esc(OWNER_NAME(s, u.owner))} · health ${u.hp}/10`; }
+  else if (p.kind === 'settlement') { const st = settlementById(s, p.id); if (st) html = `<h4>${esc(st.name)}</h4>${esc(OWNER_NAME(s, st.owner))}`; }
+  else if (p.kind === 'body') { const b = uni(s).bodies[p.id]; html = `<h4>${esc(b.name)}</h4>${engine.view.kind === 'orbit' && engine.view.id === p.id && b.w ? 'Click to land' : 'Double-click for orbit view'}`; }
+  else if (p.kind === 'system') html = `<h4>${esc(uni(s).systems[p.id].name)}</h4>${s.exploredSystems.includes(p.id) ? 'Double-click to enter' : 'Uncharted'}`;
+  showTip(html);
 };
 
-// ------------------------------------------------------------ UI actions
+// ------------------------------------------------------------ tooltips
+let mouse = { x: 0, y: 0 };
+function showTip(html: string) { const t = $('tip'); if (!html) return hideTip(); t.innerHTML = html; t.style.display = 'block'; placeTip(); }
+function hideTip() { $('tip').style.display = 'none'; }
+function placeTip() { const t = $('tip'); const w = t.offsetWidth, h = t.offsetHeight; let x = mouse.x + 16, y = mouse.y + 16; if (x + w > innerWidth - 8) x = mouse.x - w - 12; if (y + h > innerHeight - 8) y = mouse.y - h - 12; t.style.transform = `translate(${x}px,${y}px)`; }
+document.addEventListener('mousemove', e => { mouse = { x: e.clientX, y: e.clientY }; if ($('tip').style.display === 'block') placeTip(); });
+document.addEventListener('mouseover', e => {
+  const el = (e.target as HTMLElement).closest?.('[data-tip]') as HTMLElement | null;
+  if (el && !($('viewport').contains(el) && !el.closest('.lbl'))) showTip(el.dataset.tip ?? '');
+  else if (!(e.target as HTMLElement).closest?.('#viewport canvas')) hideTip();
+});
+
+// ------------------------------------------------------------ popups
+function scanLog() {
+  for (; logCursor < s.log.length; logCursor++) {
+    const t = s.log[logCursor].text;
+    if (t.startsWith('Turn 1.')) popups.push({ kind: 'intro', title: 'The Long Night', text: esc(t) + '<br><br><span class="dim">Scout the wasteland, find salvage and water, and keep your people alive. Press the help button on the left for the controls.</span>' });
+    const fc = /First contact with the (.+?) \(/.exec(t);
+    if (fc) { const f = FACTIONS.find(x => x.name === fc[1]); if (f) popups.push({ kind: 'contact', title: 'First Contact', faction: f.id, text: `<b style="color:${f.color}">${esc(f.name)}</b>, ${esc(f.species.toLowerCase())}.<br><br>${esc(f.desc)}<br><br><span class="dim">Their technology: <b>${esc(f.tech.name)}</b>. ${esc(f.tech.desc)}</span>` }); }
+    const ob = /Objective complete: (.+)\.$/.exec(t);
+    if (ob) { const next = OBJECTIVES[s.objective]; popups.push({ kind: 'objective', title: 'Objective Complete', text: `<b class="gold">${esc(ob[1])}</b> achieved.${next ? `<br><br>Next: <b>${esc(next.title)}</b>. ${esc(next.text)}<br><span class="dim">${esc(next.hint)}</span>` : ''}` }); }
+    if (t.includes('Vharr warships have folded into Sol')) popups.push({ kind: 'raid', title: 'Vharr Raid', text: `${esc(cleanMsg(t))}<br><br><span class="dim">Corvettes and station gun batteries can drive them off. Raiders withdraw after a few turns.</span>` });
+    const xt = /Xeno technology acquired through (.+?): (.+?)! (.+)$/.exec(t);
+    if (xt) popups.push({ kind: 'tech', title: 'Xeno Technology', text: `Through ${esc(xt[1])}, our scientists have mastered <b class="gold">${esc(xt[2])}</b>.<br><br>${esc(xt[3])}` });
+  }
+  if (s.victory && !(s as any)._vshown) { (s as any)._vshown = true; popups.push({ kind: 'victory', title: 'Victory', text: `<b class="gold">${esc(({ liberation: 'Liberation', concord: 'The Grand Concord', restoration: 'Terra Reborn' } as Record<string, string>)[s.victory])}</b>. Humanity endures, and will be remembered among the stars.` }); }
+  if (s.defeat && !(s as any)._dshown) { (s as any)._dshown = true; popups.push({ kind: 'defeat', title: 'Silence', text: 'The last human settlement has gone silent.' }); }
+}
+let popupShown: PopupData | null = null;
+function showPopup() {
+  const el = $('popup');
+  if (!popups.length || engine.busy) { if (!popups.length) { el.classList.remove('show'); popupShown = null; } return; }
+  if (popupShown === popups[0]) return;
+  popupShown = popups[0];
+  el.innerHTML = popupHtml(popups[0]); el.classList.add('show');
+  const cv = el.querySelector('canvas') as HTMLCanvasElement | null; if (cv) paintPopupArt(cv);
+}
+
+// ------------------------------------------------------------ actions
 document.addEventListener('click', e => {
   const el = (e.target as HTMLElement).closest('[data-act]') as HTMLElement | null;
   if (!el || (el as HTMLButtonElement).disabled || $('modal').contains(el)) return;
-  const act = el.dataset.act!, id = el.dataset.id ?? '', arg = el.dataset.arg ?? '';
+  const a = el.dataset.act!, id = el.dataset.id ?? '', arg = el.dataset.arg ?? '';
+  if (!a) return;
   const res = (err: string | null | undefined, ok?: string) => { if (err) toast(err, false); else if (ok) toast(ok); };
   const st = () => settlementById(s, Number(id))!;
   const un = () => unitById(s, Number(id))!;
-  switch (act) {
-    case 'tab': tab = id as Tab; break;
-    case 'endturn': doEndTurn(); return;
-    case 'view': { const [k, v] = arg.split('|'); setView(k === 'galaxy' ? { kind: 'galaxy', id: '' } : { kind: k as any, id: v }); return; }
-    case 'viewsys': setView({ kind: 'system', id: arg }); return;
-    case 'vieworbit': setView({ kind: 'orbit', id: arg }); return;
-    case 'viewsurf': { const x = id ? settlementById(s, Number(id)) : null; setView({ kind: 'surface', id: arg }); if (x) engine.focusHex(x.body, x); return; }
-    case 'selst': { const x = st(); sel = { kind: 'settlement', id: x.id }; tab = 'select'; if (!x.orbital) { if (engine.view.kind !== 'surface' || engine.view.id !== x.body) setView({ kind: 'surface', id: x.body }); engine.focusHex(x.body, x); } else setView({ kind: 'orbit', id: x.body }); break; }
-    case 'selunit': { const u = un(); sel = { kind: 'unit', id: u.id }; tab = 'select'; gotoUnit(u.id); break; }
-    case 'goto': { const at = JSON.parse(arg); if (engine.view.kind !== 'surface' || engine.view.id !== at.body) setView({ kind: 'surface', id: at.body }); engine.focusHex(at.body, at); sel = { kind: 'hex', ...at }; tab = 'select'; break; }
-    case 'place': { placing = { st: Number(id), b: arg }; const x = st(); if (!x.orbital) { if (engine.view.kind !== 'surface' || engine.view.id !== x.body) setView({ kind: 'surface', id: x.body }); placing = { st: Number(id), b: arg }; engine.focusHex(x.body, x); }
-      else { res(placeBuilding(s, x, arg, 0, 0), `${BUILDING_MAP[arg].name} under construction.`); placing = null; } tab = 'select'; break; }
-    case 'cancelplace': placing = null; break;
-    case 'train': res(enqueueUnit(s, st(), arg)); break;
+  hideTip();
+  switch (a) {
+    case 'screen': screen = screen === id ? null : id; break;
+    case 'closescreen': screen = null; break;
+    case 'og': collapsed.has(id) ? collapsed.delete(id) : collapsed.add(id); break;
+    case 'selunit': screen = null; selectUnit(Number(id)); return;
+    case 'selst': screen = null; { const x = st(); if (x.owner === 'player') return openCity(x.id); sel = { kind: 'settlement', id: x.id }; cityId = null; if (!x.orbital) { setView({ kind: 'surface', id: x.body }); engine.focusHex(x.body, x); } } break;
+    case 'goto': { screen = null; const at = JSON.parse(arg); if (engine.view.kind !== 'surface' || engine.view.id !== at.body) setView({ kind: 'surface', id: at.body }); engine.focusHex(at.body, at); sel = { kind: 'hex', ...at }; break; }
+    case 'citymgr': return openCity(Number(id));
+    case 'closecity': cityId = null; placing = null; break;
+    case 'citytab': cityTab = id; break;
+    case 'place': { const x = st(); if (x.orbital) { res(placeBuilding(s, x, arg, 0, 0), `${BUILDING_MAP[arg].name}: construction started.`); } else { placing = { st: x.id, b: arg }; engine.focusHex(x.body, x); } break; }
+    case 'train': res(enqueueUnit(s, st(), arg), `${UNIT_MAP[arg].name} added to the production queue.`); break;
     case 'cancelq': cancelQueue(s, st(), Number(arg)); break;
     case 'makehq': s.hq = Number(id); toast('Headquarters moved.'); break;
     case 'foundstation': res(foundStation(s, st(), `${uni(s).bodies[st().body].name} Station`)); break;
-    case 'found': { const u = un(); if (u.loc.k === 'surf') { const err = foundSettlement(s, u, u.loc.body, u.loc.c, u.loc.r, nextName()); res(err); if (!err) sel = { kind: 'settlement', id: s.settlements[s.settlements.length - 1].id }; } break; }
-    case 'landmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; toast('Click a green hex to land the colony.'); } break; }
-    case 'flyto': res(orderTransit(s, un(), arg)); break;
-    case 'jumpto': res(orderJump(s, un(), arg)); break;
-    case 'spaceattack': res(spaceAttack(s, un(), unitById(s, Number(arg))!)); break;
-    case 'skip': { const u = un(); u.mp = 0; u.dest = undefined; break; }
+    case 'found': { const u = un(); if (u.loc.k === 'surf') { const err = foundSettlement(s, u, u.loc.body, u.loc.c, u.loc.r, nextName()); if (err) return res(err); return openCity(s.settlements[s.settlements.length - 1].id); } break; }
+    case 'fortify': { const u = un(); u.fortified = !u.fortified; if (u.fortified) { u.dest = undefined; nextUnit(); return; } break; }
+    case 'skip': { const u = un(); u.mp = 0; u.dest = undefined; nextUnit(); return; }
     case 'cancelmove': un().dest = undefined; break;
     case 'unescort': un().escortOf = undefined; break;
     case 'disband': { const u = un(); askConfirm(`Disband ${UNIT_MAP[u.type].name}?`, 'Disband', () => { killUnit(s, u); sel = null; }); return; }
-    case 'research': res(startResearch(s, id)); break;
-    case 'queue': { const q = s.research.queue; s.research.queue = q.includes(id) ? q.filter(x => x !== id) : [...q, id]; break; }
-    case 'unqueue': s.research.queue = s.research.queue.filter(x => x !== id); break;
-    case 'newroute': dialog.open(arg ? { to: Number(arg) } : id ? { from: Number(id) } : {}); return;
+    case 'landmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; toast('Choose a landing site: click a green hex.'); } break; }
+    case 'flyto': res(orderTransit(s, un(), arg)); break;
+    case 'jumpto': res(orderJump(s, un(), arg)); break;
+    case 'spaceattack': res(spaceAttack(s, un(), unitById(s, Number(arg))!)); break;
+    case 'tech': {
+      const t = TECH_MAP[id];
+      if ((e as MouseEvent).shiftKey) { const q = s.research.queue; s.research.queue = q.includes(id) ? q.filter(x => x !== id) : [...q, id]; break; }
+      if (researchable(s, id)) { res(startResearch(s, id), `Researching ${t.name}.`); break; }
+      // queue the whole prerequisite path
+      const path: string[] = [];
+      const visit = (x: string) => { if (s.research.done.includes(x) || path.includes(x)) return; for (const p of TECH_MAP[x].prereqs) visit(p); path.push(x); };
+      visit(id);
+      s.research.queue = [...path, ...s.research.queue.filter(x => !path.includes(x))];
+      if (!s.research.current) for (const q of s.research.queue) if (researchable(s, q) && !startResearch(s, q)) break;
+      toast(`Queued ${path.length} technologies toward ${t.name}.`);
+      break;
+    }
+    case 'newroute': screen = null; dialog.open(arg ? { to: Number(arg) } : id ? { from: Number(id) } : {}); return;
     case 'editroute': dialog.open({ edit: Number(id) }); return;
     case 'toggleroute': { const r = s.routes.find(x => x.id === Number(id)); if (r) r.active = !r.active; break; }
-    case 'delroute': askConfirm('Delete this route? Its convoy becomes idle and its cargo returns home.', 'Delete', () => deleteRoute(s, Number(id))); return;
+    case 'delroute': askConfirm('Delete this route? Its convoy becomes idle and its cargo returns home.', 'Delete route', () => deleteRoute(s, Number(id))); return;
     case 'refill': { const r = s.routes.find(x => x.id === Number(id))!; res(reassignConvoy(s, r, r.n), 'Convoy reassigned.'); break; }
-    case 'selconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { sel = { kind: 'unit', id: r.convoy }; tab = 'select'; gotoUnit(r.convoy); } break; }
-    case 'envoy': res(sendEnvoy(s, id)); break;
+    case 'selconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { screen = null; selectUnit(r.convoy); return; } break; }
+    case 'envoy': res(sendEnvoy(s, id), 'Envoy dispatched.'); break;
     case 'accord': res(signAccord(s, id)); break;
-    case 'war': askConfirm('Declare war? Their forces will attack our units and settlements.', 'Declare war', () => declareWar(s, id)); return;
+    case 'war': askConfirm(`Declare war on the ${FACTION_MAP[id].name}? Their forces will attack our units and settlements.`, 'Declare war', () => declareWar(s, id)); return;
     case 'save': save(); break;
-    case 'load': { const g = load(); if (g) { s = g; sel = null; setView({ kind: 'surface', id: hqOf(s).orbital ? 'sol:terra' : hqOf(s).body }); toast('Loaded.'); } else toast('No saved game.', false); return; }
-    case 'newgame': askConfirm('Start a new game? Progress since your last save will be lost.', 'New game', () => { s = newGame(); sel = null; setView({ kind: 'surface', id: 'sol:terra' }); }); return;
-    case 'help': $('help').classList.add('open'); break;
+    case 'load': { const g = load(); if (g) { s = g; sel = null; cityId = null; logCursor = s.log.length; popups.length = 0; setView({ kind: 'surface', id: hqOf(s).orbital ? 'sol:terra' : hqOf(s).body }); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
+    case 'newgame': askConfirm('Start a new game? Progress since your last save will be lost.', 'New game', () => { s = newGame(); sel = null; cityId = null; logCursor = 0; popups.length = 0; setView({ kind: 'surface', id: 'sol:terra' }); }); return;
+    case 'help': screen = 'help'; break;
+    case 'prompt': { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); break; }
+    case 'endturn': doEndTurn(); return;
+    case 'mode': { const [k, v] = arg.split('|'); setView(k === 'galaxy' ? { kind: 'galaxy', id: '' } : { kind: k as any, id: v }); return; }
+    case 'home': { const hq = hqOf(s); if (hq.orbital) setView({ kind: 'orbit', id: hq.body }); else { setView({ kind: 'surface', id: hq.body }); engine.focusHex(hq.body, hq); } return; }
+    case 'lens': engine.setLens(id as any); break;
+    case 'vieworbit': setView({ kind: 'orbit', id: arg }); return;
+    case 'viewsurf': setView({ kind: 'surface', id: arg }); return;
+    case 'viewsys': setView({ kind: 'system', id: arg }); return;
+    case 'popok': popups.shift(); popupShown = null; break;
+    case 'popdiplo': popups.shift(); popupShown = null; screen = 'diplomacy'; break;
   }
   refresh();
 });
-$('help').addEventListener('click', e => { if ((e.target as HTMLElement).matches('[data-close], .overlay')) $('help').classList.remove('open'); });
-
-function gotoUnit(id: number) {
-  const u = unitById(s, id); if (!u) return;
-  const U = uni(s), l = u.loc;
-  if (l.k === 'surf') { if (engine.view.kind !== 'surface' || engine.view.id !== l.body) setView({ kind: 'surface', id: l.body }); engine.focusHex(l.body, l); }
-  else if (l.k === 'orbit') { if (engine.view.kind !== 'orbit' || engine.view.id !== l.body) setView({ kind: 'orbit', id: l.body }); }
-  else if (l.k === 'transit') setView({ kind: 'system', id: l.system });
-  else setView({ kind: 'galaxy', id: '' });
-  void U;
-}
+$('minimap').addEventListener('click', e => { const r = (e.target as HTMLElement).getBoundingClientRect(); engine.minimapClick((e.clientX - r.left) * (568 / r.width), (e.clientY - r.top) * (300 / r.height)); });
 
 function doEndTurn() {
-  if (engine.busy || s.victory || s.defeat) return;
+  if (engine.busy || s.victory || s.defeat || popups.length) return;
   placing = null; landing = null;
   endTurn(s);
   if (s.turn % 5 === 0) save(true);
@@ -272,42 +335,72 @@ function doEndTurn() {
 
 window.addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input, select, textarea')) return;
-  if (e.key === 'Enter') doEndTurn();
-  if (e.key === 'Escape') { placing = null; landing = null; sel = null; dialog.close(); $('help').classList.remove('open'); refresh(); }
-  if (e.key === ' ' && engine.busy) { engine.skipAnimations(); e.preventDefault(); }
+  const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
+  const k = e.key.toLowerCase();
+  if (e.key === 'Enter') {
+    if (popups.length) { popups.shift(); popupShown = null; }
+    else if (e.shiftKey) doEndTurn();
+    else { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); }
+  } else if (e.key === 'Escape') { if (popups.length) { popups.shift(); popupShown = null; } else if (screen) screen = null; else if (placing || landing != null) { placing = null; landing = null; } else if (cityId != null) cityId = null; else sel = null; dialog.close(); }
+  else if (e.key === ' ' && engine.busy) { engine.skipAnimations(); e.preventDefault(); }
+  else if (k === 't') screen = screen === 'tech' ? null : 'tech';
+  else if (k === 'l') { if (u && UNIT_MAP[u.type].role === 'colony' && u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; } else screen = screen === 'logistics' ? null : 'logistics'; }
+  else if (k === 'p') screen = screen === 'diplomacy' ? null : 'diplomacy';
+  else if (k === 'o') screen = screen === 'objectives' ? null : 'objectives';
+  else if (k === 'h' && u?.owner === 'player') { u.fortified = !u.fortified; if (u.fortified) { nextUnit(); return; } }
+  else if (k === 'k' && u?.owner === 'player') { u.mp = 0; nextUnit(); return; }
+  else if (k === 'f' && u?.owner === 'player' && u.loc.k === 'surf' && UNIT_MAP[u.type].role === 'colony') { const err = foundSettlement(s, u, u.loc.body, u.loc.c, u.loc.r, nextName()); if (err) toast(err, false); else return openCity(s.settlements[s.settlements.length - 1].id); }
+  else if (k === 'n') { nextUnit(); return; }
+  else if (k >= '1' && k <= '4') { const btns = $('modes').querySelectorAll('button'); (btns[Number(k) - 1] as HTMLButtonElement)?.click(); return; }
+  else return;
+  refresh();
 });
 
-// ------------------------------------------------------------ refresh loop
-let last = { top: '', tabs: '', panel: '', crumbs: '', mode: '' };
+// ------------------------------------------------------------ render
+const cache: Record<string, string> = {};
+function put(id: string, html: string) { if (cache[id] !== html) { $(id).innerHTML = html; cache[id] = html; } }
 function refresh() {
   engine.sync(s);
   updateOverlays();
-  const top = topBar(s, engine.busy);
-  if (top !== last.top) { $('top').innerHTML = top; last.top = top; }
-  const TABS: [Tab, string][] = [['select', 'Selected'], ['overview', 'Overview'], ['research', 'Research'], ['logistics', 'Logistics'], ['factions', 'Xenos'], ['log', 'Log']];
-  const tabs = TABS.map(([t, l]) => `<button data-act="tab" data-id="${t}" class="${tab === t ? 'on' : ''}">${l}</button>`).join('');
-  if (tabs !== last.tabs) { $('tabs').innerHTML = tabs; last.tabs = tabs; }
-  const cr = crumbs();
-  if (cr !== last.crumbs) { $('crumbs').innerHTML = cr; last.crumbs = cr; }
-  const mode = placing ? `Placing ${BUILDING_MAP[placing.b].name}: click a green hex · Esc to cancel` : landing != null ? 'Choose a landing site: click a green hex · Esc to cancel' : '';
-  if (mode !== last.mode) { $('modebar').textContent = mode; $('modebar').style.display = mode ? 'block' : 'none'; last.mode = mode; }
-  const p = $('panel');
-  const a = document.activeElement;
-  if (a && p.contains(a) && (a.tagName === 'INPUT' || a.tagName === 'SELECT')) return;
-  const html = panel(s, tab, sel, placing);
-  if (html !== last.panel) { const sc = p.scrollTop; p.innerHTML = html; p.scrollTop = sc; last.panel = html; }
+  scanLog();
+  put('topbar', topBar(s));
+  put('strip', strip(s, screen));
+  put('tracker', tracker(s));
+  put('objective', objectiveCard(s));
+  const city = cityId != null ? settlementById(s, cityId) : undefined;
+  if (cityId != null && !city) cityId = null;
+  $('city').classList.toggle('show', !!city);
+  $('outliner').style.display = city ? 'none' : '';
+  if (city) put('city', cityDrawer(s, city, cityTab)); else put('outliner', outliner(s, sel, collapsed));
+  const sp = selectionPanel(s, sel);
+  $('selpanel').classList.toggle('show', !!sp);
+  put('selpanel', sp);
+  put('modes', modesHtml());
+  put('lenses', lensesHtml());
+  put('endturn', endTurnCluster(endTurnPrompt(s, engine.busy, idleUnits()), engine.busy));
+  const mode = placing ? `Placing ${BUILDING_MAP[placing.b].name}: click a green hex inside the footprint · Esc cancels` : landing != null ? 'Choose a landing site: click a green hex · Esc cancels' : '';
+  $('modebar').textContent = mode; $('modebar').style.display = mode ? 'block' : 'none';
+  $('screen').classList.toggle('show', !!screen);
+  if (screen) { const sc = ($('scrframe').querySelector('.scr-body') as HTMLElement | null)?.scrollTop ?? 0; put('scrframe', screenHtml(s, screen)); const b = $('scrframe').querySelector('.scr-body') as HTMLElement | null; if (b) b.scrollTop = sc; }
+  else cache.scrframe = '';
+  showPopup();
 }
+engine.onPhase = o => {
+  const el = $('phase');
+  if (!o || o === 'upkeep' || o === 'player') { el.style.display = 'none'; refresh(); return; }
+  el.textContent = `${OWNER_NAME(s, o)} ${o === 'raiders' || o === 'wild' ? 'are' : 'is'} moving`;
+  el.style.display = 'block';
+};
 
-function loop() {
+let lastMini = 0;
+function loop(t: number) {
   engine.frame();
+  if (t - lastMini > 400) { engine.drawMinimap($('minimap') as HTMLCanvasElement); lastMini = t; }
   requestAnimationFrame(loop);
 }
-setView({ kind: 'surface', id: 'sol:terra' });
-setInterval(() => refresh(), 400);
-loop();
-let seen = false;
-try { seen = !!localStorage.getItem('he-seen-help'); localStorage.setItem('he-seen-help', '1'); } catch { /* storage unavailable */ }
-if (!seen) $('help').classList.add('open');
+setView({ kind: 'surface', id: hqOf(s).orbital ? 'sol:terra' : hqOf(s).body });
+setInterval(refresh, 500);
+requestAnimationFrame(loop);
 (window as any).game = {
   get state() { return s; }, engine, endTurn: () => doEndTurn(), refresh,
   hexScreen(body: string, c: number, r: number) {
@@ -316,4 +409,4 @@ if (!seen) $('help').classList.add('open');
     return { x: rect.left + (v.x * 0.5 + 0.5) * rect.width, y: rect.top + (-v.y * 0.5 + 0.5) * rect.height };
   },
 };
-void getSurface; void canPlace; void phaseOwner;
+void catIcon;

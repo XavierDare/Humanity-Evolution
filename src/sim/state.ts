@@ -28,6 +28,7 @@ export interface Unit {
   home?: Hex;          // AI leash point (camp, nest, capital)
   dest?: Hex;          // multi-turn surface move order
   surveyed?: string;   // body surveyed last turn
+  fortified?: boolean; // player sentry: don't ask for orders
   name?: string;
 }
 

@@ -103,6 +103,7 @@ export function moveUnitTo(s: GameState, u: Unit, target: Hex): string | null {
   if (u.mp <= 0) return 'No movement left';
   const path = pathTo(s, u, target);
   if (!path) return 'No path';
+  u.fortified = false;
   const walked = walk(s, u, path);
   const at = walked[walked.length - 1];
   u.dest = at && (at.c !== target.c || at.r !== target.r) ? target : undefined;
