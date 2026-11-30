@@ -100,3 +100,15 @@ p { margin: 4px 0; }
 .toast.err { background: #3a1414; border-color: var(--bad); }
 @keyframes fade { 0%, 80% { opacity: 1; } 100% { opacity: 0; } }
 ::-webkit-scrollbar { width: 8px; } ::-webkit-scrollbar-thumb { background: #22384d; border-radius: 4px; }
+
+.small-dialog { width: min(420px, 92vw); }
+@media (max-width: 900px) {
+  html, body { overflow: auto; }
+  #topbar { height: auto; flex-wrap: wrap; padding: 6px 12px; gap: 8px; white-space: normal; }
+  #main { position: static; flex-direction: column; }
+  #mapwrap { height: 55vh; flex: none; }
+  #side { width: 100%; border-left: none; border-top: 1px solid var(--line); }
+  #panel { overflow: visible; }
+  #ticker { position: static; height: auto; }
+  .buildmenu, .techs, .grid4 { grid-template-columns: 1fr 1fr; }
+}

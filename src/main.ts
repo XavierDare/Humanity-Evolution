@@ -52,6 +52,7 @@ document.body.innerHTML = `
   <div id="ticker"></div>
   <div id="modal"></div>
   <div id="help" class="overlay"><div class="dialog">${HELP_HTML}<div class="row end"><button data-close>Close</button></div></div></div>
+  <div id="confirm" class="overlay"></div>
   <div id="toasts"></div>
   <input type="file" id="loadfile" accept=".json" style="display:none">
 `;
@@ -66,6 +67,22 @@ map.selected = ui.selected;
 function setView(v: string) {
   ui.view = v; map.view = v; map.hover = null;
   refresh(true);
+}
+
+/** In-game confirmation dialog (native confirm() is unavailable in some embeds). */
+function askConfirm(text: string, okLabel: string, onOk: () => void) {
+  const el = $('confirm');
+  el.innerHTML = `<div class="dialog small-dialog"><p></p><div class="row end"><button data-c="no">Cancel</button><button data-c="yes" class="primary"></button></div></div>`;
+  el.querySelector('p')!.textContent = text;
+  el.querySelector('[data-c="yes"]')!.textContent = okLabel;
+  el.classList.add('open');
+  el.onclick = e => {
+    const c = (e.target as HTMLElement).closest('[data-c]') as HTMLElement | null;
+    if (!c && e.target !== el) return;
+    el.classList.remove('open');
+    if (c?.dataset.c === 'yes') onOk();
+    refresh(true);
+  };
 }
 
 function toast(msg: string, ok = true) {
@@ -126,7 +143,7 @@ document.addEventListener('click', e => {
     }
     case 'buildunit': { const err = canBuildUnit(s, id, arg); if (err) res(err); else enqueue(s, id, 'unit', arg); break; }
     case 'cancelq': cancelQueue(s, id, Number(arg)); break;
-    case 'demolish': if (confirm(`Demolish one ${BUILDING_MAP[arg].name}?`)) demolish(s, id, arg); break;
+    case 'demolish': askConfirm(`Demolish one ${BUILDING_MAP[arg].name}? You get 40% of its cost back.`, 'Demolish', () => demolish(s, id, arg)); break;
     case 'research': res(startResearch(s, id)); break;
     case 'queue': {
       const q = s.research.queue;
@@ -137,7 +154,7 @@ document.addEventListener('click', e => {
     case 'newroute': dialog.open(arg ? (SITE_MAP[arg].faction || !s.sites[arg].owned ? { to: arg } : { from: arg }) : {}); break;
     case 'editroute': { const r = s.routes.find(x => x.id === Number(id)); if (r) dialog.open({ edit: r }); break; }
     case 'toggleroute': { const r = s.routes.find(x => x.id === Number(id)); if (r) r.active = !r.active; break; }
-    case 'delroute': if (confirm('Delete this route? Cargo in transit returns to origin.')) deleteRoute(s, Number(id)); break;
+    case 'delroute': askConfirm('Delete this route? Cargo in transit returns to its origin.', 'Delete route', () => deleteRoute(s, Number(id))); break;
     case 'patrol': {
       const [unit, d] = arg.split(':'); const delta = Number(d);
       if (!canPatrol(id, unit)) break;
@@ -148,11 +165,11 @@ document.addEventListener('click', e => {
     }
     case 'envoy': res(sendEnvoy(s, id)); void envoyCost; break;
     case 'accord': res(signAccord(s, id)); break;
-    case 'invade': if (confirm('Launch the invasion? Other civilizations will remember this.')) res(invade(s, id)); break;
+    case 'invade': askConfirm('Launch the invasion? Other civilizations will remember this, and a failed attack costs ships.', 'Invade', () => res(invade(s, id))); break;
     case 'survey': res(survey(s, id)); break;
     case 'save': save(); break;
     case 'load': ($('loadfile') as HTMLInputElement).click(); break;
-    case 'newgame': if (confirm('Start a new game? Unsaved progress will be lost.')) { s = freshGame(); setView('terra'); ui.selected = { type: 'site', id: 'cheyenne' }; map.selected = ui.selected; } break;
+    case 'newgame': askConfirm('Start a new game? Progress since your last save will be lost.', 'New game', () => { s = freshGame(); setView('terra'); ui.selected = { type: 'site', id: 'cheyenne' }; map.selected = ui.selected; }); break;
     case 'help': $('help').classList.add('open'); break;
   }
   refresh(true);
@@ -187,7 +204,7 @@ document.addEventListener('keydown', e => {
   if ((e.target as HTMLElement).matches('input, select, textarea')) return;
   if (e.key === ' ') { speed = speed ? 0 : 1; e.preventDefault(); }
   if (e.key >= '1' && e.key <= '4') speed = Number(e.key);
-  if (e.key === 'Escape') { dialog.close(); $('help').classList.remove('open'); }
+  if (e.key === 'Escape') { dialog.close(); $('help').classList.remove('open'); $('confirm').classList.remove('open'); }
   if (e.key === 'Tab') {
     e.preventDefault();
     const order = ['terra', 'sol', 'galaxy'].filter(v => v === 'terra' || (v === 'sol' && (s.research.done.includes('p_thrusters') || s.projects.length)) || (v === 'galaxy' && s.research.done.includes('p_ftl')));
