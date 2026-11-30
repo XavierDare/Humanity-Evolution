@@ -5,7 +5,7 @@ import {
   getMods, hasTech, log, uni, type GameState, type Settlement,
 } from './state';
 import { hasFacility } from './economy';
-import { unitVisible } from './fog';
+import { refreshExplored, unitVisible } from './fog';
 
 export function acquireTech(s: GameState, techId: string, how: string) {
   if (hasTech(s, techId)) return;
@@ -89,6 +89,7 @@ export function captureCapital(s: GameState, st: Settlement) {
     s.factions[o.id].relation -= o.temperament === 'aggressive' ? 5 : o.temperament === 'peaceful' ? 30 : 18;
   }
   if (fid === 'vharr') s.victory = 'liberation';
+  refreshExplored(s);
 }
 
 export function tickDiplomacy(s: GameState) {

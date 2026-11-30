@@ -1,79 +1,81 @@
-# Terra Ascendant
+# Humanity Evolution
 
-A post-apocalyptic space strategy game about **logistics**. The Vharr burned Terra. From a mountain bunker,
-rebuild, reverse-engineer alien wreckage, climb to orbit, spread across Sol, fold space, and deal with the
-fifteen civilizations beyond, by study, trade, diplomacy or conquest.
+A turn-based 3D space strategy game. The Vharr burned Terra. From a mountain bunker, scout a ruined
+planet, reverse-engineer alien wrecks, climb to orbit, settle the Sol system, fold space and deal with
+the fifteen civilizations beyond, by study, trade, diplomacy or conquest. Every resource has to be
+physically hauled, and convoys can be ambushed.
 
-Built with TypeScript + Vite (no engine runtime needed) and packaged for desktop with Electron.
+Built with TypeScript, Three.js and Vite; packaged for desktop with Electron.
 
 ## Play
 
 ```bash
 npm install
-npm run dev          # play in the browser at http://localhost:5173
-npm run desktop      # play in a desktop window (Electron)
+npm run dev          # browser: http://localhost:5173
+npm run desktop      # desktop window (Electron)
+npm run dist:win     # Windows zip with Humanity Evolution.exe → release/
+npm run dist:linux   # Linux AppImage → release/
+npm test             # headless mechanics + stability tests
 ```
 
-Build a Windows release (zip with `Terra Ascendant.exe`) or a Linux AppImage:
+## How it plays
 
-```bash
-npm run dist:win
-npm run dist:linux
-```
+**Turns.** You give orders, press **End Turn** (Enter), and then every xeno faction takes its turn,
+followed by scavenger raiders and wildlife. The world then updates: production, construction,
+research, convoys, and ships in flight. AI moves you can see are animated, and Space skips the playback.
 
-Output goes to `release/`. Building the Windows zip works from Linux; a signed installer would need Windows (or wine).
+**Four map scales, all 3D and procedurally generated from the game seed:**
+- **Galaxy:** 16 star systems joined by fold lanes. Uncharted until a Fold Scout visits.
+- **Star system:** planets, moons, asteroid belts and the fold point, with ships in orbit and in transit.
+- **Planet orbit:** the world itself (textured from its real terrain), its moons, your orbital stations.
+- **Surface:** a hex map (up to 44×26) with terrain, elevation, forests, ruins, mountains and resource
+  deposits, where cities and outposts are built and units fight. Small citizens and carts walk between buildings.
 
-## The game, era by era
+**Fog of war.** Terra is mostly unknown after the apocalypse. Recon teams and rovers reveal terrain,
+Survey Probes map whole worlds from orbit, and Fold Scouts chart new stars and make first contact.
 
-1. **Survival (Terra).** Keep Cheyenne Deep fed, watered and powered. Found outposts across the wasteland: ruins
-   to scavenge, iron to mine, ice to melt, and alien crash sites full of salvage guarded by derelict drones.
-2. **Reverse-engineering.** Ship alien salvage home and research it: Xeno-Material Analysis → Drive Core
-   Reverse-Engineering → **Sub-Light Thrusters**; Captured Power Cells → **Pulse Lasers**, Fusion, Deflectors.
-3. **Orbit.** Build a Launch Complex and Orbital Lifters, then construct **Haven Station** in stages
-   (Core → Habitat Ring → **Orbital Tether** to the Salt Flats → Drydock). It can become your new HQ.
-4. **Sol.** Colonize Luna, Mars, Mercury, the Belt, Europa, Jupiter and Titan; Bulk Freighters and Shipyards.
-5. **The Fold.** Fold-Space Theory + exotic matter → **Fold Drive**. Fifteen star systems, each home to a unique
-   xeno faction (7 star-faring, 8 pre-FTL), each holding a unique technology.
+**Units by domain:**
+| Domain | Units |
+|---|---|
+| Infantry | Marine Squad, Recon Team, Exo-Troopers |
+| Land vehicles | Scout Rover, Armored Hauler, Settler Convoy, Gun-Truck, Railgun Tank |
+| Water | Patrol Boat, Cargo Barge, Hover APC (amphibious) |
+| Sub-light craft (in-system) | Survey Probe, Orbital Lifter, Colony Lander, Mass-Driver Corvette, Bulk Freighter, Torch Gunship |
+| FTL craft | Fold Scout, Fold Freighter, Fold Colony Ship, Fold Frigate, Dreadnought |
 
-### Logistics is the core mechanic
+Hostiles include Scavenger Bands (they hunt convoys from raider camps), Ash Stalkers and xeno beasts
+(from nests), derelict Vharr Sentinel Drones guarding crash sites, Leviathans at sea, xeno armies and
+starships, and Vharr raid fleets that fold into Sol once you reach orbit.
 
-- Every site has its **own stockpile, power grid and workforce**. Construction pays from the local stockpile.
-- **Routes** run looping convoys with a manifest: *"keep the destination stocked to N, never take the origin below R"*,
-  plus a return manifest. Colonists are cargo too.
-- Routes are **level-specific**: Haulers on the ground, Lifters surface↔orbit (need a Launch Complex), Bulk Freighters
-  inside Sol, Fold Freighters between stars. You build transfer hubs to link levels.
-- Every route uses a **dock** at both ends (Supply Depot, Distribution Center).
-- Each leg crosses a **region with a threat level**. Convoys get ambushed: cargo stolen, ships destroyed. Successful raids
-  embolden raiders (threat rises). Protect convoys with **escorts** and suppress regions with **patrols**.
-- A dedicated **Logistics research branch**: Convoy Doctrine, Black-Box Tracking, Distribution Centers, Containerization,
-  Sensor Nets, Orbital Tether, Bulk Freight, Logistics AI, Fold Freight Networks, Compressed Storage.
+**Settlements.** Each has its own stockpile, power grid and workforce. Buildings are placed on hexes
+inside its footprint, which grows with population. Mines, salvage yards, derricks and extractors need the
+matching deposit under them, and naval docks need a coast. Launch Complexes let you found **orbital
+stations** above a world, which then grow with modules (Habitat Ring, Orbital Shipyard, Fold Drive Yard,
+Orbital Tether).
 
-### Weapons
+**Logistics.** Routes run real convoy units that drive, sail or fly the map on a loop, following a
+manifest ("keep the destination stocked to N, never take the origin below R"). The route type depends
+on the two ends: ground, sea, lift (surface↔station), tether (instant, unraidable), in-system space, or
+interstellar. Raiders, beasts and hostile fleets attack convoys and steal cargo, so assign escorts and
+clear the camps.
 
-Humans fight with **mass drivers** (Coilguns → Railguns → Tungsten Penetrators → Spinal Mounts). Alien-derived
-**energy weapons** (Pulse Lasers → Plasma Lances → Graviton Lances) excel against shielded raiders. Kinetics lose
-effectiveness against shields unless pierced.
+**Weapons.** Human units fight with kinetic mass drivers that improve along the Mass Driver research
+line. Energy weapons come from reverse-engineered alien tech and are better against shielded enemies.
 
-### Xeno factions
+**Xenos.** Fifteen factions (7 star-faring, 8 pre-FTL), each with a unique technology. You can learn it
+by **Study** (an Observation Post near their capital), **Trade** (route the goods they want to their
+capital), **Diplomacy** (envoys, then an Accord at 60 relations) or **Conquest** (besiege their capital).
 
-Learn each faction's technology by **Study** (Observation Post on a colony in their system), **Trade** (route the goods
-they want to their homeworld for credits, relations and knowledge), **Diplomacy** (envoys → Accord/Uplift Pact at 60
-relations) or **Occupation** (station a fleet in their system and invade; other civilizations will remember).
-
-### Victory
-
-- **Liberation**: occupy the Vharr Throne.
-- **Concord**: sign Accords with five star-faring powers.
-- **Terra Reborn**: complete the Terra Restoration megaproject (needs Myrrh'ani Xeno-Botany).
+**Victory:** capture the Vharr Throne, sign Accords with 5 star-faring powers, or build 5 Atmospheric
+Terraformers on Terra.
 
 ## Code layout
 
 | Path | What |
 |---|---|
-| `src/data/` | Data tables: resources, buildings, units, techs, Terra/Sol/galaxy sites, regions, factions |
-| `src/sim/` | Pure simulation: economy, logistics & raids, combat, factions, megaprojects, objectives |
-| `src/ui/` | Canvas map renderer, side panels, route-planning dialog |
-| `electron/` | Desktop wrapper |
-| `tests/bot.ts` | Scripted playthrough that checks the whole progression is reachable (`npm test`) |
-
-The simulation has no DOM dependencies, so balance can be tested headlessly: `npx tsx tests/bot.ts`.
+| `src/world/` | Seeded RNG/noise, hex math and pathfinding, galaxy/system/planet/surface generation, terrain |
+| `src/data/` | Resources, buildings, units, tech tree, factions |
+| `src/sim/` | Turn engine, economy, units & combat, logistics, AI, diplomacy, fog of war (no DOM; testable headless) |
+| `src/render/` | Three.js engine: four views, procedural low-poly models, planet textures, animation playback |
+| `src/ui/` | Side panels, route dialog |
+| `tests/` | `mechanics.ts` checks every major system end to end; `sim-check.ts` runs a long stability test |

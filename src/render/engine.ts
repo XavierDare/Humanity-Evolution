@@ -363,8 +363,8 @@ export class Engine {
       if (!exp) continue;
       const y = top;
       if (t.t === 'forest' || t.t === 'jungle') for (let k = 0; k < 4; k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
-      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x, y, p.z), 0.9 + r() * 0.5]);
-      if (t.t === 'hills') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z), 0.35]);
+      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.3, y, p.z + (r() - 0.5) * 0.3), 0.55 + r() * 0.3]);
+      if (t.t === 'hills') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z), 0.25]);
       if (t.t === 'ruins') for (let k = 0; k < 3; k++) ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
       if (t.f && !s.cleared.includes(`${bodyId}:${c}:${rr}`) && !s.settlements.some(st => st.body === bodyId && st.buildings.some(bl => bl.c === c && bl.r === rr))) {
         const fm = this.featureModel(t.f);
@@ -383,8 +383,8 @@ export class Engine {
     };
     const tg = new THREE.ConeGeometry(0.16, 0.5, 6); tg.translate(0, 0.25, 0);
     inst(tg, mat(U.bodies[bodyId].kind === 'jungle' || U.bodies[bodyId].kind === 'ocean' ? '#2f8a6a' : '#2f5a32'), trees, () => new THREE.Vector3(1, 0.8 + Math.random() * 0.6, 1));
-    const pg = new THREE.ConeGeometry(0.7, 1, 5); pg.translate(0, 0.5, 0);
-    inst(pg, mat('#8c8a88'), peaks.map(p => p[0]), i => new THREE.Vector3(peaks[i][1], peaks[i][1], peaks[i][1]));
+    const pg = new THREE.ConeGeometry(0.75, 1, 5); pg.translate(0, 0.5, 0);
+    inst(pg, mat(U.bodies[bodyId].kind === 'ice' ? '#e8f0f4' : '#8c8a88'), peaks.map(p => p[0]), i => new THREE.Vector3(peaks[i][1], peaks[i][1] * 0.9, peaks[i][1]));
     const rg = new THREE.BoxGeometry(0.22, 0.4, 0.22); rg.translate(0, 0.2, 0);
     inst(rg, mat('#5e5a58'), ruins, () => new THREE.Vector3(1, 0.5 + Math.random() * 1.6, 1));
     this.root.add(this.decorations);
@@ -465,11 +465,11 @@ export class Engine {
     if (spots.length < 2) return;
     const n = Math.min(24, Math.round(st.pop * 0.8) + 2);
     const r = mulberry(st.id * 7919);
-    const bodyGeo = new THREE.CapsuleGeometry(0.035, 0.07, 2, 4);
+    const bodyGeo = new THREE.CapsuleGeometry(0.055, 0.11, 2, 5);
     const cols = ['#d0c8b8', '#a0b8c8', '#c8a890', '#90a8a0'];
     for (let i = 0; i < n; i++) {
       const cart = i % 6 === 5;
-      const m = cart ? new THREE.Mesh(new THREE.BoxGeometry(0.14, 0.07, 0.08), mat('#d4ac0d')) : new THREE.Mesh(bodyGeo, mat(cols[i % 4]));
+      const m = cart ? new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.12), mat('#d4ac0d')) : new THREE.Mesh(bodyGeo, mat(cols[i % 4]));
       m.castShadow = false;
       m.userData.walk = { a: Math.floor(r() * spots.length), b: Math.floor(r() * spots.length), t: r(), speed: (cart ? 0.25 : 0.12) * (0.7 + r() * 0.6), spots, off: new THREE.Vector3((r() - 0.5) * 0.5, 0, (r() - 0.5) * 0.5) };
       this.ambient.add(m);

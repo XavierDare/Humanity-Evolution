@@ -9,7 +9,7 @@ import {
   type GameState, type Owner, type Settlement,
 } from './state';
 import { spawnUnit, moveCost } from './units';
-import { isExplored } from './fog';
+import { isExplored, refreshExplored } from './fog';
 
 const RES_MULT: Partial<Record<Res, keyof Mods>> = {
   food: 'foodMult', water: 'waterMult', ore: 'oreMult', alloys: 'alloyMult', rare: 'rareMult',
@@ -26,7 +26,23 @@ export function newSettlement(s: GameState, owner: Owner, body: string, c: numbe
     integrity: 100, founded: s.turn, stats: emptyStats(),
   };
   s.settlements.push(st);
+  recalcStatic(s, st);
   return st;
+}
+
+/** Capacity stats (housing, storage, docks, defense) available immediately, before the next turn's production run. */
+export function recalcStatic(s: GameState, st: Settlement) {
+  const m = getMods(s);
+  const isPlayer = st.owner === 'player';
+  let housing = 0, storage = 0, docks = 0, defense = 0;
+  for (const b of st.buildings) {
+    if (b.left) continue;
+    const d = BUILDING_MAP[b.type];
+    housing += d.housing ?? 0; storage += d.storage ?? 0; docks += d.docks ?? 0; defense += d.defense ?? 0;
+  }
+  st.stats.housing = housing * (isPlayer ? m.housingMult : 1);
+  st.stats.storage = Math.max(100, storage * (isPlayer ? m.storageMult : 1));
+  st.stats.docks = docks; st.stats.defense = defense;
 }
 
 export function footprint(s: GameState, st: Settlement): Hex[] {
@@ -275,6 +291,7 @@ export function foundStation(s: GameState, st: Settlement, name: string): string
   const o = newSettlement(s, 'player', st.body, -1, -1, name, true);
   o.pop = 1; st.pop = Math.max(1, st.pop - 1);
   o.stock = { food: 30, water: 30 };
+  refreshExplored(s);
   log(s, `★ ${name} is in orbit above ${uni(s).bodies[st.body].name}! Ship colonists and supplies up with Lifters.`, 'story');
   return null;
 }

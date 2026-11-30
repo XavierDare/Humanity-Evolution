@@ -158,6 +158,7 @@ function upkeep(s: GameState) {
     else u.surveyed = b.id;
   }
   for (const u of s.units) if (u.owner === 'player' && (u.loc.k === 'orbit' || u.loc.k === 'transit')) { const sys = uni(s).bodies[u.loc.k === 'orbit' ? u.loc.body : u.loc.to].system; if (!s.exploredSystems.includes(sys)) discoverSystem(s, sys); }
+  if (hasTech(s, 'p_ftl')) for (const sys of s.exploredSystems) for (const n of uni(s).systems[sys].lanes) if (!s.knownSystems.includes(n)) s.knownSystems.push(n);
   tickDiplomacy(s);
   checkContacts(s);
   const pop = s.settlements.filter(x => x.owner === 'player').reduce((a, x) => a + x.pop, 0);
