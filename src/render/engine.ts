@@ -743,7 +743,7 @@ export class Engine {
         f.classList.toggle('sel', this.selectedUnit === u.id);
       }
     }
-    for (const [id, uv] of this.unitVis) if (!seen.has(id) && uv.dying === undefined) uv.dying = 0;
+    for (const [id, uv] of this.unitVis) if (!seen.has(id) && uv.dying === undefined && !this.pendingDeath.has(id)) uv.dying = 0;
     for (const [id, f] of this.flags) if (!seen.has(id)) { f.remove(); this.flags.delete(id); }
     if (this.lens === 'logistics') this.drawRouteLens();
     this.pickables = this.pickables.filter(p => !p.userData.isUnit);
@@ -765,13 +765,30 @@ export class Engine {
         if (uv) uv.segs.push({ phase, pts });
         else this.pendingSegs.push({ unit: e.unit, seg: { phase, pts } });
       }
-      if (e.k === 'battle' || e.k === 'shot') this.fxQueue.push({ phase, e });
+      if (e.k === 'battle' || e.k === 'shot') {
+        this.fxQueue.push({ phase, e });
+        for (const id of e.k === 'battle' ? e.killed : e.killed ? [e.target] : []) this.pendingDeath.add(id);
+      }
     }
     this.maxPhase = phase;
     if (EVENTS.length < this.eventCursor) this.eventCursor = EVENTS.length;
   }
   private pendingSegs: { unit: number; seg: Seg }[] = [];
   private fxQueue: { phase: number; e: Extract<SimEvent, { k: 'battle' | 'shot' }> }[] = [];
+  private phaseFxAt = -1;
+  /** Units the simulation already removed but whose death has not been shown yet. */
+  private pendingDeath = new Set<number>();
+  private spawnFx(e: Extract<SimEvent, { k: 'battle' | 'shot' }>) {
+    this.spawnBattleFx(e);
+    setTimeout(() => this.releaseDeaths(e), e.k === 'shot' && e.heavy ? 1100 : 750);
+  }
+  private releaseDeaths(e: Extract<SimEvent, { k: 'battle' | 'shot' }>) {
+    for (const id of e.k === 'battle' ? e.killed : e.killed ? [e.target] : []) {
+      this.pendingDeath.delete(id);
+      const uv = this.unitVis.get(id);
+      if (uv && uv.dying === undefined && !this.s.units.some(u => u.id === id)) uv.dying = 0;
+    }
+  }
   private anims: Anim[] = [];
 
   /** Is the engine still playing back AI turns? */
@@ -779,7 +796,8 @@ export class Engine {
 
   skipAnimations() {
     for (const uv of this.unitVis.values()) uv.segs = [];
-    this.fxQueue = []; this.phase = this.maxPhase; this.onPhase(null);
+    this.fxQueue = []; this.pendingDeath.clear(); this.phase = this.maxPhase; this.onPhase(null);
+    for (const [id, uv] of this.unitVis) if (uv.dying === undefined && !this.s.units.some(u => u.id === id)) uv.dying = 0;
   }
 
   /** Time of the last fight seen on screen (drives combat music). */
@@ -866,8 +884,8 @@ export class Engine {
       const auv = this.unitVis.get(e.attacker);
       const A = auv ? auv.obj.position.clone() : D.clone().add(new THREE.Vector3(0.8, 0, 0));
       const atk = this.s.units.find(u => u.id === e.attacker);
-      const ad = atk ? UNIT_MAP[atk.type] : null;
-      const melee = !!atk && (atk.owner === 'wild' && atk.type !== 'drone');
+      const ad = e.attType ? UNIT_MAP[e.attType] : atk ? UNIT_MAP[atk.type] : null;
+      const melee = !!ad && ad.model === 'beast' || ad?.model === 'leviathan';
       const energy = !!ad && ad.nrg > ad.atk;
       const dir = D.clone().sub(A).setY(0);
       if (auv) { auv.lunge = { dir: dir.clone().normalize(), t: 0, dist: melee ? Math.min(0.75, dir.length() * 0.6) : 0.18 }; auv.yaw = Math.atan2(-dir.z, dir.x); }
@@ -891,8 +909,17 @@ export class Engine {
             () => { hit(); this.sfx(last && e.killed.length ? 'explosion' : 'impact', D, last && e.killed.length ? 0.9 : 0.6, 0.03); this.burst(D.clone().add(up).add(jitter), energy ? '#6fd8ff' : '#ff9a40', last && e.killed.length ? 1.6 : 0.6, last && e.killed.length ? 10 : 2); });
         }
       }
-      setTimeout(() => this.damageLabel(D, e.killed.includes(e.defender ?? -1) || (e.defender == null && e.killed.length === 0 && false) ? 'DESTROYED' : `-${e.dmgD}`, e.killed.includes(e.defender ?? -1) ? 'kill' : ''), 250);
-      if (e.dmgA > 0 && auv) setTimeout(() => { auv.shake = 0.25; this.damageLabel(A, `-${e.dmgA}`, 'back'); }, 420);
+      setTimeout(() => this.damageLabel(D, killedDef ? 'DESTROYED' : `-${e.dmgD}`, killedDef ? 'kill' : ''), 250);
+      // the defender (unit or settlement garrison) fires back
+      if (e.dmgA > 0) {
+        const dd = e.defType ? UNIT_MAP[e.defType] : null;   // a destroyed defender still gets its shots off
+        const shoots = e.defender == null || (!!dd && dd.atk + dd.nrg > 0);
+        const attackerDies = e.killed.includes(e.attacker);
+        setTimeout(() => {
+          if (shoots) this.returnFire(D, A, e.defender, dd ? dd.nrg > dd.atk : false, e.defOwner === 'wild' && e.defType !== 'drone', attackerDies);
+          if (auv) setTimeout(() => { auv.shake = 0.3; this.damageLabel(A, attackerDies ? 'DESTROYED' : `-${e.dmgA}`, attackerDies ? 'kill' : 'back'); }, shoots ? 260 : 0);
+        }, melee ? 380 : 480);
+      }
       return;
     }
     let p: THREE.Vector3 | null = null;
@@ -914,6 +941,26 @@ export class Engine {
     this.labelsEl.appendChild(el);
     this.labels.push({ el, pos: p.clone().add(new THREE.Vector3(0, 0.6, 0)) });
     sp.userData.label = el;
+  }
+
+  /** Counter-attack from the defender's position back at the attacker. */
+  private returnFire(D: THREE.Vector3, A: THREE.Vector3, defenderId: number | null, energy: boolean, melee: boolean, kill: boolean) {
+    const up = new THREE.Vector3(0, 0.35, 0);
+    const duv = defenderId != null ? this.unitVis.get(defenderId) : undefined;
+    const dir = A.clone().sub(D).setY(0);
+    if (duv) { duv.yaw = Math.atan2(-dir.z, dir.x); duv.lunge = { dir: dir.clone().normalize(), t: 0, dist: melee ? 0.4 : 0.12 }; }
+    if (melee) { this.sfx('roar', D, 0.7); setTimeout(() => { this.sfx('melee', A); this.burst(A.clone().add(up), '#ff5040', 0.8); }, 180); return; }
+    const color = energy ? '#6fe8ff' : '#ffb347';
+    const muzzle = D.clone().add(up).addScaledVector(dir.clone().normalize(), 0.3);
+    for (let i = 0; i < 2; i++) {
+      const jitter = new THREE.Vector3((Math.random() - 0.5) * 0.25, Math.random() * 0.12, (Math.random() - 0.5) * 0.25);
+      setTimeout(() => { this.burst(muzzle, energy ? '#9fe8ff' : '#ffd080', 0.35); this.sfx(energy ? 'shot-energy' : defenderId == null ? 'turret' : 'shot-kinetic', D, 0.8, 0.03); }, i * 110);
+      this.bolt(D.clone().add(up), A.clone().add(up).add(jitter), color, i * 0.11, 0.025, () => {
+        const last = i === 1;
+        this.sfx(last && kill ? 'explosion' : 'impact', A, last && kill ? 0.9 : 0.6, 0.03);
+        this.burst(A.clone().add(up).add(jitter), color, last && kill ? 1.6 : 0.6, last && kill ? 10 : 2);
+      });
+    }
   }
 
   /** Turret, missile battery and xeno capital fire. */
@@ -1079,6 +1126,7 @@ export class Engine {
         h.rotation.x = Math.sin(ph * 4.5) * 0.05 * mv;
         h.scale.y = 1 + Math.sin(ph * 2) * 0.012 * (1 - mv);           // breathing at rest
       } else if (uv.cat === 'land') {
+        if (mv > 0.05) h.traverse(o => { if (o.userData.wheel) o.rotation.z -= dt * 14 * mv; });
         h.position.y = Math.abs(Math.sin(ph * 16)) * 0.012 * mv;
         h.rotation.z = -0.05 * mv + Math.sin(ph * 11) * 0.015 * mv;     // nose lifts under power, chassis judders
         h.rotation.x = Math.sin(ph * 7) * 0.02 * mv;
@@ -1145,19 +1193,28 @@ export class Engine {
       const active = [...this.unitVis.values()].some(uv => uv.dying === undefined && uv.segs.some(sg => sg.phase <= next));
       const fx = this.fxQueue.filter(f => f.phase <= next);
       if (!active && !fx.length && this.phaseTimer === 0) { this.phase = next; if (this.phase >= this.maxPhase) this.onPhase(null); continue; }
-      if (this.phaseTimer === 0) {
-        for (const f of fx) this.spawnBattleFx(f.e);
-        this.fxQueue = this.fxQueue.filter(f => f.phase > next);
-        const owner = this.phaseOwners[next];
-        if (active || fx.length) this.onPhase(owner);
+      if (this.phaseTimer === 0) { this.phaseFxAt = -1; if (active || fx.length) this.onPhase(this.phaseOwners[next]); }
+      // each attack fires once its attacker has finished moving into range, a beat apart so every exchange reads
+      const moving = (id: number) => { const uv = this.unitVis.get(id); return !!uv && uv.dying === undefined && uv.segs.some(sg => sg.phase <= next); };
+      const ready = fx.find(f => f.e.k !== 'battle' || !moving(f.e.attacker));
+      if (ready && (this.phaseFxAt < 0 || this.phaseTimer - this.phaseFxAt > 0.55)) {
+        this.fxQueue = this.fxQueue.filter(f => f !== ready);
+        this.spawnFx(ready.e);
+        this.phaseFxAt = this.phaseTimer;
       }
       this.phaseTimer += dt;
-      if ((!active && this.phaseTimer > (fx.length ? 1.1 : 0)) || this.phaseTimer > 16) { this.phase = next; this.phaseTimer = 0; if (this.phase >= this.maxPhase) this.onPhase(null); }
+      const pending = this.fxQueue.some(f => f.phase <= next);
+      const settled = this.phaseFxAt < 0 || this.phaseTimer - this.phaseFxAt > 1.4;
+      if ((!active && !pending && settled) || this.phaseTimer > 24) {
+        for (const f of this.fxQueue.filter(f => f.phase <= next)) this.releaseDeaths(f.e);
+        this.fxQueue = this.fxQueue.filter(f => f.phase > next);
+        this.phase = next; this.phaseTimer = 0; if (this.phase >= this.maxPhase) this.onPhase(null);
+      }
       break;
     }
     // the player's own attacks play immediately
     const now = this.fxQueue.filter(f => f.phase <= this.phase);
-    if (now.length) { for (const f of now) this.spawnBattleFx(f.e); this.fxQueue = this.fxQueue.filter(f => f.phase > this.phase); }
+    if (now.length) { for (const f of now) this.spawnFx(f.e); this.fxQueue = this.fxQueue.filter(f => f.phase > this.phase); }
     for (const [id, uv] of this.unitVis) {
       if (uv.dying !== undefined) {
         uv.segs = [];
@@ -1217,7 +1274,7 @@ export class Engine {
       m.rotation.y = Math.atan2(-(B.z - A.z), B.x - A.x);
     }
     this.animate(dt, t);
-    this.anims = this.anims.filter(a => a(dt));
+    { const cur = this.anims; this.anims = []; for (const a of cur) if (a(dt)) this.anims.push(a); } // effects may start new effects (impacts) while updating
     for (const pa of this.pathAnims) for (const c of pa.chevrons) {
       const k = (c.userData.k + t * (pa.tag === 'path' ? 0.35 : 0.2) / Math.max(1, pa.curve.getLength() * 0.25)) % 1;
       c.position.copy(pa.curve.getPointAt(k));

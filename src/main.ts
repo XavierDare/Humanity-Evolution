@@ -6,7 +6,7 @@ import { TECH_MAP } from './data/techs';
 import { hexDist, neighbors, type Hex } from './world/hex';
 import { getSurface, tileAt } from './world/gen';
 import { TERRAIN, FEATURE_INFO } from './world/terrain';
-import { isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
+import { type LogEntry, isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
 import { newGame, endTurn, startResearch, researchable, hqOf, OWNER_NAME, OBJECTIVES } from './sim/turn';
 import { attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
 import { findPath } from './world/hex';
@@ -58,7 +58,7 @@ appRoot.innerHTML = `
   <div id="endturn"></div>
   <div id="phase"></div><div id="modebar"></div>
   <div id="screen"><div class="frame" id="scrframe"></div></div>
-  <div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div>`;
+  <div id="notes"></div><div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div>`;
 const $ = (id: string) => document.getElementById(id)!;
 const engine = new Engine($('viewport'), $('labels'));
 const dialog = new RouteDialog(() => s, msg => { toast(msg); refresh(); });
@@ -328,11 +328,41 @@ document.addEventListener('mouseover', e => {
   else if (!(e.target as HTMLElement).closest?.('#viewport canvas')) hideTip();
 });
 
+// ------------------------------------------------------------ event notifications (fade out on their own)
+const noteQueue: LogEntry[] = [];
+let noteAt = 0;
+function pumpNotes() {
+  if (!noteQueue.length || engine.busy || performance.now() - noteAt < 420) return;
+  noteAt = performance.now();
+  showNote(noteQueue.shift()!);
+}
+function showNote(l: LogEntry) {
+  const box = $('notes');
+  const el = document.createElement('div');
+  el.className = `note n-${l.kind}`;
+  const ic = l.kind === 'bad' ? 'warning' : l.kind === 'combat' ? 'attack' : l.kind === 'story' ? 'star' : l.kind === 'good' ? 'fortify' : 'log';
+  el.innerHTML = `<span class="ni">${icon(ic, '', 18)}</span><span class="nt"></span>${l.at ? `<span class="ng">${icon('next', '', 12)}</span>` : ''}`;
+  el.querySelector('.nt')!.textContent = cleanMsg(l.text);
+  if (l.at) { el.dataset.act = 'goto'; el.dataset.arg = JSON.stringify(l.at); el.style.cursor = 'pointer'; }
+  box.prepend(el);
+  while (box.children.length > 5) box.lastElementChild!.remove();
+  // long enough to read: ~4 s plus reading time, capped
+  const ms = Math.min(10000, 3800 + l.text.length * 45);
+  const hide = () => { el.classList.add('out'); setTimeout(() => el.remove(), 450); };
+  let timer = setTimeout(hide, ms);
+  el.addEventListener('mouseenter', () => clearTimeout(timer));          // hovering keeps it up
+  el.addEventListener('mouseleave', () => { timer = setTimeout(hide, 1800); });
+}
+setInterval(pumpNotes, 120);
+
 // ------------------------------------------------------------ popups
 function scanLog() {
   for (; logCursor < s.log.length; logCursor++) {
     const t = s.log[logCursor].text;
     const chime = (n: Parameters<typeof audio.play>[0]) => audio.play(n, { minGap: 1.2 });
+    // big story beats get a full pop-up card; everything else a notification that fades
+    const bigCard = t.startsWith('Turn 1.') || /First contact with|Objective complete:|Vharr warships have folded|Xeno technology acquired/.test(t);
+    if (!bigCard) { noteQueue.push(s.log[logCursor]); if (noteQueue.length > 12) noteQueue.splice(0, noteQueue.length - 12); }
     if (t.includes('Research complete')) chime('research');
     else if (/ completed\.$/.test(t)) chime('complete');
     else if (/ ready\.$/.test(t)) chime('unitready');
@@ -537,7 +567,7 @@ setView({ kind: 'surface', id: hqOf(s).orbital ? 'sol:terra' : hqOf(s).body });
 setInterval(refresh, 500);
 requestAnimationFrame(loop);
 (window as any).game = {
-  get state() { return s; }, engine, endTurn: () => doEndTurn(), refresh,
+  get state() { return s; }, engine, endTurn: () => doEndTurn(), refresh, noteQueue,
   audio,
   pathLen(id: number, c: number, r: number) { const u = unitById(s, id); return u ? (pathTo(s, u, { c, r }, true)?.length ?? -1) : -1; },
   hexScreen(body: string, c: number, r: number) {

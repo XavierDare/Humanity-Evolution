@@ -15,7 +15,7 @@ import { isExplored, refreshExplored, unitVisible } from './fog';
 export type SimEvent =
   | { k: 'phase'; owner: Owner }
   | { k: 'move'; unit: number; body: string; path: Hex[] }
-  | { k: 'battle'; body: string | null; c: number; r: number; orbit: string | null; attacker: number; defender: number | null; dmgA: number; dmgD: number; killed: number[] }
+  | { k: 'battle'; body: string | null; c: number; r: number; orbit: string | null; attacker: number; defender: number | null; dmgA: number; dmgD: number; killed: number[]; attType?: string; defType?: string; defOwner?: string }
   | { k: 'spawn'; unit: number }
   | { k: 'shot'; body: string; from: Hex; to: Hex; target: number; dmg: number; killed: boolean; heavy: boolean };
 export const EVENTS: SimEvent[] = [];
@@ -271,7 +271,7 @@ export function battle(s: GameState, att: Unit, defenders: Unit[]): { dmgA: numb
   if (UNIT_MAP[def.type].role === 'transport' && dmgD > 0) stealCargo(s, att, def, Math.min(1, dmgD / 10 + (def.hp <= 0 ? 1 : 0)));
   for (const u of [def, att]) if (u.hp <= 0) { killed.push(u.id); killUnit(s, u); }
   emit({ k: 'battle', body: where.k === 'surf' ? where.body : null, c: where.k === 'surf' ? where.c : 0, r: where.k === 'surf' ? where.r : 0,
-    orbit: where.k === 'orbit' ? where.body : null, attacker: att.id, defender: def.id, dmgA, dmgD, killed });
+    orbit: where.k === 'orbit' ? where.body : null, attacker: att.id, defender: def.id, dmgA, dmgD, killed, attType: att.type, defType: def.type, defOwner: def.owner });
   const an = unitLabel(s, att), dn = unitLabel(s, def);
   if (att.owner === 'player' || def.owner === 'player') {
     const at = where.k === 'surf' ? { body: where.body, c: where.c, r: where.r } : undefined;
@@ -355,7 +355,7 @@ export function assaultSettlement(s: GameState, att: Unit, st: Settlement) {
   st.integrity -= dmg;
   const killed: number[] = [];
   if (att.hp <= 0) { killed.push(att.id); killUnit(s, att); }
-  emit({ k: 'battle', body: st.orbital ? null : st.body, c: st.c, r: st.r, orbit: st.orbital ? st.body : null, attacker: att.id, defender: null, dmgA: back, dmgD: dmg, killed });
+  emit({ k: 'battle', body: st.orbital ? null : st.body, c: st.c, r: st.r, orbit: st.orbital ? st.body : null, attacker: att.id, defender: null, dmgA: back, dmgD: dmg, killed, attType: att.type });
   // raiders and beasts plunder
   if (att.owner === 'raiders' || att.owner === 'wild') {
     for (const r of ['food', 'alloys', 'scrap', 'fuel', 'components'] as Res[]) {

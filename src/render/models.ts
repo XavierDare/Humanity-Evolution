@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { PAL } from './palette';
+import { TRUCK } from './assets/truck';
 
 // ------------------------------------------------------------ materials
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -155,6 +156,41 @@ function truckBase(team: string, armour: string, cargo: 'crates' | 'none' | 'tan
   return g;
 }
 
+// ------------------------------------------------------------ imported supply truck (LCT-3000, see tools/convert-truck.mjs)
+let truckGeo: { part: string; geo: THREE.BufferGeometry; center: number[] | null }[] | null = null;
+function truckGeometries() {
+  if (truckGeo) return truckGeo;
+  const b64 = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+  const pos = new Int16Array(b64(TRUCK.positions).buffer), idx = new Uint16Array(b64(TRUCK.indices).buffer);
+  truckGeo = TRUCK.parts.map(p => {
+    const f = new Float32Array(p.vn * 3);
+    for (let i = 0; i < p.vn * 3; i++) f[i] = pos[p.v0 * 3 + i] * TRUCK.scale;
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(f, 3));
+    g.setIndex(new THREE.BufferAttribute(idx.slice(p.i0, p.i0 + p.in), 1));
+    g.computeVertexNormals();
+    return { part: p.part, geo: g, center: p.center };
+  });
+  return truckGeo;
+}
+function supplyTruck(team: string) {
+  const body = mat(new THREE.Color(PAL.oliveLight).lerp(new THREE.Color(team), 0.3).getStyle(), { metal: 0.35, rough: 0.55 });
+  const MATS: Record<string, THREE.Material> = {
+    body, under: M.gun(), glass: mat('#1c2a33', { metal: 0.7, rough: 0.12, emissive: '#2a4a5a', glow: 0.5 }),
+    lamp: M.glassLit(), brake: M.red(), blink: mat(PAL.hazard, { emissive: PAL.hazard, glow: 2.6 }), wheel: M.rubber(),
+  };
+  const g = new THREE.Group();
+  for (const p of truckGeometries()) {
+    const m = new THREE.Mesh(p.geo, MATS[p.part]);
+    m.castShadow = p.part !== 'glass'; m.receiveShadow = true;
+    if (p.center) { const w = new THREE.Group(); w.position.set(p.center[0], p.center[1], p.center[2]); w.add(m); w.userData.wheel = true; g.add(w); }
+    else { if (p.part === 'blink') blink(m, 1.1); g.add(m); }
+  }
+  // owner marking on the roof and a cargo beacon, so convoys read at a glance
+  g.add(P(rbox(0.2), M.team(team), [-0.05, 0.238, 0], [0.32, 0.006, 0.13]), at(beacon(PAL.hazard, 0.014, 1.4), 0.15, 0.24, 0));
+  return g;
+}
+
 // ------------------------------------------------------------ units
 export function unitModel(key: string, color: string): THREE.Group {
   const c = color;
@@ -205,7 +241,7 @@ export function unitModel(key: string, color: string): THREE.Group {
       wheels(g, 0.3, 0.27, 3, 0.055, 0.06);
       return g;
     }
-    case 'hauler': return truckBase(c, PAL.olive, 'crates');
+    case 'hauler': return supplyTruck(c);
     case 'guntruck': {
       const g = truckBase(c, PAL.oliveLight);
       const tur = G(P(cyl(8), M.gun(), [0, 0, 0], [0.11, 0.06, 0.11]), P(rbox(0.2), M.gun(), [0.12, 0.03, 0], [0.22, 0.03, 0.03]), P(rbox(0.2), M.steel(), [0.02, 0.06, 0], [0.06, 0.05, 0.08]));

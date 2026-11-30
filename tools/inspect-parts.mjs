@@ -1,0 +1,11 @@
+import fs from 'node:fs';
+globalThis.self = globalThis; globalThis.window = globalThis;
+globalThis.document = { createElementNS: () => ({ style: {}, addEventListener() {}, setAttribute() {} }), createElement: () => ({ style: {}, getContext: () => null, addEventListener() {} }) };
+const THREE = await import('three');
+const { FBXLoader } = await import('three/examples/jsm/loaders/FBXLoader.js');
+const buf = fs.readFileSync(process.argv[2]);
+const mgr = new THREE.LoadingManager(); mgr.setURLModifier(() => 'data:,');
+const obj = new FBXLoader(mgr).parse(buf.buffer.slice(buf.byteOffset, buf.byteOffset + buf.byteLength), '');
+obj.updateMatrixWorld(true);
+obj.traverse(o => { if (!o.isMesh) return; const b = new THREE.Box3().setFromObject(o); const c = b.getCenter(new THREE.Vector3()), s = b.getSize(new THREE.Vector3());
+  console.log(o.name.replace('LCT300095_', '').padEnd(26), 'c', [c.x, c.y, c.z].map(v => v.toFixed(2)).join(','), 's', [s.x, s.y, s.z].map(v => v.toFixed(2)).join(',')); });
