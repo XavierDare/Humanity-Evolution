@@ -400,7 +400,7 @@ export class Engine {
     this.controls.maxPolarAngle = Math.PI * 0.42;
     this.controls.mouseButtons = { LEFT: THREE.MOUSE.PAN, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.ROTATE };
     this.controls.screenSpacePanning = false;
-    this.sun.position.set(center.x - 30, 40, center.z - 20); this.sun.target.position.set(center.x, 0, center.z); this.sun.intensity = 2.2; this.sun.castShadow = true;
+    this.sun.position.set(center.x - 28, 42, center.z + 22); this.sun.target.position.set(center.x, 0, center.z); this.sun.intensity = 2.2; this.sun.castShadow = true;
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
     sc.left = -50; sc.right = 50; sc.top = 50; sc.bottom = -50; sc.far = 200; sc.updateProjectionMatrix();
     const b = U.bodies[bodyId];
@@ -1120,7 +1120,17 @@ export class Engine {
       const ph = t + (h.userData.phase ?? 0);
       const base = (h.userData.base ??= { x: h.position.x, z: h.position.z }) as { x: number; z: number };
       h.position.x = base.x + ox; h.position.z = base.z + oz;
-      if (uv.cat === 'infantry') {
+      const troopers: THREE.Object3D[] = h.userData.troopers ??= (() => { const l: THREE.Object3D[] = []; h.traverse(o => { if (o.userData.trooper) l.push(o); }); return l; })();
+      if (uv.cat === 'infantry' && troopers.length) {
+        // each soldier keeps his own step: bob, lean into the march, sway the rifle; breathe at rest
+        for (const tr of troopers) {
+          const q = t + tr.userData.trooper.phase;
+          tr.position.y = Math.abs(Math.sin(q * 8.5)) * 0.03 * mv;
+          tr.rotation.z = -0.1 * mv + Math.sin(q * 8.5) * 0.03 * mv;
+          tr.rotation.x = Math.sin(q * 4.25) * 0.05 * mv;
+          tr.scale.y = 1 + Math.sin(q * 1.9) * 0.01 * (1 - mv);
+        }
+      } else if (uv.cat === 'infantry') {
         h.position.y = Math.abs(Math.sin(ph * 9)) * 0.045 * mv + Math.sin(ph * 1.8) * 0.004 * (1 - mv);
         h.rotation.z = -0.12 * mv + Math.sin(ph * 9) * 0.04 * mv;       // lean into the march
         h.rotation.x = Math.sin(ph * 4.5) * 0.05 * mv;

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { PAL } from './palette';
 import { TRUCK } from './assets/truck';
+import { SOLDIER } from './assets/soldier';
 
 // ------------------------------------------------------------ materials
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -191,12 +192,55 @@ function supplyTruck(team: string) {
   return g;
 }
 
+// ------------------------------------------------------------ imported soldier with bullpup rifle (see tools/bake_soldier.py)
+let soldierGeo: { tag: number; geo: THREE.BufferGeometry }[] | null = null;
+const soldierMats = new Map<string, THREE.Material[]>();
+function soldierGeometries() {
+  if (soldierGeo) return soldierGeo;
+  const b64 = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+  const pos = new Int16Array(b64(SOLDIER.positions).buffer), col = b64(SOLDIER.colors), idx = new Uint16Array(b64(SOLDIER.indices).buffer);
+  // vertex colours were sampled from sRGB textures: convert to linear for lighting
+  const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+  soldierGeo = SOLDIER.parts.map(p => {
+    const f = new Float32Array(p.vn * 3), c = new Float32Array(p.vn * 3);
+    for (let i = 0; i < p.vn * 3; i++) { f[i] = pos[p.v0 * 3 + i] * SOLDIER.scale; c[i] = lin(col[p.v0 * 3 + i]); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(f, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    g.setIndex(new THREE.BufferAttribute(idx.slice(p.i0, p.i0 + p.in), 1));
+    g.computeVertexNormals();
+    return { tag: p.tag, geo: g };
+  });
+  return soldierGeo;
+}
+function trooper(team: string, x: number, z: number, yaw: number, phase: number) {
+  let mats = soldierMats.get(team);
+  if (!mats) {
+    const base = { vertexColors: true, flatShading: true, roughness: 0.8, metalness: 0.05, color: new THREE.Color(1.35, 1.35, 1.35) };
+    mats = [new THREE.MeshStandardMaterial(base),
+      new THREE.MeshStandardMaterial({ ...base, color: new THREE.Color('#ffffff').lerp(new THREE.Color(team), 0.55).multiplyScalar(1.35) }),   // tops in the owner's colour
+      new THREE.MeshStandardMaterial({ ...base, roughness: 0.5, metalness: 0.4 })];
+    soldierMats.set(team, mats);
+  }
+  const g = new THREE.Group();
+  // no self-shadowing: at this size the shadow map texels are bigger than the soldier and would black him out
+  for (const p of soldierGeometries()) { const m = new THREE.Mesh(p.geo, mats[p.tag]); m.castShadow = true; m.receiveShadow = false; g.add(m); }
+  g.position.set(x, 0, z); g.rotation.y = yaw;
+  g.userData.trooper = { phase };
+  return g;
+}
+/** A squad of five in a loose wedge, point man ahead. */
+function marineSquad(team: string) {
+  const slots: [number, number][] = [[0.2, 0], [0.04, 0.19], [0.04, -0.19], [-0.15, 0.09], [-0.15, -0.11]];
+  return G(...slots.map(([x, z], i) => trooper(team, x, z, (i % 2 ? 0.12 : -0.1) * (i ? 1 : 0.3), i * 1.37)));
+}
+
 // ------------------------------------------------------------ units
 export function unitModel(key: string, color: string): THREE.Group {
   const c = color;
   switch (key) {
     // ---------- infantry
-    case 'infantry': return G(soldier(c, 0.12, 0), soldier(c, -0.08, 0.13), soldier(c, -0.08, -0.13));
+    case 'infantry': return marineSquad(c);
     case 'recon': { const g = G(soldier(c, 0.08, 0.06, { pack: true }), soldier(c, -0.09, -0.07, { rifle: false })); g.add(at(antenna(0.22, true), -0.13, 0.25, -0.07)); return g; }
     case 'exo': {
       const trooper = (x: number, z: number) => {
