@@ -1,191 +1,565 @@
-// Procedural low-poly models for every unit, building and station module.
+// Procedural low-poly model library (see docs/ART.md). Every unit, building and station module is assembled from
+// bevelled, tapered primitives, tinted from the art-bible palette plus the owner's colour, with emissive details and
+// animation hooks (userData.spin / blink / bob / pulse) that the engine drives each frame.
 import * as THREE from 'three';
+import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
+import { PAL } from './palette';
 
+// ------------------------------------------------------------ materials
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
-export function mat(color: string | number, opts: { emissive?: string | number; metal?: number; rough?: number; opacity?: number } = {}) {
-  const key = `${color}|${opts.emissive ?? ''}|${opts.metal ?? ''}|${opts.rough ?? ''}|${opts.opacity ?? ''}`;
+export interface MatOpts { emissive?: string | number; glow?: number; metal?: number; rough?: number; opacity?: number }
+export function mat(color: string | number, opts: MatOpts = {}) {
+  const key = `${color}|${opts.emissive ?? ''}|${opts.glow ?? ''}|${opts.metal ?? ''}|${opts.rough ?? ''}|${opts.opacity ?? ''}`;
   let m = matCache.get(key);
   if (!m) {
     m = new THREE.MeshStandardMaterial({
-      color, flatShading: true, metalness: opts.metal ?? 0.25, roughness: opts.rough ?? 0.7,
-      emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.emissive ? 1.2 : 0,
-      transparent: opts.opacity !== undefined, opacity: opts.opacity ?? 1,
+      color, flatShading: true, metalness: opts.metal ?? 0.3, roughness: opts.rough ?? 0.62,
+      emissive: opts.emissive ?? 0x000000, emissiveIntensity: opts.emissive ? (opts.glow ?? 2.2) : 0,
+      transparent: opts.opacity !== undefined, opacity: opts.opacity ?? 1, depthWrite: opts.opacity === undefined || opts.opacity > 0.6,
     });
     matCache.set(key, m);
   }
   return m;
 }
-
-const g = {
-  box: new THREE.BoxGeometry(1, 1, 1),
-  cyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 10),
-  cyl6: new THREE.CylinderGeometry(0.5, 0.5, 1, 6),
-  cone: new THREE.ConeGeometry(0.5, 1, 8),
-  sph: new THREE.SphereGeometry(0.5, 10, 8),
-  dome: new THREE.SphereGeometry(0.5, 12, 6, 0, Math.PI * 2, 0, Math.PI / 2),
-  torus: new THREE.TorusGeometry(0.5, 0.08, 6, 20),
-  oct: new THREE.OctahedronGeometry(0.5),
-  capsule: new THREE.CapsuleGeometry(0.25, 0.5, 3, 6),
-  halfcyl: new THREE.CylinderGeometry(0.5, 0.5, 1, 10, 1, false, 0, Math.PI),
+const M = {
+  hull: () => mat(PAL.ceramic, { metal: 0.25, rough: 0.55 }),
+  hull2: () => mat(PAL.ceramicDark, { metal: 0.3, rough: 0.6 }),
+  gun: () => mat(PAL.gunmetal, { metal: 0.65, rough: 0.45 }),
+  steel: () => mat(PAL.steel, { metal: 0.7, rough: 0.4 }),
+  olive: () => mat(PAL.olive, { metal: 0.15, rough: 0.75 }),
+  dark: () => mat(PAL.shadow, { metal: 0.4, rough: 0.7 }),
+  rubber: () => mat('#15171a', { metal: 0, rough: 0.95 }),
+  rust: () => mat(PAL.rust, { metal: 0.35, rough: 0.85 }),
+  rustDark: () => mat(PAL.rustDark, { metal: 0.3, rough: 0.9 }),
+  oliveDark: () => mat('#3d473f', { rough: 0.8 }),
+  oliveLight: () => mat(PAL.oliveLight, { metal: 0.15, rough: 0.7 }),
+  glassLit: () => mat(PAL.lamp, { emissive: PAL.lamp, glow: 1.6 }),
+  glass: () => mat(PAL.glass, { metal: 0.6, rough: 0.15 }),
+  engine: () => mat(PAL.thruster, { emissive: PAL.thruster, glow: 3.2 }),
+  hazard: () => mat(PAL.hazard, { rough: 0.6 }),
+  team: (c: string) => mat(c, { metal: 0.3, rough: 0.5 }),
+  teamGlow: (c: string, g = 2.4) => mat(c, { emissive: c, glow: g }),
+  red: () => mat(PAL.red, { emissive: PAL.red, glow: 3 }),
+  fold: () => mat(PAL.alienGlow, { emissive: '#7a4ad0', glow: 2.6 }),
 };
 
-type Geo = keyof typeof g;
-function part(geo: Geo, color: string | number, x: number, y: number, z: number, sx: number, sy: number, sz: number, opts: Parameters<typeof mat>[1] & { rx?: number; ry?: number; rz?: number } = {}) {
-  const m = new THREE.Mesh(g[geo], mat(color, opts));
-  m.position.set(x, y, z); m.scale.set(sx, sy, sz);
-  if (opts.rx) m.rotation.x = opts.rx; if (opts.ry) m.rotation.y = opts.ry; if (opts.rz) m.rotation.z = opts.rz;
-  m.castShadow = true; m.receiveShadow = true;
+// ------------------------------------------------------------ geometry
+const geoCache = new Map<string, THREE.BufferGeometry>();
+function cached(key: string, make: () => THREE.BufferGeometry) {
+  let g = geoCache.get(key);
+  if (!g) { g = make(); geoCache.set(key, g); }
+  return g;
+}
+/** Bevelled box (unit size, scaled by the part). */
+const rbox = (r = 0.12) => cached(`rb${r}`, () => new RoundedBoxGeometry(1, 1, 1, 2, r));
+/** Box tapered toward +y (top) and +x (front): the workhorse for hulls, turrets and sloped armour. */
+const taper = (top = 0.75, front = 1) => cached(`tp${top}|${front}`, () => {
+  const g = new THREE.BoxGeometry(1, 1, 1);
+  const p = g.attributes.position as THREE.BufferAttribute;
+  for (let i = 0; i < p.count; i++) {
+    let x = p.getX(i), y = p.getY(i), z = p.getZ(i);
+    if (y > 0) { z *= top; x = x * (0.5 + top * 0.5); }
+    if (x > 0) { y *= front; z *= front; }
+    p.setXYZ(i, x, y, z);
+  }
+  g.computeVertexNormals();
+  return g;
+});
+const cyl = (seg = 10, top = 1) => cached(`cy${seg}|${top}`, () => new THREE.CylinderGeometry(0.5 * top, 0.5, 1, seg));
+const cone = (seg = 8) => cached(`co${seg}`, () => new THREE.ConeGeometry(0.5, 1, seg));
+const sph = (w = 12, h = 8) => cached(`sp${w}|${h}`, () => new THREE.SphereGeometry(0.5, w, h));
+const dome = () => cached('dome', () => new THREE.SphereGeometry(0.5, 14, 7, 0, Math.PI * 2, 0, Math.PI / 2));
+const torus = (t = 0.08, seg = 24) => cached(`to${t}|${seg}`, () => new THREE.TorusGeometry(0.5, t, 6, seg));
+const oct = () => cached('oct', () => new THREE.OctahedronGeometry(0.5));
+const ico = () => cached('ico', () => new THREE.IcosahedronGeometry(0.5, 0));
+const capsule = () => cached('cap', () => new THREE.CapsuleGeometry(0.25, 0.5, 3, 8));
+const halfcyl = () => cached('hc', () => new THREE.CylinderGeometry(0.5, 0.5, 1, 12, 1, false, 0, Math.PI));
+const hex = () => cached('hex', () => new THREE.CylinderGeometry(0.5, 0.5, 1, 6));
+
+interface PartOpts { r?: [number, number, number]; shadow?: boolean }
+function P(geo: THREE.BufferGeometry, material: THREE.Material, pos: [number, number, number], scale: [number, number, number] | number, o: PartOpts = {}) {
+  const m = new THREE.Mesh(geo, material);
+  m.position.set(...pos);
+  if (typeof scale === 'number') m.scale.setScalar(scale); else m.scale.set(...scale);
+  if (o.r) m.rotation.set(o.r[0], o.r[1], o.r[2]);
+  m.castShadow = o.shadow !== false; m.receiveShadow = true;
   return m;
 }
-const grp = (...parts: THREE.Object3D[]) => { const G = new THREE.Group(); for (const p of parts) G.add(p); return G; };
+const G = (...kids: THREE.Object3D[]) => { const g = new THREE.Group(); for (const k of kids) g.add(k); return g; };
+const at = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number, ry = 0) => { o.position.set(x, y, z); o.rotation.y = ry; return o; };
+const spin = <T extends THREE.Object3D>(o: T, speed = 1, axis: 'x' | 'y' | 'z' = 'y') => { o.userData.spin = { speed, axis }; return o; };
+const blink = <T extends THREE.Object3D>(o: T, speed = 1.3, phase = 0) => { o.userData.blink = { speed, phase }; return o; };
+const bob = <T extends THREE.Object3D>(o: T, amp = 0.03, speed = 1.6) => { o.userData.bob = { amp, speed, base: o.position.y }; return o; };
+const pulse = <T extends THREE.Object3D>(o: T, speed = 1.2) => { o.userData.pulse = { speed }; return o; };
+const H = Math.PI / 2;
 
-const DARK = '#2a2f36', METAL = '#8b939c', GLASS = '#9fe0ff', RUST = '#8a5a3a', GLOW = '#4fe3ff';
-
-// ------------------------------------------------------------ people & vehicles
-function soldier(color: string, x: number, z: number, bulky = false) {
-  const s = bulky ? 1.4 : 1;
-  return grp(
-    part('capsule', color, x, 0.17 * s, z, 0.22 * s, 0.22 * s, 0.22 * s),
-    part('sph', '#e0c8a8', x, 0.34 * s, z, 0.09 * s, 0.09 * s, 0.09 * s),
-    part('box', DARK, x + 0.06 * s, 0.2 * s, z, 0.03, 0.03, 0.18 * s),
+// ------------------------------------------------------------ reusable sub-assemblies
+function soldier(team: string, x: number, z: number, o: { bulk?: number; rifle?: boolean; pack?: boolean } = {}) {
+  const k = o.bulk ?? 1;
+  const g = G(
+    P(capsule(), M.olive(), [0, 0.2 * k, 0], [0.24 * k, 0.26 * k, 0.2 * k]),                                  // torso
+    P(rbox(0.3), M.team(team), [0, 0.25 * k, 0], [0.16 * k, 0.07 * k, 0.13 * k]),                            // chest plate in owner colour
+    P(sph(), M.olive(), [0, 0.37 * k, 0], [0.11 * k, 0.1 * k, 0.11 * k]),                                     // helmet
+    P(rbox(0.3), M.glassLit(), [0.045 * k, 0.37 * k, 0], [0.03, 0.025 * k, 0.08 * k]),                       // visor
+    P(capsule(), M.dark(), [0, 0.06 * k, 0.04 * k], [0.07 * k, 0.12 * k, 0.07 * k], { r: [0.12, 0, 0] }),    // legs
+    P(capsule(), M.dark(), [0, 0.06 * k, -0.04 * k], [0.07 * k, 0.12 * k, 0.07 * k], { r: [-0.12, 0, 0] }),
   );
+  if (o.pack !== false) g.add(P(rbox(0.25), M.oliveDark(), [-0.08 * k, 0.24 * k, 0], [0.07 * k, 0.12 * k, 0.11 * k]));
+  if (o.rifle !== false) g.add(P(rbox(0.2), M.gun(), [0.08 * k, 0.23 * k, 0.05 * k], [0.24 * k, 0.025 * k, 0.03 * k], { r: [0, 0, -0.25] }));
+  g.position.set(x, 0, z);
+  g.rotation.y = (x * 7 + z * 13) % 0.6 - 0.3;
+  return g;
 }
-function wheels(G: THREE.Group, len: number, wid: number, n: number, y = 0.05, r = 0.06) {
-  for (let i = 0; i < n; i++) for (const side of [-1, 1]) {
-    G.add(part('cyl', '#1b1d20', -len / 2 + (len * i) / Math.max(1, n - 1), y, (side * wid) / 2, r * 2, 0.04, r * 2, { rx: Math.PI / 2 }));
+
+function wheels(g: THREE.Group, len: number, wid: number, n: number, r = 0.06, y = 0.06) {
+  for (let i = 0; i < n; i++) for (const s of [-1, 1]) {
+    const x = -len / 2 + (len * i) / Math.max(1, n - 1);
+    g.add(P(cyl(10), M.rubber(), [x, y, (s * wid) / 2], [r * 2, 0.05, r * 2], { r: [H, 0, 0] }));
+    g.add(P(cyl(6), M.steel(), [x, y, (s * wid) / 2 + s * 0.026], [r * 0.9, 0.012, r * 0.9], { r: [H, 0, 0] }));
   }
 }
-function truck(color: string, cargo: boolean, gun: boolean) {
-  const G = grp(
-    part('box', color, -0.12, 0.1, 0, 0.45, 0.1, 0.2),
-    part('box', color, 0.14, 0.15, 0, 0.14, 0.14, 0.19),
-    part('box', GLASS, 0.21, 0.18, 0, 0.02, 0.06, 0.16),
+function treads(g: THREE.Group, len: number, wid: number, h = 0.09) {
+  for (const s of [-1, 1]) {
+    g.add(P(rbox(0.4), M.rubber(), [0, h / 2 + 0.01, (s * wid) / 2], [len, h, 0.07]));
+    for (let i = 0; i < 4; i++) g.add(P(cyl(8), M.gun(), [-len / 2 + 0.05 + i * (len - 0.1) / 3, h / 2 + 0.01, (s * wid) / 2 + s * 0.037], [0.06, 0.01, 0.06], { r: [H, 0, 0] }));
+  }
+}
+function beacon(color = PAL.red, size = 0.035, speed = 1.3, phase = 0) {
+  return blink(P(sph(8, 6), mat(color, { emissive: color, glow: 3.4 }), [0, 0, 0], size), speed, phase);
+}
+function antenna(h = 0.4, light = true) {
+  const g = G(P(cyl(5), M.steel(), [0, h / 2, 0], [0.018, h, 0.018]));
+  if (light) g.add(at(beacon(PAL.red, 0.03), 0, h, 0));
+  return g;
+}
+function dish(r = 0.18) {
+  const d = G(P(cyl(5), M.steel(), [0, 0.06, 0], [0.03, 0.12, 0.03]),
+    at(G(P(dome(), M.hull(), [0, 0, 0], [r * 2, r * 0.6, r * 2], { r: [Math.PI, 0, 0] }), P(cyl(4), M.gun(), [0, -0.02, 0], [0.02, r * 0.8, 0.02])), 0, 0.14, 0));
+  (d.children[1] as THREE.Group).rotation.x = -0.7;
+  return spin(d, 0.6);
+}
+function engineGlow(len = 0.12, r = 0.05) {
+  return G(P(cyl(10, 0.8), M.gun(), [0, 0, 0], [r * 2.4, len, r * 2.4], { r: [0, 0, H] }), pulse(P(sph(10, 6), M.engine(), [-len / 2, 0, 0], [r * 0.8, r * 1.9, r * 1.9]), 3));
+}
+function truckBase(team: string, armour: string, cargo: 'crates' | 'none' | 'tank' = 'none') {
+  const g = G(
+    P(rbox(0.25), mat(armour, { rough: 0.7 }), [-0.08, 0.12, 0], [0.42, 0.08, 0.22]),                     // chassis
+    P(taper(0.7, 0.85), mat(armour, { rough: 0.7 }), [0.17, 0.18, 0], [0.16, 0.16, 0.21]),                // cab
+    P(rbox(0.3), M.glassLit(), [0.245, 0.2, 0], [0.012, 0.05, 0.15]),                                      // windscreen
+    P(rbox(0.3), M.team(team), [0.17, 0.27, 0], [0.13, 0.015, 0.18]),                                      // roof stripe
+    P(rbox(0.2), M.gun(), [0.27, 0.1, 0], [0.03, 0.05, 0.22]),                                              // bumper / ram plate
   );
-  if (cargo) G.add(part('box', '#6b7a5a', -0.12, 0.2, 0, 0.36, 0.14, 0.2));
-  if (gun) G.add(part('cyl', DARK, -0.1, 0.22, 0, 0.08, 0.08, 0.08), part('box', DARK, 0.02, 0.24, 0, 0.26, 0.025, 0.025));
-  wheels(G, 0.4, 0.22, 3);
-  return G;
+  if (cargo === 'crates') { g.add(P(rbox(0.15), M.olive(), [-0.14, 0.21, 0.05], [0.14, 0.1, 0.1]), P(rbox(0.15), M.hazard(), [-0.02, 0.21, -0.04], [0.1, 0.1, 0.1]), P(rbox(0.15), M.hull2(), [-0.2, 0.21, -0.06], [0.1, 0.08, 0.09])); }
+  if (cargo === 'tank') g.add(P(cyl(12), M.hull(), [-0.1, 0.22, 0], [0.13, 0.3, 0.13], { r: [0, 0, H] }));
+  wheels(g, 0.4, 0.24, 3);
+  return g;
 }
 
+// ------------------------------------------------------------ units
 export function unitModel(key: string, color: string): THREE.Group {
+  const c = color;
   switch (key) {
-    case 'infantry': return grp(soldier(color, 0.12, 0), soldier(color, -0.08, 0.12), soldier(color, -0.08, -0.12));
-    case 'recon': { const G = grp(soldier(color, 0.08, 0.05), soldier(color, -0.08, -0.06)); G.add(part('box', '#ccc', 0.08, 0.5, 0.05, 0.01, 0.2, 0.01)); return G; }
-    case 'exo': return grp(soldier(color, 0.1, 0.05, true), soldier(color, -0.12, -0.08, true));
-    case 'xinfantry': return grp(...[[0.12, 0], [-0.08, 0.12], [-0.08, -0.12]].map(([x, z]) => grp(
-      part('cone', color, x, 0.22, z, 0.14, 0.4, 0.14), part('sph', color, x, 0.46, z, 0.12, 0.08, 0.12, { emissive: color }))));
-    case 'rover': { const G = grp(part('box', color, 0, 0.12, 0, 0.36, 0.08, 0.22), part('box', GLASS, 0.08, 0.19, 0, 0.12, 0.06, 0.16),
-      part('cyl', '#ccc', -0.1, 0.3, 0.06, 0.012, 0.2, 0.012), part('sph', '#ccc', -0.1, 0.4, 0.06, 0.05, 0.05, 0.05)); wheels(G, 0.3, 0.26, 3, 0.06, 0.06); return G; }
-    case 'hauler': return truck(color, true, false);
-    case 'guntruck': return truck(color, false, true);
-    case 'technical': return truck(RUST, false, true);
-    case 'settler': { const G = grp(part('box', color, 0.2, 0.14, 0, 0.16, 0.16, 0.2), part('box', '#d8d0c0', -0.08, 0.15, 0, 0.38, 0.16, 0.22),
-      part('dome', GLASS, -0.08, 0.23, 0, 0.18, 0.12, 0.18)); wheels(G, 0.5, 0.24, 4); return G; }
-    case 'tank': { const G = grp(part('box', color, 0, 0.1, 0, 0.46, 0.12, 0.28), part('box', color, -0.02, 0.2, 0, 0.22, 0.09, 0.2),
-      part('cyl', DARK, 0.22, 0.21, 0, 0.03, 0.4, 0.03, { rz: Math.PI / 2 }), part('box', '#1b1d20', 0, 0.05, 0.15, 0.48, 0.08, 0.05), part('box', '#1b1d20', 0, 0.05, -0.15, 0.48, 0.08, 0.05)); return G; }
-    case 'boat': return grp(part('box', color, 0, 0.06, 0, 0.5, 0.08, 0.18), part('cone', color, 0.3, 0.06, 0, 0.18, 0.12, 0.08, { rz: -Math.PI / 2 }),
-      part('box', '#ddd', -0.05, 0.14, 0, 0.16, 0.08, 0.12), part('box', DARK, 0.12, 0.13, 0, 0.16, 0.025, 0.025));
-    case 'barge': return grp(part('box', color, 0, 0.05, 0, 0.62, 0.06, 0.24), ...[-0.18, 0, 0.18].map((x, i) => part('box', ['#c0392b', '#2980b9', '#d4ac0d'][i], x, 0.13, 0, 0.15, 0.1, 0.18)),
-      part('box', '#ddd', -0.3, 0.14, 0, 0.06, 0.14, 0.12));
-    case 'hover': return grp(part('cyl', DARK, 0, 0.05, 0, 0.5, 0.06, 0.34), part('box', color, 0, 0.14, 0, 0.36, 0.1, 0.24), part('box', DARK, 0.12, 0.22, 0, 0.18, 0.025, 0.025),
-      part('cyl', '#555', -0.18, 0.22, 0, 0.12, 0.04, 0.12, { rz: Math.PI / 2 }));
-    case 'beast': return grp(part('sph', color, 0, 0.2, 0, 0.38, 0.2, 0.2), part('sph', color, 0.22, 0.26, 0, 0.14, 0.12, 0.12),
-      ...[[0.1, 0.08], [0.1, -0.08], [-0.12, 0.08], [-0.12, -0.08]].map(([x, z]) => part('cyl', color, x, 0.08, z, 0.04, 0.16, 0.04)),
-      part('cone', '#eee', 0.3, 0.27, 0.04, 0.03, 0.08, 0.03, { rz: -1.2 }), part('cone', '#eee', 0.3, 0.27, -0.04, 0.03, 0.08, 0.03, { rz: -1.2 }));
-    case 'drone': return grp(part('oct', '#3a3f48', 0, 0.35, 0, 0.26, 0.3, 0.26, { metal: 0.8 }), part('sph', '#3ef0c0', 0.1, 0.38, 0, 0.07, 0.07, 0.07, { emissive: '#3ef0c0' }),
-      part('torus', '#3ef0c0', 0, 0.2, 0, 0.3, 0.3, 0.3, { emissive: '#1a8a70', rx: Math.PI / 2 }));
-    case 'leviathan': return grp(...[0, 1, 2, 3].map(i => part('sph', color, 0.24 - i * 0.16, 0.05 + (i % 2) * 0.04, 0, 0.2 - i * 0.03, 0.14, 0.16 - i * 0.02)),
-      part('cone', color, 0.36, 0.08, 0, 0.08, 0.16, 0.1, { rz: -Math.PI / 2 }));
-    case 'walker': return grp(part('box', color, 0, 0.32, 0, 0.26, 0.14, 0.2, { metal: 0.6 }), part('sph', color, 0.12, 0.34, 0, 0.08, 0.08, 0.08, { emissive: color }),
-      ...[[0.08, 0.08], [0.08, -0.08], [-0.08, 0.08], [-0.08, -0.08]].map(([x, z]) => part('cyl', DARK, x, 0.13, z, 0.03, 0.26, 0.03)));
-    case 'xboat': return grp(part('sph', color, 0, 0.06, 0, 0.5, 0.1, 0.18), part('cone', color, 0, 0.18, 0, 0.1, 0.24, 0.1, { emissive: color }));
-    // ---------------- spacecraft (scaled up by the space views)
-    case 'probe': return grp(part('sph', METAL, 0, 0, 0, 0.12, 0.12, 0.12, { metal: 0.8 }), part('box', '#2a4a8a', 0.2, 0, 0, 0.24, 0.01, 0.1), part('box', '#2a4a8a', -0.2, 0, 0, 0.24, 0.01, 0.1),
-      part('cone', '#ddd', 0, 0.12, 0, 0.12, 0.06, 0.12, { rx: Math.PI }));
-    case 'lifter': return grp(part('cyl', '#e8e8e8', 0, 0, 0, 0.16, 0.42, 0.16, { rz: Math.PI / 2 }), part('cone', color, 0.3, 0, 0, 0.16, 0.18, 0.16, { rz: -Math.PI / 2 }),
-      part('box', color, -0.18, 0, 0, 0.1, 0.02, 0.32), part('sph', '#ff9a40', -0.24, 0, 0, 0.08, 0.08, 0.08, { emissive: '#ff7a20' }));
-    case 'lander': return grp(part('dome', '#e8e8e8', 0, 0, 0, 0.36, 0.26, 0.36), part('cyl', color, 0, -0.03, 0, 0.38, 0.06, 0.38),
-      ...[0, 1, 2, 3].map(i => part('cyl', METAL, Math.cos(i * 1.57) * 0.18, -0.1, Math.sin(i * 1.57) * 0.18, 0.02, 0.16, 0.02)));
-    case 'corvette': return grp(part('box', color, 0, 0, 0, 0.5, 0.08, 0.14, { metal: 0.6 }), part('cone', color, 0.3, 0, 0, 0.1, 0.14, 0.08, { rz: -Math.PI / 2 }),
-      part('cyl', DARK, 0.1, 0.07, 0, 0.02, 0.5, 0.02, { rz: Math.PI / 2 }), part('sph', GLOW, -0.27, 0, 0, 0.06, 0.06, 0.06, { emissive: GLOW }));
-    case 'freighter': return grp(part('box', METAL, 0, 0, 0, 0.7, 0.04, 0.04), ...[-0.2, -0.05, 0.1].map((x, i) => part('box', ['#c0392b', '#2980b9', '#d4ac0d'][i], x, 0, 0, 0.13, 0.14, 0.14)),
-      part('box', color, 0.3, 0, 0, 0.12, 0.1, 0.1), part('sph', '#ff9a40', -0.36, 0, 0, 0.07, 0.07, 0.07, { emissive: '#ff7a20' }));
-    case 'gunship': return grp(part('cone', color, 0, 0, 0, 0.3, 0.7, 0.16, { rz: -Math.PI / 2, metal: 0.6 }), part('box', DARK, 0.05, 0.08, 0, 0.3, 0.03, 0.03),
-      part('box', DARK, 0.05, -0.08, 0, 0.3, 0.03, 0.03), part('sph', GLOW, -0.36, 0, 0, 0.08, 0.08, 0.08, { emissive: GLOW }));
-    case 'foldscout': return grp(part('cone', '#e0e0e0', 0, 0, 0, 0.12, 0.5, 0.12, { rz: -Math.PI / 2 }), part('torus', '#b48cff', -0.08, 0, 0, 0.3, 0.3, 0.3, { emissive: '#6a3aa0', ry: Math.PI / 2 }));
-    case 'foldfreighter': return grp(part('box', METAL, 0, 0, 0, 0.8, 0.05, 0.05), ...[-0.25, -0.08, 0.09].map(x => part('box', '#d4ac0d', x, 0, 0, 0.15, 0.16, 0.16)),
-      part('torus', '#b48cff', 0.3, 0, 0, 0.3, 0.3, 0.3, { emissive: '#6a3aa0', ry: Math.PI / 2 }));
-    case 'colonyship': return grp(part('cyl', '#e8e8e8', 0, 0, 0, 0.3, 0.8, 0.3, { rz: Math.PI / 2 }), part('torus', color, 0, 0, 0, 0.5, 0.5, 0.5, { ry: Math.PI / 2 }),
-      part('dome', GLASS, 0.4, 0, 0, 0.26, 0.2, 0.26, { rz: -Math.PI / 2 }), part('torus', '#b48cff', -0.4, 0, 0, 0.36, 0.36, 0.36, { emissive: '#6a3aa0', ry: Math.PI / 2 }));
-    case 'frigate': return grp(part('cone', color, 0, 0, 0, 0.36, 0.9, 0.2, { rz: -Math.PI / 2, metal: 0.6 }), part('box', DARK, 0.1, 0.1, 0.06, 0.5, 0.03, 0.03), part('box', DARK, 0.1, 0.1, -0.06, 0.5, 0.03, 0.03),
-      part('torus', '#b48cff', -0.36, 0, 0, 0.36, 0.36, 0.36, { emissive: '#6a3aa0', ry: Math.PI / 2 }));
-    case 'dreadnought': return grp(part('box', color, 0, 0, 0, 1.4, 0.24, 0.36, { metal: 0.6 }), part('cone', color, 0.84, 0, 0, 0.3, 0.3, 0.24, { rz: -Math.PI / 2 }),
-      part('cyl', DARK, 0.3, 0.16, 0, 0.06, 1.3, 0.06, { rz: Math.PI / 2 }), part('box', '#555', -0.3, 0.2, 0, 0.3, 0.16, 0.2),
-      part('torus', '#b48cff', -0.76, 0, 0, 0.6, 0.6, 0.6, { emissive: '#6a3aa0', ry: Math.PI / 2 }));
-    case 'reaver': return grp(part('oct', RUST, 0, 0, 0, 0.6, 0.2, 0.3, { metal: 0.5 }), ...[-0.15, 0.15].map(z => part('cone', '#444', 0.1, 0, z, 0.05, 0.3, 0.05, { rz: -Math.PI / 2 })),
-      part('sph', '#ff4020', -0.3, 0, 0, 0.08, 0.08, 0.08, { emissive: '#ff4020' }));
-    case 'xcruiser': return grp(part('sph', color, 0, 0, 0, 0.9, 0.24, 0.4, { metal: 0.5 }), part('torus', color, -0.1, 0, 0, 0.6, 0.6, 0.6, { emissive: color, rx: Math.PI / 2 }),
-      part('cone', color, 0.5, 0, 0, 0.12, 0.4, 0.12, { rz: -Math.PI / 2, emissive: color }));
-    case 'xtrader': return grp(part('sph', color, 0, 0, 0, 0.6, 0.3, 0.3), ...[-0.2, 0.05].map(x => part('cyl', '#d4ac0d', x, 0, 0.22, 0.12, 0.12, 0.12)));
-    default: return grp(part('box', color, 0, 0.15, 0, 0.3, 0.3, 0.3));
+    // ---------- infantry
+    case 'infantry': return G(soldier(c, 0.12, 0), soldier(c, -0.08, 0.13), soldier(c, -0.08, -0.13));
+    case 'recon': { const g = G(soldier(c, 0.08, 0.06, { pack: true }), soldier(c, -0.09, -0.07, { rifle: false })); g.add(at(antenna(0.22, true), -0.13, 0.25, -0.07)); return g; }
+    case 'exo': {
+      const trooper = (x: number, z: number) => {
+        const s = soldier(c, x, z, { bulk: 1.45 });
+        s.add(P(rbox(0.35), M.gun(), [0, 0.42, 0.09], [0.1, 0.06, 0.08]), P(rbox(0.35), M.gun(), [0, 0.42, -0.09], [0.1, 0.06, 0.08]));     // shoulder pads
+        s.add(P(cyl(8), M.gun(), [0.15, 0.36, 0.09], [0.04, 0.22, 0.04], { r: [0, 0, H] }));                                                   // arm cannon
+        return s;
+      };
+      return G(trooper(0.1, 0.06), trooper(-0.12, -0.08));
+    }
+    case 'xinfantry': return G(...[[0.12, 0], [-0.08, 0.13], [-0.08, -0.13]].map(([x, z]) => {
+      const g = G(P(cone(6), mat(c, { rough: 0.5 }), [0, 0.22, 0], [0.13, 0.42, 0.13]),
+        P(capsule(), mat(c, { rough: 0.5 }), [0, 0.06, 0.03], [0.05, 0.14, 0.05]), P(capsule(), mat(c, { rough: 0.5 }), [0, 0.06, -0.03], [0.05, 0.14, 0.05]),
+        pulse(P(sph(10, 8), M.teamGlow(c, 2.8), [0, 0.47, 0], [0.12, 0.09, 0.12]), 1.4),
+        P(rbox(0.2), M.dark(), [0.06, 0.3, 0.06], [0.03, 0.03, 0.22], { r: [0, 0.3, 0.4] }));
+      return at(g, x, 0, z, x);
+    }));
+
+    // ---------- land vehicles
+    case 'rover': {
+      const g = G(
+        P(taper(0.7, 0.8), M.hull(), [0, 0.13, 0], [0.38, 0.09, 0.24]),
+        P(rbox(0.3), M.glassLit(), [0.11, 0.19, 0], [0.12, 0.05, 0.17]),
+        P(rbox(0.3), M.team(c), [-0.06, 0.18, 0], [0.16, 0.02, 0.2]),
+      );
+      for (const s of [-1, 1]) g.add(P(rbox(0.3), M.gun(), [-0.02, 0.24, s * 0.1], [0.3, 0.015, 0.015]), P(rbox(0.3), M.gun(), [0.08, 0.2, s * 0.1], [0.015, 0.08, 0.015]), P(rbox(0.3), M.gun(), [-0.12, 0.2, s * 0.1], [0.015, 0.08, 0.015])); // roll cage
+      g.add(at(dish(0.07), -0.12, 0.24, 0));
+      g.add(at(beacon(PAL.teal, 0.022, 2), 0.14, 0.17, 0.09));
+      wheels(g, 0.3, 0.27, 3, 0.055, 0.06);
+      return g;
+    }
+    case 'hauler': return truckBase(c, PAL.olive, 'crates');
+    case 'guntruck': {
+      const g = truckBase(c, PAL.oliveLight);
+      const tur = G(P(cyl(8), M.gun(), [0, 0, 0], [0.11, 0.06, 0.11]), P(rbox(0.2), M.gun(), [0.12, 0.03, 0], [0.22, 0.03, 0.03]), P(rbox(0.2), M.steel(), [0.02, 0.06, 0], [0.06, 0.05, 0.08]));
+      g.add(at(tur, -0.1, 0.22, 0));
+      for (const s of [-1, 1]) g.add(P(rbox(0.2), M.gun(), [-0.08, 0.17, s * 0.12], [0.36, 0.06, 0.012]));       // side armour
+      return g;
+    }
+    case 'technical': {
+      const g = truckBase('#a0522d', PAL.rust);
+      g.add(at(G(P(cyl(8), M.rust(), [0, 0, 0], [0.1, 0.05, 0.1]), P(rbox(0.2), M.gun(), [0.13, 0.03, 0], [0.24, 0.03, 0.03])), -0.1, 0.21, 0));
+      for (let i = 0; i < 4; i++) g.add(P(cone(4), M.steel(), [0.28, 0.12 + (i % 2) * 0.05, -0.08 + i * 0.055], [0.025, 0.1, 0.025], { r: [0, 0, -H] }));  // spikes
+      g.add(P(rbox(0.2), M.rustDark(), [-0.16, 0.21, 0.07], [0.08, 0.08, 0.07], { r: [0, 0.4, 0.2] }));                                          // loot
+      return g;
+    }
+    case 'settler': {
+      const g = G(
+        P(taper(0.7, 0.85), M.hull(), [0.2, 0.15, 0], [0.15, 0.15, 0.2]), P(rbox(0.3), M.glassLit(), [0.27, 0.17, 0], [0.012, 0.05, 0.14]),
+        P(rbox(0.25), M.hull2(), [-0.08, 0.15, 0], [0.38, 0.14, 0.22]), P(dome(), M.glass(), [-0.08, 0.22, 0], [0.24, 0.12, 0.18]),
+        P(rbox(0.3), M.team(c), [-0.08, 0.1, 0], [0.39, 0.03, 0.225]),
+        at(G(P(rbox(0.1), mat('#1d3a6e', { metal: 0.8, rough: 0.3 }), [0, 0, 0], [0.16, 0.01, 0.1], { r: [0, 0, 0.35] })), -0.2, 0.3, 0),
+      );
+      wheels(g, 0.52, 0.24, 4, 0.055);
+      return g;
+    }
+    case 'tank': {
+      const g = G(P(taper(0.65, 0.7), M.olive(), [0, 0.13, 0], [0.5, 0.1, 0.27]), P(rbox(0.3), M.team(c), [-0.04, 0.185, 0], [0.32, 0.012, 0.2]));
+      treads(g, 0.5, 0.3, 0.09);
+      const tur = G(P(taper(0.6, 0.75), M.oliveLight(), [0, 0, 0], [0.24, 0.08, 0.18]),
+        P(cyl(8), M.gun(), [0.27, 0.01, 0], [0.035, 0.38, 0.035], { r: [0, 0, H] }),                         // railgun barrel
+        P(cyl(8), M.steel(), [0.18, 0.01, 0], [0.06, 0.03, 0.06], { r: [0, 0, H] }), P(cyl(8), M.steel(), [0.3, 0.01, 0], [0.055, 0.03, 0.055], { r: [0, 0, H] }), // coils
+        pulse(P(cyl(8), M.teamGlow(PAL.teal, 2), [0.45, 0.01, 0], [0.03, 0.02, 0.03], { r: [0, 0, H] }), 2),
+        P(cyl(6), M.gun(), [-0.06, 0.06, 0.05], [0.05, 0.04, 0.05]));
+      g.add(at(tur, -0.03, 0.23, 0));
+      g.add(at(antenna(0.18, false), -0.12, 0.27, -0.07));
+      return g;
+    }
+    case 'hover': {
+      const g = G(P(cyl(14), M.dark(), [0, 0.05, 0], [0.48, 0.06, 0.34]), P(torus(0.12, 20), M.rubber(), [0, 0.05, 0], [0.48, 0.34, 0.6], { r: [H, 0, 0] }),
+        P(taper(0.7, 0.8), M.hull(), [0.02, 0.13, 0], [0.34, 0.09, 0.22]), P(rbox(0.3), M.team(c), [0, 0.18, 0], [0.24, 0.012, 0.16]),
+        P(rbox(0.2), M.gun(), [0.15, 0.2, 0], [0.18, 0.025, 0.025]),
+        spin(at(G(P(torus(0.1), M.gun(), [0, 0, 0], [0.16, 0.16, 0.16], { r: [0, H, 0] }), P(rbox(0.1), M.steel(), [0, 0, 0], [0.01, 0.14, 0.02])), -0.18, 0.2, 0), 9, 'x'));
+      return bob(G(g), 0.015, 2);
+    }
+
+    // ---------- naval
+    case 'boat': return bob(G(
+      P(taper(0.9, 0.12), M.hull(), [0.02, 0.06, 0], [0.58, 0.09, 0.2]), P(rbox(0.2), M.team(c), [0, 0.035, 0], [0.5, 0.025, 0.205]),
+      P(taper(0.7, 0.8), M.hull2(), [-0.07, 0.14, 0], [0.18, 0.09, 0.13]), P(rbox(0.3), M.glassLit(), [0.02, 0.155, 0], [0.012, 0.035, 0.1]),
+      at(G(P(cyl(8), M.gun(), [0, 0, 0], [0.07, 0.04, 0.07]), P(rbox(0.2), M.gun(), [0.08, 0.02, 0], [0.14, 0.02, 0.02])), 0.14, 0.13, 0),
+      at(antenna(0.16), -0.1, 0.18, 0)), 0.012, 1.1);
+    case 'barge': return bob(G(
+      P(taper(0.95, 0.5), M.gun(), [0, 0.05, 0], [0.66, 0.07, 0.26]), P(rbox(0.2), M.hazard(), [0.33, 0.05, 0], [0.02, 0.06, 0.24]),
+      ...[-0.18, 0, 0.16].map((x, i) => P(rbox(0.12), M.team(i === 1 ? c : [PAL.rust, PAL.olive, PAL.ceramicDark][i]), [x, 0.14, 0], [0.15, 0.1, 0.2])),
+      P(rbox(0.25), M.hull(), [-0.29, 0.15, 0], [0.07, 0.13, 0.14]), P(rbox(0.3), M.glassLit(), [-0.255, 0.18, 0], [0.01, 0.03, 0.1])), 0.01, 0.8);
+    case 'leviathan': return bob(G(
+      ...[0, 1, 2, 3, 4].map(i => P(sph(10, 8), mat(i % 2 ? '#7a2a24' : c, { rough: 0.5 }), [0.3 - i * 0.15, 0.04 + Math.sin(i) * 0.03, 0], [0.24 - i * 0.03, 0.14 - i * 0.015, 0.18 - i * 0.02])),
+      P(cone(6), mat('#5a1a18'), [-0.1, 0.16, 0], [0.06, 0.18, 0.04], { r: [0, 0, 0.5] }), P(cone(6), mat('#5a1a18'), [0.05, 0.17, 0], [0.06, 0.2, 0.04], { r: [0, 0, 0.4] }),
+      P(cone(8), mat(c), [0.44, 0.06, 0], [0.12, 0.18, 0.13], { r: [0, 0, -H] }),
+      pulse(P(sph(8, 6), mat('#ffd040', { emissive: '#ffb020', glow: 3 }), [0.42, 0.1, 0.06], 0.03)), pulse(P(sph(8, 6), mat('#ffd040', { emissive: '#ffb020', glow: 3 }), [0.42, 0.1, -0.06], 0.03))), 0.03, 0.7);
+    case 'xboat': return bob(G(P(sph(12, 8), mat(c, { rough: 0.45 }), [0, 0.05, 0], [0.5, 0.09, 0.18]), P(cone(8), mat(c), [0, 0.2, 0], [0.06, 0.3, 0.06]),
+      pulse(P(sph(8, 6), M.teamGlow(c), [0, 0.36, 0], 0.06)), P(rbox(0.2), mat(c), [-0.05, 0.16, 0], [0.04, 0.1, 0.3], { r: [0.2, 0, 0] })), 0.015, 1);
+
+    // ---------- wildlife & derelicts
+    case 'beast': {
+      const hide = mat(c, { rough: 0.85, metal: 0 }), belly = mat(PAL.bone, { rough: 0.9, metal: 0 });
+      const g = G(P(sph(10, 8), hide, [0, 0.2, 0], [0.4, 0.22, 0.22]), P(sph(8, 6), belly, [0.03, 0.15, 0], [0.28, 0.12, 0.16]),
+        P(sph(10, 8), hide, [0.24, 0.27, 0], [0.16, 0.13, 0.13], { r: [0, 0, -0.15] }), P(rbox(0.2), belly, [0.33, 0.22, 0], [0.1, 0.05, 0.07]),
+        ...[[0.12, 0.09], [0.12, -0.09], [-0.12, 0.09], [-0.12, -0.09]].map(([x, z]) => P(capsule(), hide, [x, 0.08, z], [0.06, 0.17, 0.06], { r: [z * 0.6, 0, x * 0.4] })),
+        P(cone(5), belly, [0.27, 0.36, 0.05], [0.025, 0.1, 0.025], { r: [0.3, 0, -0.4] }), P(cone(5), belly, [0.27, 0.36, -0.05], [0.025, 0.1, 0.025], { r: [-0.3, 0, -0.4] }),
+        P(cone(6), hide, [-0.27, 0.24, 0], [0.06, 0.22, 0.06], { r: [0, 0, 1.1] }),
+        ...[0, 1, 2].map(i => P(cone(4), mat(PAL.bone), [-0.08 + i * 0.09, 0.33, 0], [0.03, 0.08, 0.03])),
+        P(sph(6, 4), mat('#ffb030', { emissive: '#ff8a10', glow: 2.5 }), [0.32, 0.29, 0.05], 0.02), P(sph(6, 4), mat('#ffb030', { emissive: '#ff8a10', glow: 2.5 }), [0.32, 0.29, -0.05], 0.02));
+      return bob(G(g), 0.01, 1.2);
+    }
+    case 'drone': return bob(G(
+      P(ico(), M.dark(), [0, 0.38, 0], [0.24, 0.22, 0.24]), P(oct(), M.gun(), [0, 0.38, 0], [0.3, 0.12, 0.3]),
+      pulse(P(sph(10, 8), mat('#3ef0c0', { emissive: '#3ef0c0', glow: 3.5 }), [0.11, 0.39, 0], 0.07), 2),
+      spin(at(P(torus(0.06), mat('#3ef0c0', { emissive: '#1a8a70', glow: 2 }), [0, 0, 0], [0.42, 0.42, 0.42], { r: [H, 0, 0] }), 0, 0.26, 0), 1.6, 'z'),
+      ...[0, 1, 2].map(i => P(cone(4), M.gun(), [Math.cos(i * 2.1) * 0.12, 0.25, Math.sin(i * 2.1) * 0.12], [0.03, 0.12, 0.03], { r: [Math.sin(i * 2.1) * 0.5, 0, -Math.cos(i * 2.1) * 0.5] }))), 0.04, 1.1);
+    case 'walker': {
+      const g = G(P(taper(0.7, 0.8), mat(c, { metal: 0.6, rough: 0.4 }), [0, 0.34, 0], [0.3, 0.13, 0.22]),
+        pulse(P(sph(10, 8), M.teamGlow(c, 3), [0.15, 0.36, 0], [0.06, 0.06, 0.1]), 1.5),
+        P(cyl(8), M.gun(), [0.22, 0.3, 0.1], [0.03, 0.2, 0.03], { r: [0, 0, H] }), P(cyl(8), M.gun(), [0.22, 0.3, -0.1], [0.03, 0.2, 0.03], { r: [0, 0, H] }));
+      for (const [x, z] of [[0.1, 0.1], [0.1, -0.1], [-0.1, 0.1], [-0.1, -0.1]]) {
+        g.add(P(capsule(), M.dark(), [x * 1.5, 0.33, z * 1.6], [0.06, 0.22, 0.06], { r: [z * 9, 0, -x * 9] }));          // thigh, splayed out
+        g.add(P(sph(8, 6), M.gun(), [x * 2.1, 0.36, z * 2.2], 0.06));                                                    // knee
+        g.add(P(capsule(), M.gun(), [x * 2.2, 0.17, z * 2.3], [0.05, 0.36, 0.05]));                                      // shin
+        g.add(P(cyl(6), M.dark(), [x * 2.2, 0.01, z * 2.3], [0.08, 0.02, 0.08]));                                        // foot
+      }
+      return g;
+    }
+
+    // ---------- sub-light spacecraft (scaled up by the space views)
+    case 'probe': return spin(G(
+      P(ico(), M.hull(), [0, 0, 0], 0.16), P(rbox(0.1), mat('#1d3a6e', { metal: 0.8, rough: 0.25 }), [0.2, 0, 0], [0.24, 0.008, 0.1]), P(rbox(0.1), mat('#1d3a6e', { metal: 0.8, rough: 0.25 }), [-0.2, 0, 0], [0.24, 0.008, 0.1]),
+      P(dome(), M.steel(), [0, 0.08, 0], [0.14, 0.05, 0.14], { r: [Math.PI, 0, 0] }), at(beacon(PAL.teal, 0.025, 2.5), 0, -0.1, 0)), 0.5);
+    case 'lifter': return G(
+      P(capsule(), M.hull(), [0, 0, 0], [0.3, 0.7, 0.3], { r: [0, 0, H] }), P(cone(10), M.team(c), [0.32, 0, 0], [0.15, 0.14, 0.15], { r: [0, 0, -H] }),
+      P(taper(0.3, 1), M.hull2(), [-0.08, -0.04, 0], [0.22, 0.03, 0.5]), P(rbox(0.3), M.team(c), [-0.12, -0.03, 0.2], [0.1, 0.035, 0.06]), P(rbox(0.3), M.team(c), [-0.12, -0.03, -0.2], [0.1, 0.035, 0.06]),
+      P(taper(0.4, 1), M.hull2(), [-0.16, 0.08, 0], [0.1, 0.14, 0.02]), P(rbox(0.3), M.glassLit(), [0.2, 0.05, 0], [0.06, 0.03, 0.1]),
+      at(engineGlow(0.08, 0.05), -0.26, 0, 0.05), at(engineGlow(0.08, 0.05), -0.26, 0, -0.05));
+    case 'lander': return G(
+      P(dome(), M.hull(), [0, 0, 0], [0.4, 0.28, 0.4]), P(cyl(16), M.team(c), [0, -0.02, 0], [0.42, 0.06, 0.42]), P(cyl(16), M.gun(), [0, -0.08, 0], [0.3, 0.06, 0.3]),
+      ...[0, 1, 2, 3].map(i => P(capsule(), M.steel(), [Math.cos(i * H) * 0.2, -0.15, Math.sin(i * H) * 0.2], [0.03, 0.18, 0.03], { r: [Math.sin(i * H) * 0.4, 0, -Math.cos(i * H) * 0.4] })),
+      ...[0, 1, 2, 3].map(i => P(cyl(6), M.gun(), [Math.cos(i * H) * 0.26, -0.24, Math.sin(i * H) * 0.26], [0.06, 0.015, 0.06])),
+      ...[0, 1, 2].map(i => P(rbox(0.3), M.glassLit(), [Math.cos(i * 2.1) * 0.16, 0.08, Math.sin(i * 2.1) * 0.16], [0.04, 0.025, 0.04])),
+      pulse(P(cyl(10), M.engine(), [0, -0.12, 0], [0.12, 0.02, 0.12]), 2));
+    case 'corvette': return G(
+      P(taper(0.55, 0.45), M.hull(), [0, 0, 0], [0.56, 0.1, 0.18]), P(rbox(0.2), M.team(c), [0.02, 0.055, 0], [0.34, 0.012, 0.06]),
+      P(taper(0.5, 0.6), M.hull2(), [-0.08, 0.07, 0], [0.18, 0.06, 0.1]), P(rbox(0.3), M.glassLit(), [0.0, 0.085, 0], [0.04, 0.02, 0.06]),
+      P(cyl(8), M.gun(), [0.15, -0.02, 0], [0.025, 0.42, 0.025], { r: [0, 0, H] }), P(cyl(8), M.steel(), [0.3, -0.02, 0], [0.04, 0.03, 0.04], { r: [0, 0, H] }),
+      at(engineGlow(0.08, 0.04), -0.3, 0, 0.05), at(engineGlow(0.08, 0.04), -0.3, 0, -0.05),
+      P(taper(0.3, 1), M.hull2(), [-0.16, 0, 0], [0.12, 0.02, 0.32]));
+    case 'freighter': {
+      const g = G(P(rbox(0.3), M.gun(), [0, 0, 0], [0.72, 0.05, 0.05]), P(taper(0.6, 0.6), M.hull(), [0.35, 0, 0], [0.14, 0.12, 0.13]), P(rbox(0.3), M.glassLit(), [0.41, 0.02, 0], [0.01, 0.025, 0.08]),
+        P(rbox(0.2), M.hull2(), [-0.33, 0, 0], [0.1, 0.14, 0.16]), at(engineGlow(0.07, 0.04), -0.4, 0.03, 0.04), at(engineGlow(0.07, 0.04), -0.4, -0.03, -0.04));
+      [-0.22, -0.08, 0.06, 0.2].forEach((x, i) => { g.add(P(rbox(0.12), M.team(i % 2 ? c : [PAL.rust, PAL.olive, PAL.hazard, PAL.ceramicDark][i]), [x, 0.07, 0], [0.12, 0.09, 0.13]), P(rbox(0.12), M.team([PAL.olive, PAL.ceramicDark, PAL.rust, PAL.hazard][i]), [x, -0.07, 0], [0.12, 0.09, 0.13])); });
+      return g;
+    }
+    case 'gunship': return G(
+      P(taper(0.5, 0.35), M.gun(), [0, 0, 0], [0.62, 0.12, 0.24]), P(rbox(0.2), M.team(c), [0, 0.065, 0], [0.4, 0.015, 0.08]),
+      P(taper(0.5, 0.6), M.hull(), [-0.1, 0.09, 0], [0.22, 0.07, 0.12]), P(rbox(0.3), M.glassLit(), [-0.02, 0.11, 0], [0.05, 0.02, 0.07]),
+      ...[-1, 1].map(s => at(G(P(cyl(8), M.steel(), [0, 0, 0], [0.06, 0.04, 0.06]), P(cyl(6), M.gun(), [0.1, 0.015, 0], [0.018, 0.2, 0.018], { r: [0, 0, H] })), 0.06, 0.07, s * 0.08)),
+      ...[-1, 1].map(s => P(taper(0.3, 1), M.hull2(), [-0.18, 0, s * 0.16], [0.16, 0.025, 0.14], { r: [0, s * 0.3, 0] })),
+      at(engineGlow(0.1, 0.055), -0.34, 0, 0.06), at(engineGlow(0.1, 0.055), -0.34, 0, -0.06));
+
+    // ---------- FTL spacecraft
+    case 'foldscout': return G(
+      P(taper(0.4, 0.3), M.hull(), [0.04, 0, 0], [0.5, 0.08, 0.12]), P(rbox(0.2), M.team(c), [0.02, 0.045, 0], [0.3, 0.01, 0.04]),
+      spin(at(P(torus(0.07, 28), M.fold(), [0, 0, 0], [0.32, 0.32, 0.32], { r: [0, H, 0] }), -0.14, 0, 0), 1.2, 'x'),
+      at(engineGlow(0.06, 0.035), -0.24, 0, 0), at(dish(0.06), 0.05, 0.04, 0));
+    case 'foldfreighter': {
+      const g = G(P(rbox(0.3), M.gun(), [0, 0, 0], [0.84, 0.05, 0.05]), P(taper(0.6, 0.6), M.hull(), [0.42, 0, 0], [0.15, 0.13, 0.14]), P(rbox(0.3), M.glassLit(), [0.49, 0.02, 0], [0.01, 0.03, 0.09]),
+        spin(at(P(torus(0.06, 30), M.fold(), [0, 0, 0], [0.34, 0.34, 0.34], { r: [0, H, 0] }), -0.36, 0, 0), 0.9, 'x'), at(engineGlow(0.06, 0.045), -0.44, 0, 0));
+      [-0.24, -0.08, 0.08, 0.24].forEach((x, i) => g.add(P(rbox(0.12), M.team(i % 2 ? c : PAL.hazard), [x, 0, 0], [0.14, 0.16, 0.16])));
+      return g;
+    }
+    case 'colonyship': return G(
+      P(capsule(), M.hull(), [0, 0, 0], [0.34, 0.9, 0.34], { r: [0, 0, H] }), spin(P(torus(0.1, 30), M.team(c), [0.02, 0, 0], [0.5, 0.5, 0.5], { r: [0, H, 0] }), 0.4, 'x'),
+      ...[0, 1, 2, 3, 4, 5].map(i => P(rbox(0.3), M.glassLit(), [0.02 + Math.cos(i * 1.05) * 0, Math.cos(i * 1.05) * 0.25, Math.sin(i * 1.05) * 0.25], [0.05, 0.03, 0.03])),
+      P(dome(), M.glass(), [0.42, 0, 0], [0.26, 0.18, 0.26], { r: [0, 0, -H] }),
+      spin(at(P(torus(0.07, 30), M.fold(), [0, 0, 0], [0.38, 0.38, 0.38], { r: [0, H, 0] }), -0.42, 0, 0), 1, 'x'), at(engineGlow(0.08, 0.06), -0.5, 0, 0));
+    case 'frigate': return G(
+      P(taper(0.5, 0.3), M.hull(), [0.05, 0, 0], [0.86, 0.13, 0.26]), P(taper(0.5, 0.5), M.gun(), [-0.08, 0.09, 0], [0.34, 0.08, 0.14]),
+      P(rbox(0.2), M.team(c), [0.08, 0.07, 0], [0.5, 0.015, 0.06]), P(rbox(0.3), M.glassLit(), [0.02, 0.135, 0], [0.06, 0.02, 0.08]),
+      ...[-1, 1].map(s => at(G(P(cyl(8), M.steel(), [0, 0, 0], [0.07, 0.04, 0.07]), P(cyl(6), M.gun(), [0.13, 0.015, 0], [0.02, 0.26, 0.02], { r: [0, 0, H] })), 0.14, 0.08, s * 0.08)),
+      ...[-1, 1].map(s => P(taper(0.3, 1), M.hull2(), [-0.2, 0, s * 0.17], [0.2, 0.03, 0.16], { r: [0, s * 0.25, 0] })),
+      spin(at(P(torus(0.07, 30), M.fold(), [0, 0, 0], [0.36, 0.36, 0.36], { r: [0, H, 0] }), -0.36, 0, 0), 1, 'x'),
+      at(engineGlow(0.1, 0.06), -0.44, 0.03, 0), at(antenna(0.12), -0.12, 0.12, 0.04));
+    case 'dreadnought': return G(
+      P(taper(0.55, 0.35), M.gun(), [0, 0, 0], [1.5, 0.26, 0.42]), P(taper(0.6, 0.6), M.hull(), [-0.2, 0.18, 0], [0.6, 0.14, 0.26]),
+      P(rbox(0.3), M.hull2(), [-0.42, 0.32, 0], [0.18, 0.16, 0.14]), P(rbox(0.3), M.glassLit(), [-0.33, 0.35, 0], [0.01, 0.04, 0.1]),
+      P(rbox(0.2), M.team(c), [0.1, 0.14, 0], [0.9, 0.02, 0.1]),
+      P(cyl(10), M.steel(), [0.5, 0.0, 0], [0.09, 1.0, 0.09], { r: [0, 0, H] }), pulse(P(cyl(10), M.teamGlow(PAL.teal), [1.0, 0, 0], [0.07, 0.03, 0.07], { r: [0, 0, H] }), 1.4),
+      ...[-0.1, 0.2, 0.45].flatMap(x => [-1, 1].map(s => at(G(P(cyl(8), M.steel(), [0, 0, 0], [0.09, 0.05, 0.09]), P(cyl(6), M.gun(), [0.12, 0.02, 0], [0.025, 0.22, 0.025], { r: [0, 0, H] })), x, 0.12, s * 0.14))),
+      spin(at(P(torus(0.06, 36), M.fold(), [0, 0, 0], [0.7, 0.7, 0.7], { r: [0, H, 0] }), -0.82, 0, 0), 0.6, 'x'),
+      ...[-1, 0, 1].map(s => at(engineGlow(0.12, 0.08), -0.84, s * 0.07, s * 0.12)), at(antenna(0.22), -0.46, 0.4, 0.05));
+    case 'reaver': return G(
+      P(oct(), M.rust(), [0, 0, 0], [0.62, 0.2, 0.32]), P(rbox(0.2), M.rustDark(), [-0.05, 0.08, 0], [0.24, 0.06, 0.12]),
+      ...[-1, 1].map(s => P(cone(4), M.steel(), [0.12, 0, s * 0.16], [0.05, 0.32, 0.05], { r: [0, 0, -H] })),
+      ...[-1, 1].map(s => P(taper(0.2, 1), M.rustDark(), [-0.08, 0, s * 0.2], [0.18, 0.02, 0.14], { r: [0, s * 0.5, 0] })),
+      P(rbox(0.2), M.red(), [0.18, 0.04, 0], [0.04, 0.02, 0.1]), at(engineGlow(0.08, 0.05), -0.32, 0, 0));
+    case 'xcruiser': return G(
+      P(sph(14, 10), mat(c, { metal: 0.5, rough: 0.35 }), [0, 0, 0], [0.95, 0.24, 0.42]), P(sph(12, 8), mat(c, { metal: 0.5, rough: 0.35 }), [-0.15, 0.1, 0], [0.4, 0.14, 0.22]),
+      spin(at(P(torus(0.05, 32), M.teamGlow(c, 2.4), [0, 0, 0], [0.62, 0.62, 0.62], { r: [H, 0, 0] }), -0.08, 0, 0), 0.7, 'z'),
+      pulse(P(cone(8), M.teamGlow(c, 3), [0.52, 0, 0], [0.12, 0.42, 0.12], { r: [0, 0, -H] }), 1.2),
+      ...[-1, 1].map(s => P(cone(6), mat(c), [-0.1, 0, s * 0.3], [0.08, 0.5, 0.05], { r: [s * 0.4, 0, H + 0.4] })),
+      ...[0, 1, 2].map(i => pulse(P(sph(8, 6), M.teamGlow(c, 3), [-0.4, 0, (i - 1) * 0.1], 0.05), 2 + i * 0.3)));
+    case 'xtrader': return G(
+      P(sph(12, 8), mat(c, { rough: 0.45 }), [0, 0, 0], [0.62, 0.3, 0.3]), P(rbox(0.2), M.gun(), [0, 0, 0], [0.7, 0.06, 0.06]),
+      ...[-0.2, 0.04].map(x => P(cyl(10), M.hazard(), [x, 0, 0.22], [0.13, 0.12, 0.13])), ...[-0.2, 0.04].map(x => P(cyl(10), M.olive(), [x, 0, -0.22], [0.13, 0.12, 0.13])),
+      pulse(P(sph(8, 6), M.teamGlow(c), [0.32, 0, 0], 0.06), 1.5), at(engineGlow(0.06, 0.045), -0.34, 0, 0));
+    default: return G(P(rbox(), M.hull(), [0, 0.15, 0], 0.3));
   }
 }
 
-// ------------------------------------------------------------ buildings (fit within a hex of radius 1)
+// ------------------------------------------------------------ buildings (fit within a hex of radius ~1)
+function windowRow(g: THREE.Group, x: number, y: number, z: number, n: number, dx: number, rotY = 0) {
+  for (let i = 0; i < n; i++) {
+    const w = P(rbox(0.2), Math.random() < 0.8 ? M.glassLit() : M.dark(), [0, 0, 0], [0.012, 0.035, 0.05]);
+    const o = new THREE.Object3D(); o.add(w); w.position.set(0, 0, (i - (n - 1) / 2) * dx);
+    o.position.set(x, y, z); o.rotation.y = rotY; g.add(o);
+  }
+}
+function pad(r = 0.5, color: string = PAL.gunmetal) { return P(hex(), mat(color, { rough: 0.9, metal: 0.1 }), [0, 0.015, 0], [r * 2, 0.03, r * 2]); }
+function tank(r = 0.12, h = 0.4, color: string = PAL.ceramic) {
+  return G(P(cyl(14), mat(color, { rough: 0.5 }), [0, h / 2, 0], [r * 2, h, r * 2]), P(dome(), mat(color, { rough: 0.5 }), [0, h, 0], [r * 2, r * 0.8, r * 2]),
+    P(cyl(14), M.gun(), [0, h * 0.7, 0], [r * 2.04, 0.02, r * 2.04]), P(cyl(14), M.gun(), [0, h * 0.3, 0], [r * 2.04, 0.02, r * 2.04]));
+}
+function pipe(a: [number, number, number], b: [number, number, number], r = 0.025) {
+  const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b);
+  const m = new THREE.Mesh(cyl(6), M.steel());
+  m.position.copy(A).add(B).multiplyScalar(0.5);
+  m.scale.set(r * 2, A.distanceTo(B), r * 2);
+  m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), B.clone().sub(A).normalize());
+  m.castShadow = true;
+  return m;
+}
+function smoke(x: number, y: number, z: number) {
+  const g = G();
+  for (let i = 0; i < 3; i++) { const p = P(sph(8, 6), mat('#cfc8c0', { opacity: 0.35, rough: 1, metal: 0 }), [0, i * 0.12, 0], 0.08 + i * 0.03, { shadow: false }); p.userData.smoke = { i }; g.add(p); }
+  g.position.set(x, y, z);
+  return g;
+}
+function crane(h = 0.8, arm = 0.45) {
+  return G(P(rbox(0.1), M.hazard(), [0, h / 2, 0], [0.05, h, 0.05]), P(rbox(0.1), M.hazard(), [arm / 2 - 0.05, h, 0], [arm, 0.04, 0.04]),
+    P(rbox(0.1), M.gun(), [-0.1, h, 0], [0.12, 0.08, 0.08]), P(cyl(4), M.steel(), [arm - 0.08, h - 0.15, 0], [0.008, 0.3, 0.008]), P(rbox(0.1), M.gun(), [arm - 0.08, h - 0.3, 0], [0.06, 0.04, 0.06]));
+}
+
 export function buildingModel(key: string, accent: string): THREE.Group {
-  const C = accent;
+  const A = accent;
   switch (key) {
-    case 'bunker': return grp(part('dome', '#7d8a8f', 0, 0, 0, 1.2, 0.55, 1.2), part('box', '#5d6a6f', 0.45, 0.12, 0, 0.3, 0.24, 0.5),
-      part('box', DARK, 0.6, 0.1, 0, 0.02, 0.18, 0.3), part('cyl', METAL, -0.2, 0.6, 0.1, 0.03, 0.6, 0.03), part('sph', C, -0.2, 0.92, 0.1, 0.07, 0.07, 0.07, { emissive: C }));
-    case 'hub': return grp(part('dome', '#d8d8d0', 0, 0, 0, 0.7, 0.4, 0.7), part('cyl6', '#555', 0.42, 0.02, 0.3, 0.42, 0.04, 0.42), part('cyl', C, 0, 0.35, 0, 0.12, 0.08, 0.12, { emissive: C }));
-    case 'hab': return grp(part('box', '#b8b4aa', 0, 0.22, 0, 0.6, 0.44, 0.5), part('box', '#a8a49a', 0.1, 0.55, 0, 0.4, 0.22, 0.4), part('box', GLASS, 0.31, 0.25, 0, 0.01, 0.06, 0.4, { emissive: '#ffd27a' }));
-    case 'farm': return grp(part('dome', GLASS, -0.22, 0, 0.18, 0.4, 0.32, 0.4, { opacity: 0.7 }), part('dome', GLASS, 0.24, 0, -0.1, 0.46, 0.36, 0.46, { opacity: 0.7 }),
-      part('sph', '#4caf50', -0.22, 0.05, 0.18, 0.3, 0.12, 0.3), part('sph', '#4caf50', 0.24, 0.05, -0.1, 0.34, 0.14, 0.34));
-    case 'reclaimer': return grp(...[[-0.2, 0], [0.2, 0.1]].map(([x, z]) => part('cyl', '#9ab0c0', x, 0.28, z, 0.3, 0.56, 0.3)), part('cyl', '#5fb8ff', 0, 0.12, -0.25, 0.4, 0.04, 0.4, { opacity: 0.8 }));
-    case 'scavyard': return grp(part('cone', '#7a6a5a', -0.2, 0.12, 0.15, 0.4, 0.24, 0.4), part('cone', '#8a7a6a', 0.2, 0.1, -0.2, 0.3, 0.2, 0.3),
-      part('box', '#d4ac0d', 0.25, 0.4, 0.2, 0.04, 0.8, 0.04), part('box', '#d4ac0d', 0.05, 0.78, 0.2, 0.45, 0.04, 0.04));
-    case 'mine': return grp(part('cyl', '#3a3028', 0, 0.02, 0, 0.9, 0.04, 0.9), part('box', METAL, 0.1, 0.4, 0, 0.04, 0.8, 0.04), part('box', METAL, -0.1, 0.4, 0, 0.04, 0.8, 0.04),
-      part('box', METAL, 0, 0.8, 0, 0.3, 0.05, 0.06), part('cyl', '#555', 0, 0.75, 0, 0.12, 0.06, 0.12, { rx: Math.PI / 2 }), part('cone', '#c27c4e', -0.3, 0.1, 0.25, 0.25, 0.2, 0.25));
-    case 'extractor': return grp(part('cyl', '#8a7aa0', 0, 0.35, 0, 0.24, 0.7, 0.24), part('cone', '#d58cff', 0, 0.8, 0, 0.18, 0.2, 0.18, { emissive: '#7a3aa0' }), part('box', '#666', 0.25, 0.1, 0, 0.3, 0.2, 0.3));
-    case 'salvageyard': return grp(part('oct', '#2a3a3a', -0.15, 0.2, 0.1, 0.5, 0.3, 0.35, { metal: 0.8 }), part('sph', '#3ef0c0', -0.15, 0.25, 0.1, 0.1, 0.1, 0.1, { emissive: '#3ef0c0' }),
-      part('box', '#d4ac0d', 0.3, 0.45, -0.1, 0.04, 0.9, 0.04), part('box', '#d4ac0d', 0.1, 0.88, -0.1, 0.45, 0.04, 0.04));
-    case 'derrick': return grp(part('cone', '#4a4a4a', 0, 0.45, 0, 0.36, 0.9, 0.36, { opacity: 0.9 }), part('cyl', '#ff8a4c', 0.3, 0.15, 0.2, 0.25, 0.3, 0.25));
-    case 'exotictap': return grp(part('cyl', DARK, 0, 0.3, 0, 0.3, 0.6, 0.3), part('oct', '#ff5fd2', 0, 0.85, 0, 0.22, 0.3, 0.22, { emissive: '#ff5fd2' }), part('torus', '#ff5fd2', 0, 0.6, 0, 0.5, 0.5, 0.5, { emissive: '#a03a80', rx: Math.PI / 2 }));
-    case 'recycler': return grp(part('box', '#7a7068', 0, 0.2, 0, 0.6, 0.4, 0.45), part('cyl', '#555', 0.2, 0.55, 0.1, 0.1, 0.4, 0.1), part('cone', '#a8957a', -0.35, 0.1, -0.2, 0.2, 0.2, 0.2));
-    case 'smelter': return grp(part('box', '#5a5048', 0, 0.22, 0, 0.6, 0.44, 0.5), part('cyl', '#4a4038', 0.2, 0.7, 0.1, 0.14, 0.6, 0.14), part('sph', '#ff7a20', 0.2, 1.0, 0.1, 0.1, 0.1, 0.1, { emissive: '#ff5a10' }));
-    case 'fabricator': return grp(part('box', '#c0c8d0', 0, 0.2, 0, 0.6, 0.4, 0.5), part('dome', '#ffd166', 0, 0.4, 0, 0.3, 0.2, 0.3, { emissive: '#7a5a10' }));
-    case 'refinery': return grp(...[-0.25, 0, 0.25].map(x => part('cyl', '#d0d0d0', x, 0.3, 0, 0.18, 0.6, 0.18)), part('box', '#ff8a4c', 0, 0.45, 0, 0.6, 0.03, 0.03));
-    case 'solar': { const G = grp(); for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) G.add(part('box', '#1d3a6e', -0.3 + i * 0.3, 0.18, -0.15 + j * 0.3, 0.26, 0.02, 0.24, { rz: 0.4, metal: 0.8, rough: 0.3 }));
-      G.add(part('box', METAL, 0, 0.08, 0, 0.8, 0.02, 0.02)); return G; }
-    case 'geothermal': return grp(part('cyl', '#b0a090', 0, 0.35, 0, 0.5, 0.7, 0.5), part('sph', '#ffffff', 0, 0.85, 0, 0.5, 0.25, 0.5, { opacity: 0.4 }));
-    case 'reactor': return grp(...[-0.22, 0.22].map(x => part('cyl', '#c8c0b8', x, 0.4, 0, 0.36, 0.8, 0.36)), part('dome', '#999', 0, 0, 0.3, 0.3, 0.3, 0.3), part('sph', '#fff', 0.22, 0.9, 0, 0.3, 0.2, 0.3, { opacity: 0.4 }));
-    case 'fusion': return grp(part('torus', METAL, 0, 0.25, 0, 0.9, 0.9, 1.6, { rx: Math.PI / 2 }), part('sph', '#9fe0ff', 0, 0.25, 0, 0.2, 0.2, 0.2, { emissive: '#4fb0ff' }));
-    case 'zpt': return grp(part('cyl6', DARK, 0, 0.2, 0, 0.6, 0.4, 0.6), part('sph', '#e0b0ff', 0, 0.7, 0, 0.35, 0.35, 0.35, { emissive: '#c080ff' }));
-    case 'lab': return grp(part('box', '#d8dce0', 0, 0.2, 0, 0.6, 0.4, 0.5), part('dome', '#c0c8d0', 0.1, 0.4, 0, 0.36, 0.3, 0.36), part('cyl', '#ccc', -0.2, 0.6, 0, 0.02, 0.4, 0.02));
-    case 'xenolab': return grp(part('box', '#2a3a3a', 0, 0.2, 0, 0.6, 0.4, 0.5), part('dome', '#3ef0c0', 0, 0.4, 0, 0.44, 0.34, 0.44, { emissive: '#1a7a60', opacity: 0.85 }));
-    case 'observatory': return grp(part('cyl', '#e0e0e0', 0, 0.2, 0, 0.5, 0.4, 0.5), part('dome', '#e0e0e0', 0, 0.4, 0, 0.5, 0.4, 0.5), part('cyl', '#333', 0.15, 0.6, 0, 0.08, 0.4, 0.08, { rz: -0.8 }));
-    case 'warehouse': return grp(part('box', '#8a8070', 0, 0.2, 0, 0.8, 0.4, 0.5), part('halfcyl', '#7a7060', 0, 0.4, 0, 0.5, 0.8, 0.5, { rz: Math.PI / 2, ry: Math.PI / 2 }));
-    case 'depot': return grp(...[[-0.25, -0.15, '#c0392b'], [0.05, -0.15, '#2980b9'], [-0.1, 0.2, '#d4ac0d'], [0.3, 0.15, '#27ae60']].map(([x, z, c]) => part('box', c as string, x as number, 0.11, z as number, 0.28, 0.22, 0.2)),
-      part('box', '#d4ac0d', 0.35, 0.4, -0.25, 0.04, 0.8, 0.04));
-    case 'distcenter': return grp(part('box', '#5fb8ff', 0, 0.25, 0, 0.9, 0.5, 0.6), part('box', '#2a5a8a', 0, 0.55, 0, 0.7, 0.1, 0.4), part('cyl', '#ccc', 0.4, 0.7, 0.2, 0.02, 0.4, 0.02));
-    case 'barracks': return grp(part('halfcyl', '#6b7a5a', 0, 0, 0, 0.6, 0.9, 0.6, { rz: Math.PI / 2, ry: Math.PI / 2 }), part('box', '#555', 0, 0.45, 0.3, 0.02, 0.3, 0.02), part('box', C, 0.08, 0.55, 0.3, 0.16, 0.1, 0.01));
-    case 'vehiclebay': return grp(part('box', '#7a7a70', 0, 0.25, 0, 0.9, 0.5, 0.6), part('box', DARK, 0.46, 0.18, 0, 0.02, 0.3, 0.4), part('box', '#d4ac0d', 0, 0.52, 0, 0.92, 0.04, 0.62));
-    case 'navaldock': return grp(part('box', '#7a6a5a', 0, 0.06, 0, 0.9, 0.08, 0.3), part('box', '#7a6a5a', 0.35, 0.06, 0.3, 0.2, 0.08, 0.5), part('box', '#555', -0.2, 0.3, 0, 0.3, 0.4, 0.3));
-    case 'launch': return grp(part('cyl6', '#555', 0, 0.04, 0, 1.4, 0.08, 1.4), part('box', '#c0392b', 0.3, 0.7, 0, 0.1, 1.4, 0.1), part('box', '#c0392b', 0.18, 1.0, 0, 0.25, 0.04, 0.04),
-      part('cyl', '#eee', 0, 0.55, 0, 0.16, 0.9, 0.16), part('cone', C, 0, 1.12, 0, 0.16, 0.25, 0.16));
-    case 'turret': return grp(part('cyl6', '#555', 0, 0.12, 0, 0.5, 0.24, 0.5), part('box', '#6a6a6a', 0, 0.3, 0, 0.28, 0.14, 0.24), part('box', DARK, 0.28, 0.32, 0, 0.5, 0.05, 0.05));
-    case 'sensor': return grp(part('cyl', METAL, 0, 0.6, 0, 0.06, 1.2, 0.06), part('dome', '#ddd', 0, 1.2, 0, 0.36, 0.2, 0.36, { rx: 0.6 }), part('sph', C, 0, 1.3, 0, 0.05, 0.05, 0.05, { emissive: C }));
-    case 'terraformer': return grp(part('cyl', '#9ab0a0', 0, 0.8, 0, 0.4, 1.6, 0.4), part('torus', '#8fd16a', 0, 1.3, 0, 0.7, 0.7, 0.7, { emissive: '#4a8a30', rx: Math.PI / 2 }),
-      part('sph', '#cfefff', 0, 1.8, 0, 0.6, 0.3, 0.6, { opacity: 0.4 }));
-    case 'xcapital': return grp(...[[0, 0, 1.4], [0.35, 0.2, 0.9], [-0.3, 0.25, 1.0], [0.1, -0.35, 0.8], [-0.35, -0.2, 0.7]].map(([x, z, h]) =>
-      part('cone', C, x, h / 2, z, 0.3, h, 0.3, { metal: 0.4 })), part('sph', C, 0, 1.45, 0, 0.14, 0.14, 0.14, { emissive: C }), part('cyl6', '#444', 0, 0.05, 0, 1.6, 0.1, 1.6));
-    // ---------------- station modules (used around a station core)
-    case 'stationcore': return grp(part('cyl', '#d8d8d8', 0, 0, 0, 0.8, 1.6, 0.8, { metal: 0.6 }), part('torus', METAL, 0, 0, 0, 1.4, 1.4, 1.4, { rx: Math.PI / 2 }),
-      part('box', '#1d3a6e', 1.6, 0, 0, 1.2, 0.02, 0.5, { metal: 0.8 }), part('box', '#1d3a6e', -1.6, 0, 0, 1.2, 0.02, 0.5, { metal: 0.8 }), part('sph', C, 0, 0.9, 0, 0.12, 0.12, 0.12, { emissive: C }));
-    case 'ring': return grp(part('torus', '#e0e0e0', 0, 0, 0, 5, 5, 8, { rx: Math.PI / 2 }));
-    case 'shipyard': return grp(part('box', METAL, 0, 0, 0, 1.6, 0.06, 0.06), part('box', METAL, 0, 0.5, 0, 1.6, 0.06, 0.06), part('box', METAL, 0.8, 0.25, 0, 0.06, 0.56, 0.06), part('box', METAL, -0.8, 0.25, 0, 0.06, 0.56, 0.06));
-    case 'foldyard': return grp(part('torus', '#b48cff', 0, 0, 0, 2.4, 2.4, 2.4, { emissive: '#6a3aa0' }), part('box', METAL, 0, 0, 0, 2.2, 0.08, 0.08));
-    case 'tether': return grp(part('cyl', '#cfefff', 0, -6, 0, 0.05, 12, 0.05, { emissive: '#4a7a9a' }));
-    default: return grp(part('box', '#999', 0, 0.2, 0, 0.5, 0.4, 0.5));
+    case 'bunker': {
+      const g = G(P(dome(), mat('#7d8a8f', { rough: 0.85 }), [0, 0, 0], [1.3, 0.55, 1.3]), P(cyl(16), mat('#5d6a6f', { rough: 0.9 }), [0, 0.02, 0], [1.4, 0.06, 1.4]),
+        P(taper(0.85, 1), M.gun(), [0.52, 0.13, 0], [0.32, 0.26, 0.46]), P(rbox(0.1), M.hazard(), [0.69, 0.13, 0], [0.012, 0.22, 0.34]),
+        P(rbox(0.1), M.dark(), [0.7, 0.12, 0], [0.012, 0.17, 0.25]), at(beacon(PAL.hazard, 0.03, 1, 0), 0.69, 0.3, 0.2), at(beacon(PAL.hazard, 0.03, 1, 0.5), 0.69, 0.3, -0.2),
+        at(dish(0.18), -0.25, 0.42, 0.15), at(antenna(0.55), 0.05, 0.5, -0.3), at(antenna(0.4), -0.1, 0.5, -0.36),
+        P(rbox(0.2), M.team(A), [0, 0.53, 0], [0.26, 0.04, 0.26]));
+      windowRow(g, 0.36, 0.3, 0.38, 3, 0.07, -0.8); windowRow(g, 0.36, 0.3, -0.38, 3, 0.07, 0.8);
+      return g;
+    }
+    case 'hub': return G(pad(0.48), P(dome(), M.hull(), [0, 0.03, 0], [0.7, 0.42, 0.7]), P(cyl(14), M.team(A), [0, 0.06, 0], [0.72, 0.05, 0.72]),
+      P(rbox(0.2), M.glassLit(), [0.33, 0.12, 0], [0.02, 0.05, 0.12]), at(antenna(0.35), -0.15, 0.25, 0), P(hex(), M.hazard(), [0.38, 0.035, 0.32], [0.3, 0.01, 0.3]),
+      P(dome(), M.glass(), [-0.3, 0.03, 0.3], [0.22, 0.16, 0.22]));
+    case 'hab': {
+      const g = G(pad(0.42, PAL.ash), P(rbox(0.12), M.hull(), [0, 0.22, 0], [0.62, 0.4, 0.5]), P(rbox(0.12), M.hull2(), [0.08, 0.53, -0.04], [0.42, 0.24, 0.38]),
+        P(rbox(0.1), M.team(A), [0, 0.43, 0], [0.65, 0.025, 0.08]), at(antenna(0.2, false), -0.12, 0.65, 0.1), P(cyl(8), M.steel(), [0.2, 0.7, 0], [0.08, 0.1, 0.08]));
+      windowRow(g, 0.315, 0.22, 0, 4, 0.1); windowRow(g, -0.315, 0.22, 0, 4, 0.1); windowRow(g, 0.295, 0.53, -0.04, 3, 0.09);
+      return g;
+    }
+    case 'farm': return G(pad(0.48, '#4a4030'),
+      ...[[-0.22, 0.18, 0.42], [0.24, -0.1, 0.48], [0.05, 0.32, 0.3]].flatMap(([x, z, r]) => [
+        P(dome(), mat('#bfe8ff', { opacity: 0.45, metal: 0.4, rough: 0.1 }), [x, 0.03, z], [r, r * 0.8, r], { shadow: false }),
+        P(sph(10, 6), mat('#4caf50', { emissive: '#1f5a20', glow: 0.6, rough: 0.9 }), [x, 0.05, z], [r * 0.75, r * 0.3, r * 0.75]),
+        P(torus(0.06), M.gun(), [x, 0.03, z], [r, r, r], { r: [H, 0, 0] })]),
+      P(rbox(0.2), M.team(A), [0.32, 0.08, 0.3], [0.12, 0.1, 0.12]));
+    case 'reclaimer': return G(pad(0.42), at(tank(0.14, 0.5, PAL.ceramic), -0.2, 0.03, 0), at(tank(0.12, 0.42, PAL.ceramicDark), 0.18, 0.03, 0.12),
+      P(cyl(16), mat('#5fb8ff', { emissive: '#1a5a9a', glow: 0.9, opacity: 0.85 }), [0.1, 0.05, -0.25], [0.36, 0.03, 0.36]),
+      pipe([-0.2, 0.3, 0], [0.18, 0.3, 0.12]), pipe([0.18, 0.15, 0.12], [0.1, 0.07, -0.25]), P(rbox(0.1), M.team(A), [-0.2, 0.45, 0], [0.29, 0.03, 0.29]));
+    case 'scavyard': return G(pad(0.48, PAL.ash),
+      P(cone(7), mat('#6a5a4a', { rough: 1 }), [-0.2, 0.13, 0.18], [0.44, 0.26, 0.44]), P(cone(6), mat('#7a6a5a', { rough: 1 }), [0.22, 0.1, -0.22], [0.32, 0.2, 0.32]),
+      ...[0, 1, 2, 3].map(i => P(rbox(0.15), M.rust(), [-0.15 + i * 0.08, 0.27 + (i % 2) * 0.03, 0.15 - i * 0.04], [0.1, 0.03, 0.06], { r: [i, i * 2, 0.3] })),
+      at(crane(0.75, 0.42), 0.25, 0.03, 0.2, 2.2), P(rbox(0.2), M.team(A), [0.25, 0.08, 0.2], [0.1, 0.1, 0.1]));
+    case 'mine': return G(P(cyl(12), mat('#2e261f', { rough: 1 }), [0, 0.01, 0], [0.95, 0.04, 0.95]), P(cyl(12), mat('#3e342a', { rough: 1 }), [0, 0.03, 0], [0.6, 0.04, 0.6]),
+      ...[-1, 1].map(s => P(rbox(0.1), M.steel(), [s * 0.12, 0.45, 0], [0.035, 0.85, 0.035], { r: [0, 0, s * 0.12] })), P(rbox(0.1), M.steel(), [0, 0.85, 0], [0.32, 0.05, 0.06]),
+      spin(at(P(cyl(14), M.gun(), [0, 0, 0], [0.18, 0.04, 0.18], { r: [H, 0, 0] }), 0, 0.8, 0), 1.5, 'z'),
+      P(cone(6), mat('#c27c4e', { rough: 0.8 }), [-0.3, 0.1, 0.25], [0.26, 0.2, 0.26]), at(G(P(rbox(0.2), M.hazard(), [0, 0.08, 0], [0.22, 0.12, 0.14]), P(rbox(0.2), M.dark(), [0, 0.15, 0], [0.18, 0.04, 0.1])), 0.3, 0.03, -0.2, 0.6),
+      P(rbox(0.1), M.team(A), [0, 0.95, 0], [0.1, 0.06, 0.06]));
+    case 'extractor': return G(pad(0.4), P(cyl(10, 0.8), mat('#8a7aa0', { rough: 0.5 }), [0, 0.38, 0], [0.26, 0.7, 0.26]),
+      pulse(P(oct(), mat('#d58cff', { emissive: '#9a4ad0', glow: 2.6 }), [0, 0.86, 0], [0.18, 0.26, 0.18]), 1), P(torus(0.1), M.gun(), [0, 0.5, 0], [0.3, 0.3, 0.3], { r: [H, 0, 0] }),
+      at(tank(0.09, 0.26, PAL.ceramicDark), 0.25, 0.03, 0.12), pipe([0.25, 0.2, 0.12], [0.05, 0.3, 0.03]), P(rbox(0.1), M.team(A), [0, 0.2, 0], [0.28, 0.04, 0.28]));
+    case 'salvageyard': return G(pad(0.48, '#2a3a3a'),
+      P(oct(), mat('#2a3a3a', { metal: 0.85, rough: 0.3 }), [-0.15, 0.17, 0.1], [0.6, 0.3, 0.4], { r: [0, 0.4, 0.4] }), P(rbox(0.2), M.dark(), [-0.25, 0.3, 0.2], [0.2, 0.06, 0.06], { r: [0, 0, 0.6] }),
+      pulse(P(sph(10, 8), mat('#3ef0c0', { emissive: '#3ef0c0', glow: 3.4 }), [-0.12, 0.28, 0.1], 0.1), 0.8),
+      at(crane(0.85, 0.48), 0.3, 0.03, -0.12, 2.6), at(beacon(PAL.hazard, 0.035, 1.1), 0.3, 0.92, -0.12), P(rbox(0.2), M.team(A), [0.3, 0.08, -0.12], [0.12, 0.1, 0.12]));
+    case 'derrick': {
+      const g = G(pad(0.42, '#3a3028'));
+      for (const [x, z] of [[0.15, 0.15], [-0.15, 0.15], [0.15, -0.15], [-0.15, -0.15]]) g.add(pipe([x, 0.03, z], [0, 0.95, 0], 0.018));
+      g.add(P(rbox(0.1), M.steel(), [0, 0.5, 0], [0.22, 0.02, 0.22]), at(beacon(PAL.red, 0.03, 1), 0, 0.97, 0));
+      const jack = G(P(rbox(0.1), M.hazard(), [0, 0, 0], [0.4, 0.04, 0.04]), P(rbox(0.1), M.gun(), [0.2, -0.04, 0], [0.06, 0.1, 0.05]));
+      jack.userData.rock = { speed: 1.4, amp: 0.25 };
+      g.add(at(G(P(rbox(0.1), M.gun(), [0, -0.08, 0], [0.04, 0.16, 0.04]), jack), 0.32, 0.22, 0.25), at(tank(0.1, 0.24, PAL.thruster), -0.32, 0.03, -0.2), P(rbox(0.1), M.team(A), [0, 0.06, 0], [0.12, 0.06, 0.12]));
+      return g;
+    }
+    case 'exotictap': return G(pad(0.44, PAL.shadow), P(cyl(6, 0.7), M.dark(), [0, 0.32, 0], [0.32, 0.6, 0.32]),
+      ...[0, 1, 2].map(i => P(rbox(0.1), M.gun(), [Math.cos(i * 2.1) * 0.3, 0.35, Math.sin(i * 2.1) * 0.3], [0.05, 0.7, 0.05], { r: [Math.sin(i * 2.1) * 0.25, 0, -Math.cos(i * 2.1) * 0.25] })),
+      pulse(P(oct(), mat('#ff5fd2', { emissive: '#ff5fd2', glow: 3.5 }), [0, 0.88, 0], [0.22, 0.32, 0.22]), 1.3),
+      spin(at(P(torus(0.08), mat('#ff5fd2', { emissive: '#a03a80', glow: 2.2 }), [0, 0, 0], [0.5, 0.5, 0.5], { r: [H, 0, 0] }), 0, 0.65, 0), 1.2, 'z'));
+    case 'recycler': return G(pad(0.44, PAL.ash), P(rbox(0.12), mat('#7a7068', { rough: 0.8 }), [0, 0.2, 0], [0.62, 0.36, 0.44]),
+      P(taper(0.4, 1), M.gun(), [-0.2, 0.46, 0], [0.18, 0.16, 0.2]), P(cyl(8), M.steel(), [0.2, 0.5, 0.1], [0.09, 0.4, 0.09]), smoke(0.2, 0.75, 0.1),
+      P(rbox(0.1), M.hazard(), [0.31, 0.12, 0], [0.01, 0.12, 0.3]), P(cone(6), mat('#a8957a', { rough: 1 }), [-0.36, 0.1, -0.2], [0.22, 0.18, 0.22]), P(rbox(0.1), M.team(A), [0, 0.39, 0], [0.64, 0.025, 0.08]));
+    case 'smelter': return G(pad(0.44, '#3a3028'), P(rbox(0.12), mat('#5a5048', { rough: 0.8 }), [-0.05, 0.22, 0], [0.56, 0.4, 0.46]),
+      P(cyl(10, 0.8), mat('#4a4038'), [0.2, 0.62, 0.1], [0.16, 0.6, 0.16]), pulse(P(cyl(10), mat('#ff7a20', { emissive: '#ff5a10', glow: 3.4 }), [0.2, 0.93, 0.1], [0.12, 0.02, 0.12]), 2.2), smoke(0.2, 1.05, 0.1),
+      pulse(P(rbox(0.1), mat('#ff7a20', { emissive: '#ff5a10', glow: 2.6 }), [0.235, 0.15, -0.1], [0.01, 0.12, 0.16]), 1.6), P(rbox(0.1), M.team(A), [-0.05, 0.43, 0], [0.58, 0.025, 0.08]));
+    case 'fabricator': {
+      const g = G(pad(0.44), P(rbox(0.12), M.hull(), [0, 0.2, 0], [0.6, 0.36, 0.48]), P(rbox(0.1), M.team(A), [0, 0.39, 0], [0.62, 0.025, 0.08]),
+        P(dome(), mat('#ffd166', { emissive: '#8a6a10', glow: 1.4, rough: 0.3 }), [0.05, 0.38, 0], [0.32, 0.18, 0.32]), at(dish(0.1), -0.2, 0.38, 0.12));
+      windowRow(g, 0.305, 0.2, 0, 4, 0.1);
+      return g;
+    }
+    case 'refinery': return G(pad(0.46), ...[-0.24, 0, 0.24].map((x, i) => at(tank(0.11, 0.5 + i * 0.08, i === 1 ? PAL.ceramic : PAL.ceramicDark), x, 0.03, (i - 1) * 0.08)),
+      pipe([-0.24, 0.4, -0.08], [0.24, 0.45, 0.08]), pipe([0, 0.2, 0], [0.3, 0.15, -0.3]), P(rbox(0.1), M.hazard(), [0, 0.3, 0], [0.62, 0.02, 0.04]),
+      at(beacon(PAL.red, 0.03, 1), 0, 0.72, 0), P(rbox(0.1), M.team(A), [0.3, 0.08, -0.3], [0.1, 0.1, 0.1]));
+    case 'solar': {
+      const g = G(pad(0.48, '#2a2e32'));
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 2; j++) {
+        const panel = G(P(rbox(0.05), mat('#1d3a6e', { metal: 0.85, rough: 0.2, emissive: '#0a1a40', glow: 0.5 }), [0, 0, 0], [0.26, 0.015, 0.22]), P(rbox(0.05), M.steel(), [0, -0.01, 0], [0.27, 0.01, 0.23]));
+        panel.rotation.z = 0.45;
+        g.add(at(G(P(cyl(5), M.steel(), [0, 0.07, 0], [0.025, 0.14, 0.025]), at(panel, 0, 0.15, 0)), -0.3 + i * 0.3, 0.03, -0.14 + j * 0.3));
+      }
+      g.add(P(rbox(0.1), M.team(A), [0.38, 0.06, 0.3], [0.08, 0.06, 0.08]));
+      return g;
+    }
+    case 'geothermal': return G(pad(0.44, '#4a3a2c'), P(cyl(16, 0.72), mat('#b0a090', { rough: 0.85 }), [0, 0.36, 0], [0.56, 0.66, 0.56]), P(cyl(16), M.gun(), [0, 0.7, 0], [0.42, 0.03, 0.42]),
+      smoke(0, 0.85, 0), pulse(P(cyl(10), mat('#ffb347', { emissive: '#c05a10', glow: 2 }), [0.3, 0.05, 0.25], [0.18, 0.02, 0.18]), 0.9), P(rbox(0.1), M.team(A), [0, 0.4, 0], [0.51, 0.03, 0.08]));
+    case 'reactor': return G(pad(0.48), ...[-0.24, 0.22].map(x => G(P(cyl(16, 0.7), mat('#c8c0b8', { rough: 0.8 }), [x, 0.4, 0.05], [0.36, 0.76, 0.36]), smoke(x, 0.88, 0.05))),
+      P(dome(), M.hull2(), [0, 0.03, -0.3], [0.32, 0.3, 0.32]), pulse(P(rbox(0.1), M.teamGlow('#7fd0ff', 2), [0, 0.12, -0.15], [0.12, 0.02, 0.02]), 1),
+      P(rbox(0.1), M.hazard(), [-0.24, 0.6, 0.05], [0.3, 0.03, 0.3]), P(rbox(0.1), M.team(A), [0.22, 0.6, 0.05], [0.29, 0.03, 0.29]));
+    case 'fusion': return G(pad(0.48), P(torus(0.22, 28), M.steel(), [0, 0.3, 0], [0.7, 0.7, 0.9], { r: [H, 0, 0] }),
+      pulse(P(sph(14, 10), mat('#9fe0ff', { emissive: '#4fb0ff', glow: 3.4 }), [0, 0.3, 0], 0.22), 1.6),
+      ...[0, 1, 2, 3].map(i => P(rbox(0.1), M.gun(), [Math.cos(i * H) * 0.38, 0.15, Math.sin(i * H) * 0.38], [0.08, 0.3, 0.08])), P(rbox(0.1), M.team(A), [0, 0.06, 0], [0.41, 0.05, 0.08]));
+    case 'zpt': return G(pad(0.48, PAL.shadow), P(hex(), M.dark(), [0, 0.15, 0], [0.6, 0.24, 0.6]),
+      pulse(P(sph(16, 12), mat('#e0b0ff', { emissive: '#c080ff', glow: 3.6 }), [0, 0.6, 0], 0.32), 0.8),
+      ...[0, 1].map(i => spin(at(P(torus(0.04, 32), mat('#e0b0ff', { emissive: '#8a50d0', glow: 2 }), [0, 0, 0], 0.62 + i * 0.12, { r: [H + i * 0.6, i, 0] }), 0, 0.6, 0), 0.8 + i * 0.5, i ? 'x' : 'z')));
+    case 'lab': {
+      const g = G(pad(0.44), P(rbox(0.12), M.hull(), [0, 0.2, 0], [0.6, 0.36, 0.46]), P(dome(), M.hull2(), [0.08, 0.38, 0], [0.38, 0.3, 0.38]),
+        P(rbox(0.05), M.dark(), [0.08, 0.5, 0], [0.04, 0.12, 0.38]), at(dish(0.12), -0.2, 0.38, 0.1), P(rbox(0.1), M.team(A), [0, 0.39, 0], [0.62, 0.025, 0.08]));
+      windowRow(g, 0.305, 0.2, 0, 4, 0.1); windowRow(g, -0.305, 0.2, 0, 4, 0.1);
+      return g;
+    }
+    case 'xenolab': return G(pad(0.44, PAL.shadow), P(rbox(0.12), mat('#2a3a3a', { metal: 0.6 }), [0, 0.2, 0], [0.6, 0.36, 0.46]),
+      pulse(P(dome(), mat('#3ef0c0', { emissive: '#1a7a60', glow: 1.8, opacity: 0.8 }), [0, 0.38, 0], [0.44, 0.36, 0.44]), 0.7),
+      P(oct(), mat('#2a3a3a', { metal: 0.85, rough: 0.3 }), [0, 0.48, 0], [0.16, 0.2, 0.12]), P(rbox(0.1), M.team(A), [0, 0.39, 0], [0.62, 0.025, 0.08]));
+    case 'observatory': return G(pad(0.44), P(cyl(16), M.hull(), [0, 0.2, 0], [0.52, 0.36, 0.52]), P(dome(), M.hull(), [0, 0.38, 0], [0.52, 0.42, 0.52]),
+      P(rbox(0.05), M.dark(), [0, 0.5, 0], [0.5, 0.06, 0.1], { r: [0, 0, -0.5] }), P(cyl(10), M.gun(), [0.18, 0.62, 0], [0.09, 0.4, 0.09], { r: [0, 0, -0.8] }),
+      P(cyl(16), M.team(A), [0, 0.37, 0], [0.54, 0.03, 0.54]));
+    case 'warehouse': return G(pad(0.46, PAL.ash), P(rbox(0.08), mat('#8a8070', { rough: 0.8 }), [0, 0.18, 0], [0.82, 0.32, 0.52]),
+      P(halfcyl(), mat('#7a7060', { rough: 0.7, metal: 0.5 }), [0, 0.34, 0], [0.52, 0.82, 0.52], { r: [0, H, H] }),
+      P(rbox(0.05), M.hazard(), [0.42, 0.12, 0], [0.01, 0.2, 0.26]), P(rbox(0.05), M.team(A), [0, 0.34, 0.265], [0.8, 0.03, 0.01]),
+      ...[0, 1, 2].map(i => P(rbox(0.15), M.olive(), [-0.3 + i * 0.12, 0.06, 0.34], [0.1, 0.08, 0.08])));
+    case 'depot': return G(pad(0.48), ...[[-0.25, -0.15, PAL.rust], [0.05, -0.15, A], [-0.1, 0.2, PAL.hazard], [0.3, 0.15, PAL.olive], [0.05, -0.15, PAL.ceramicDark]].map(([x, z, c], i) =>
+      P(rbox(0.12), M.team(c as string), [x as number, 0.13 + (i === 4 ? 0.22 : 0), z as number], [0.28, 0.21, 0.2])), at(crane(0.85, 0.5), 0.35, 0.03, -0.3, 2.4), at(beacon(PAL.hazard, 0.03, 1.2), 0.35, 0.92, -0.3));
+    case 'distcenter': {
+      const g = G(pad(0.5), P(rbox(0.1), M.hull(), [0, 0.25, 0], [0.92, 0.46, 0.6]), P(rbox(0.1), M.team(A), [0, 0.49, 0], [0.94, 0.03, 0.08]),
+        ...[-0.3, 0, 0.3].map(x => P(rbox(0.05), M.dark(), [x, 0.15, 0.305], [0.2, 0.22, 0.01])), at(antenna(0.3), 0.35, 0.5, 0.2), at(dish(0.12), -0.3, 0.5, -0.1));
+      windowRow(g, 0.465, 0.36, 0, 5, 0.1);
+      return g;
+    }
+    case 'barracks': return G(pad(0.46, PAL.ash), P(halfcyl(), M.olive(), [0, 0.02, 0], [0.6, 0.9, 0.6], { r: [0, H, H] }), P(rbox(0.05), M.dark(), [0.45, 0.14, 0], [0.01, 0.2, 0.14]),
+      P(rbox(0.05), M.glassLit(), [0.45, 0.25, 0], [0.01, 0.03, 0.14]), at(G(P(cyl(4), M.steel(), [0, 0.25, 0], [0.015, 0.5, 0.015]), P(rbox(0.05), M.team(A), [0.08, 0.44, 0], [0.16, 0.1, 0.005])), -0.38, 0.03, 0.32),
+      ...[0, 1, 2].map(i => P(rbox(0.1), M.olive(), [-0.1 + i * 0.12, 0.08, -0.38], [0.08, 0.1, 0.08])));
+    case 'vehiclebay': return G(pad(0.5), P(rbox(0.08), mat('#7a7a70', { rough: 0.8 }), [0, 0.26, 0], [0.9, 0.48, 0.62]), P(rbox(0.05), M.dark(), [0.455, 0.2, 0], [0.01, 0.34, 0.42]),
+      ...[0, 1, 2, 3, 4].map(i => P(rbox(0.02), M.hazard(), [0.46, 0.06 + i * 0.07, 0], [0.008, 0.03, 0.44])), P(rbox(0.05), M.team(A), [0, 0.51, 0], [0.93, 0.03, 0.08]),
+      at(beacon(PAL.hazard, 0.03, 1.5), 0.46, 0.45, 0.25), at(beacon(PAL.hazard, 0.03, 1.5, 0.5), 0.46, 0.45, -0.25));
+    case 'navaldock': return G(P(rbox(0.05), mat('#6a5a4a', { rough: 0.9 }), [0, 0.06, 0], [0.9, 0.08, 0.28]), P(rbox(0.05), mat('#6a5a4a'), [0.35, 0.06, 0.3], [0.2, 0.08, 0.5]),
+      ...[-0.3, 0, 0.3].map(x => P(cyl(6), mat('#3a2e24'), [x, -0.05, 0.16], [0.05, 0.3, 0.05])), P(rbox(0.1), M.gun(), [-0.22, 0.3, -0.05], [0.3, 0.42, 0.26]),
+      P(rbox(0.05), M.team(A), [-0.22, 0.52, -0.05], [0.31, 0.03, 0.27]), at(crane(0.7, 0.4), 0.1, 0.1, -0.05, 0.4), at(beacon(PAL.green, 0.03, 0.9), 0.44, 0.15, 0.53));
+    case 'launch': return G(P(hex(), mat('#4a4f55', { rough: 0.9 }), [0, 0.03, 0], [1.5, 0.06, 1.5]), P(cyl(20), M.dark(), [0, 0.065, 0], [0.5, 0.01, 0.5]),
+      P(torus(0.05), M.hazard(), [0, 0.07, 0], [0.62, 0.62, 0.62], { r: [H, 0, 0] }),
+      P(rbox(0.05), M.gun(), [0.32, 0.6, 0], [0.12, 1.2, 0.12]), ...[0.3, 0.6, 0.9].map(y => P(rbox(0.05), M.gun(), [0.2, y, 0], [0.22, 0.04, 0.05])),
+      P(capsule(), M.hull(), [0, 0.55, 0], [0.24, 0.62, 0.24]), P(cone(12), M.team(A), [0, 1.0, 0], [0.24, 0.26, 0.24]),
+      ...[0, 1, 2].map(i => P(taper(0.2, 1), M.hull2(), [Math.cos(i * 2.1) * 0.12, 0.26, Math.sin(i * 2.1) * 0.12], [0.12, 0.18, 0.02], { r: [0, -i * 2.1, 0] })),
+      at(beacon(PAL.red, 0.04, 1), 0.32, 1.22, 0), at(beacon(PAL.hazard, 0.03, 0.8, 0.3), -0.55, 0.08, 0.3), at(beacon(PAL.hazard, 0.03, 0.8, 0.6), -0.55, 0.08, -0.3));
+    case 'turret': return G(P(hex(), mat('#55595e', { rough: 0.85 }), [0, 0.1, 0], [0.56, 0.2, 0.56]),
+      spin(at(G(P(taper(0.7, 0.8), M.gun(), [0, 0, 0], [0.32, 0.16, 0.28]), P(cyl(8), M.steel(), [0.3, 0.02, 0.05], [0.04, 0.42, 0.04], { r: [0, 0, H] }), P(cyl(8), M.steel(), [0.3, 0.02, -0.05], [0.04, 0.42, 0.04], { r: [0, 0, H] }),
+        P(rbox(0.1), M.team(A), [-0.05, 0.085, 0], [0.2, 0.012, 0.2]), P(rbox(0.2), M.red(), [0.17, 0.05, 0], [0.012, 0.025, 0.06])), 0, 0.28, 0), 0.25));
+    case 'sensor': return G(pad(0.3), P(cyl(6, 0.4), M.steel(), [0, 0.6, 0], [0.14, 1.2, 0.14]), at(dish(0.28), 0, 1.15, 0), at(beacon(PAL.teal, 0.04, 1.8), 0, 1.45, 0),
+      P(rbox(0.1), M.team(A), [0, 0.2, 0], [0.16, 0.06, 0.16]));
+    case 'terraformer': return G(pad(0.5, '#3a4a30'), P(cyl(10, 0.6), mat('#9ab0a0', { rough: 0.6 }), [0, 0.85, 0], [0.42, 1.7, 0.42]),
+      spin(at(P(torus(0.08, 28), mat('#8fd16a', { emissive: '#4a8a30', glow: 2.4 }), [0, 0, 0], 0.72, { r: [H, 0, 0] }), 0, 1.25, 0), 0.6, 'z'),
+      spin(at(P(torus(0.06, 28), mat('#8fd16a', { emissive: '#4a8a30', glow: 2 }), [0, 0, 0], 0.5, { r: [H, 0, 0] }), 0, 0.6, 0), -0.9, 'z'),
+      smoke(0, 1.8, 0), ...[0, 1, 2].map(i => P(rbox(0.1), M.gun(), [Math.cos(i * 2.1) * 0.32, 0.2, Math.sin(i * 2.1) * 0.32], [0.1, 0.36, 0.1])));
+    case 'xcapital': return G(P(hex(), mat('#3a3a44', { rough: 0.7 }), [0, 0.05, 0], [1.6, 0.1, 1.6]),
+      ...[[0, 0, 1.5], [0.38, 0.2, 0.95], [-0.32, 0.25, 1.05], [0.1, -0.38, 0.85], [-0.38, -0.2, 0.75], [0.4, -0.2, 0.6]].map(([x, z, h], i) =>
+        G(P(cone(6), mat(A, { metal: 0.5, rough: 0.35 }), [x, h / 2 + 0.1, z], [0.32 - i * 0.02, h, 0.32 - i * 0.02]), pulse(P(sph(8, 6), M.teamGlow(A, 3), [x, h + 0.1, z], 0.05 + (i === 0 ? 0.06 : 0)), 0.8 + i * 0.2))),
+      spin(at(P(torus(0.04, 36), M.teamGlow(A, 2), [0, 0, 0], 1.1, { r: [H, 0, 0] }), 0, 0.5, 0), 0.3, 'z'));
+
+    // ---------- station modules
+    case 'stationcore': return G(P(cyl(12), M.hull(), [0, 0, 0], [0.8, 1.6, 0.8]), P(cyl(12), M.gun(), [0, 0.85, 0], [0.5, 0.1, 0.5]), P(cyl(12), M.gun(), [0, -0.85, 0], [0.5, 0.1, 0.5]),
+      spin(P(torus(0.1, 28), M.steel(), [0, 0, 0], 1.6, { r: [H, 0, 0] }), 0.3, 'z'), P(cyl(12), M.team(A), [0, 0.3, 0], [0.82, 0.08, 0.82]),
+      ...[-1, 1].map(s => G(P(rbox(0.05), mat('#1d3a6e', { metal: 0.85, rough: 0.2, emissive: '#0a1a40', glow: 0.5 }), [s * 1.7, 0, 0], [1.3, 0.02, 0.55]), P(rbox(0.05), M.steel(), [s * 0.95, 0, 0], [0.3, 0.06, 0.06]))),
+      at(beacon(PAL.red, 0.06, 1), 0, 0.95, 0), at(antenna(0.5), 0.2, 0.9, 0.2));
+    case 'ring': return spin(G(P(torus(0.12, 48), M.hull(), [0, 0, 0], [5, 5, 6.5], { r: [H, 0, 0] }), ...[0, 1, 2, 3].map(i => P(rbox(0.05), M.steel(), [Math.cos(i * H) * 1.25, 0, Math.sin(i * H) * 1.25], [Math.abs(Math.cos(i * H)) * 2.4 + 0.06, 0.06, Math.abs(Math.sin(i * H)) * 2.4 + 0.06]))), 0.15);
+    case 'shipyard': return G(...[0, 0.5].map(y => P(rbox(0.05), M.steel(), [0, y, 0], [1.6, 0.06, 0.06])), ...[-0.8, 0.8].map(x => P(rbox(0.05), M.steel(), [x, 0.25, 0], [0.06, 0.56, 0.06])),
+      ...[-0.4, 0, 0.4].map(x => P(rbox(0.05), M.hazard(), [x, 0.25, 0], [0.03, 0.5, 0.03])), at(beacon(PAL.hazard, 0.05, 1.2), 0.8, 0.55, 0), at(beacon(PAL.hazard, 0.05, 1.2, 0.5), -0.8, 0.55, 0));
+    case 'foldyard': return G(spin(P(torus(0.07, 40), M.fold(), [0, 0, 0], 2.4), 0.4, 'z'), P(rbox(0.05), M.steel(), [0, 0, 0], [2.2, 0.08, 0.08]), P(rbox(0.05), M.steel(), [0, 0, 0], [0.08, 2.2, 0.08]));
+    case 'tether': return G(P(cyl(6), mat('#cfefff', { emissive: '#4a7a9a', glow: 1.5 }), [0, -6, 0], [0.05, 12, 0.05]), ...[1, 3, 5].map(i => blink(P(sph(6, 4), mat(PAL.teal, { emissive: PAL.teal, glow: 3 }), [0, -i * 2, 0], 0.08), 1, i * 0.2)));
+    default: return G(P(rbox(), M.hull2(), [0, 0.2, 0], [0.5, 0.4, 0.5]));
   }
 }

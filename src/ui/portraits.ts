@@ -12,6 +12,8 @@ function setup() {
     renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, preserveDrawingBuffer: true });
     renderer.setSize(SIZE, SIZE);
     renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.1;
   } catch { renderer = null; }
   return renderer;
 }
@@ -22,8 +24,8 @@ function shoot(obj: THREE.Object3D, key: string, yaw = -0.7): string {
   const r = setup();
   if (!r) return '';
   const scene = new THREE.Scene();
-  scene.add(new THREE.HemisphereLight(0xdfefff, 0x302820, 1.4));
-  const d = new THREE.DirectionalLight(0xffffff, 2.4); d.position.set(3, 5, 4); scene.add(d);
+  scene.add(new THREE.HemisphereLight(0x9fc4ff, 0x5a4636, 1.3));
+  const d = new THREE.DirectionalLight(0xffe2c0, 2.8); d.position.set(3, 5, 4); scene.add(d);
   const rim = new THREE.DirectionalLight(0x6fd6ff, 1.2); rim.position.set(-4, 2, -3); scene.add(rim);
   obj.rotation.y = yaw;
   scene.add(obj);

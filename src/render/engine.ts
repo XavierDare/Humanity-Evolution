@@ -1,5 +1,11 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { EffectComposer } from 'three/examples/jsm/postprocessing/EffectComposer.js';
+import { RenderPass } from 'three/examples/jsm/postprocessing/RenderPass.js';
+import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPass.js';
+import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
+import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
+import { KEY_LIGHT, SKY_BOUNCE, GROUND_BOUNCE } from './palette';
 import { UNIT_MAP } from '../data/units';
 import { BUILDING_MAP } from '../data/buildings';
 import { FACTION_MAP, laneId } from '../data/factions';
@@ -29,6 +35,37 @@ export const OWNER_COLOR = (o: string) => o === 'player' ? '#4fe3ff' : o === 'ra
 
 const SYS_SCALE = 1;      // system view units
 const tileTop = (e: number) => 0.12 + e * 1.1;
+const BEVEL = 0.07;
+const WATER_Y = 0.16;
+
+// Colour grade + vignette, applied in linear space before tone mapping (see docs/ART.md).
+const GradeShader = {
+  uniforms: { tDiffuse: { value: null }, vignette: { value: 0.32 }, lift: { value: new THREE.Vector3(0.004, 0.006, 0.012) } },
+  vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: `uniform sampler2D tDiffuse; uniform float vignette; uniform vec3 lift; varying vec2 vUv;
+    void main(){ vec4 c = texture2D(tDiffuse, vUv); vec2 d = vUv - 0.5; float v = 1.0 - vignette * smoothstep(0.25, 0.85, length(d * vec2(1.25, 1.0)));
+      c.rgb = c.rgb * v + lift; gl_FragColor = c; }`,
+};
+
+/** Water surface material: standard lighting plus a moving ripple pattern in world space. */
+function waterMaterial() {
+  const m = new THREE.MeshStandardMaterial({ color: '#2a7fb0', roughness: 0.18, metalness: 0.2, transparent: true, opacity: 0.78, flatShading: false });
+  const uTime = { value: 0 };
+  m.onBeforeCompile = sh => {
+    sh.uniforms.uTime = uTime;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTime; varying vec3 vWPos;')
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+        float w1 = sin(vWPos.x * 2.3 + uTime * 1.1) * sin(vWPos.z * 1.7 - uTime * 0.8);
+        float w2 = sin((vWPos.x + vWPos.z) * 4.1 - uTime * 1.9);
+        float rip = smoothstep(0.55, 1.0, w1 * 0.6 + w2 * 0.4);
+        diffuseColor.rgb = mix(diffuseColor.rgb * 0.85, vec3(0.62, 0.86, 0.95), rip * 0.45);
+        totalEmissiveRadiance += vec3(0.02, 0.06, 0.09) * rip;`);
+  };
+  m.userData.uTime = uTime;
+  return m;
+}
 
 interface Seg { phase: number; pts: THREE.Vector3[] }
 interface UnitVis { obj: THREE.Group; segs: Seg[]; t: number; dying?: number; pos: THREE.Vector3; key: string }
@@ -71,6 +108,12 @@ export class Engine {
   private stars: THREE.Points;
   private sun: THREE.DirectionalLight;
   private keys = new Set<string>();
+  private composer: EffectComposer;
+  private bloom: UnrealBloomPass;
+  private capMesh: THREE.InstancedMesh | null = null;
+  private waterMesh: THREE.InstancedMesh | null = null;
+  private animNodes: THREE.Object3D[] = [];
+  private animScan = 0;
 
   constructor(container: HTMLElement, labels: HTMLElement) {
     this.labelsEl = labels;
@@ -79,13 +122,22 @@ export class Engine {
     this.renderer.shadowMap.enabled = true;
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     container.appendChild(this.renderer.domElement);
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.1, 3000);
+    this.composer = new EffectComposer(this.renderer);
+    this.composer.addPass(new RenderPass(this.scene, this.camera));
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.55, 0.45, 1.25);
+    this.composer.addPass(this.bloom);
+    this.composer.addPass(new ShaderPass(GradeShader));
+    this.composer.addPass(new OutputPass());
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
     this.scene.add(this.root, this.unitLayer, this.fx, this.overlay, this.ambient, this.lensGroup);
-    this.scene.add(new THREE.HemisphereLight(0xbfd8ff, 0x302820, 0.9));
-    this.sun = new THREE.DirectionalLight(0xfff2dd, 2.2);
+    this.scene.add(new THREE.HemisphereLight(SKY_BOUNCE, GROUND_BOUNCE, 0.75));
+    this.sun = new THREE.DirectionalLight(KEY_LIGHT, 2.2);
+    this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.02;
     this.sun.castShadow = true;
     this.sun.shadow.mapSize.set(2048, 2048);
     this.scene.add(this.sun, this.sun.target);
@@ -114,6 +166,8 @@ export class Engine {
     const p = this.renderer.domElement.parentElement!;
     const w = p.clientWidth, h = p.clientHeight;
     this.renderer.setSize(w, h);
+    this.composer.setPixelRatio(this.renderer.getPixelRatio());
+    this.composer.setSize(w, h);
     this.camera.aspect = w / Math.max(1, h);
     this.camera.updateProjectionMatrix();
   }
@@ -128,7 +182,7 @@ export class Engine {
     for (const f of this.flags.values()) f.remove();
     this.flags.clear();
     this.clearGroup(this.lensGroup);
-    this.pickables = []; this.tileMesh = null; this.fogSig = ''; this.buildSig = '';
+    this.pickables = []; this.tileMesh = null; this.capMesh = null; this.waterMesh = null; this.animScan = 0; this.fogSig = ''; this.buildSig = '';
     this.setLabels([]);
     const c = this.controls;
     c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
@@ -336,14 +390,24 @@ export class Engine {
     const sc = this.sun.shadow.camera as THREE.OrthographicCamera;
     sc.left = -50; sc.right = 50; sc.top = 50; sc.bottom = -50; sc.far = 200; sc.updateProjectionMatrix();
     const b = U.bodies[bodyId];
-    this.scene.fog = new THREE.Fog(b.kind === 'ruined' ? 0x2a2420 : 0x10141c, 60, 140);
+    this.scene.fog = new THREE.Fog(b.kind === 'ruined' ? 0x3a2e26 : b.kind === 'ice' ? 0x1c2836 : 0x141a24, 55, 140);
+    const tileMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.92, metalness: 0.04 });
     const geo = new THREE.CylinderGeometry(HEX_SIZE * 0.985, HEX_SIZE * 0.985, 1, 6);
     geo.translate(0, 0.5, 0);
-    const im = new THREE.InstancedMesh(geo, new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.95, metalness: 0.05 }), w * h);
+    const im = new THREE.InstancedMesh(geo, tileMat, w * h);
     im.receiveShadow = true;
     im.userData.pickHex = bodyId;
     this.tileMesh = im;
-    this.root.add(im); this.pickables.push(im);
+    // bevelled cap: a short frustum on top of each prism, unscaled so every tile gets the same chamfer
+    const capGeo = new THREE.CylinderGeometry(HEX_SIZE * 0.9, HEX_SIZE * 0.985, BEVEL, 6);
+    capGeo.translate(0, BEVEL / 2, 0);
+    const cap = new THREE.InstancedMesh(capGeo, tileMat, w * h);
+    cap.receiveShadow = true; cap.userData.pickHex = bodyId;
+    this.capMesh = cap;
+    this.root.add(im, cap); this.pickables.push(im, cap);
+    const water = new THREE.InstancedMesh(new THREE.CylinderGeometry(HEX_SIZE, HEX_SIZE, 0.02, 6), waterMaterial(), w * h);
+    water.count = 0; water.receiveShadow = true;
+    this.waterMesh = water; this.root.add(water);
     // ground skirt
     const base = new THREE.Mesh(new THREE.PlaneGeometry(w * 2 + 40, h * 1.5 + 40), new THREE.MeshStandardMaterial({ color: '#0a0c10' }));
     base.rotation.x = -Math.PI / 2; base.position.set(center.x, -0.01, center.z); this.root.add(base);
@@ -356,7 +420,8 @@ export class Engine {
     const sig = (s.explored[bodyId] ?? '') + '|' + s.surveyed.includes(bodyId) + '|' + s.turn + '|' + s.units.length + '|' + s.cleared.length;
     if (sig === this.fogSig) return;
     this.fogSig = sig;
-    const im = this.tileMesh!;
+    const im = this.tileMesh!, cap = this.capMesh!, water = this.waterMesh!;
+    let nWater = 0;
     const m = new THREE.Matrix4(), col = new THREE.Color();
     const r = mulberry(hashStr(bodyId + 'tint'));
     this.root.remove(this.decorations);
@@ -370,11 +435,15 @@ export class Engine {
       const vis = exp && tileVisible(s, bodyId, c, rr);
       const T = TERRAIN[t.t];
       const top = exp ? tileTop(t.e) : 0.05;
-      m.makeScale(1, top, 1); m.setPosition(p.x, 0, p.z);
+      m.makeScale(1, Math.max(0.01, top - BEVEL), 1); m.setPosition(p.x, 0, p.z);
       im.setMatrixAt(i, m);
+      m.makeTranslation(p.x, Math.max(0.01, top - BEVEL), p.z);
+      cap.setMatrixAt(i, m);
       if (!exp) col.set('#0d1015');
-      else { col.set(T.color).multiplyScalar(0.88 + r() * 0.24); if (!vis) col.multiplyScalar(0.5); }
-      im.setColorAt(i, col);
+      else { col.set(T.color).multiplyScalar(0.88 + r() * 0.24); if (T.water) col.multiplyScalar(0.55); if (!vis) col.multiplyScalar(0.5); }
+      im.setColorAt(i, col.clone().multiplyScalar(0.82));
+      cap.setColorAt(i, col);
+      if (exp && T.water) { m.makeTranslation(p.x, Math.max(WATER_Y, top + 0.012), p.z); water.setMatrixAt(nWater, m); water.setColorAt(nWater, col.set(vis ? (t.t === 'deep' ? '#1f6a9a' : '#3a9ac0') : '#1a3a50')); nWater++; }
       if (!exp) continue;
       const y = top;
       if (t.t === 'forest' || t.t === 'jungle') for (let k = 0; k < 4; k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
@@ -387,8 +456,9 @@ export class Engine {
         this.decorations.add(fm);
       }
     }
-    im.instanceMatrix.needsUpdate = true;
-    if (im.instanceColor) im.instanceColor.needsUpdate = true;
+    for (const x of [im, cap, water]) { x.instanceMatrix.needsUpdate = true; if (x.instanceColor) x.instanceColor.needsUpdate = true; }
+    water.count = nWater;
+    this.animScan = 0;
     const inst = (geo: THREE.BufferGeometry, material: THREE.Material, list: THREE.Vector3[], scale: (i: number) => THREE.Vector3) => {
       if (!list.length) return;
       const x = new THREE.InstancedMesh(geo, material, list.length);
@@ -421,9 +491,9 @@ export class Engine {
         const p = new THREE.Mesh(new THREE.BoxGeometry(0.02, 0.5, 0.02), mat('#444')); p.position.set(0.2, 0.25, 0); add(p);
         const fl = new THREE.Mesh(new THREE.BoxGeometry(0.15, 0.1, 0.01), mat('#e67e22')); fl.position.set(0.28, 0.45, 0); add(fl); break; }
       case 'geo': { const m = new THREE.Mesh(new THREE.SphereGeometry(0.2, 8, 6), mat('#ffffff', { opacity: 0.35 })); m.position.y = 0.3; add(m);
-        const v = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.06, 8), mat('#ffb347', { emissive: '#a04a10' })); add(v); break; }
+        const v = new THREE.Mesh(new THREE.CylinderGeometry(0.12, 0.16, 0.06, 8), mat('#ffb347', { emissive: '#a04a10', glow: 1.5 })); add(v); break; }
       case 'flora': for (let i = 0; i < 3; i++) { const m = new THREE.Mesh(new THREE.SphereGeometry(0.08, 6, 4), mat('#8fd16a')); m.position.set(i * 0.12 - 0.12, 0.06, (i % 2) * 0.1); add(m); } break;
-      case 'aquifer': { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.02, 12), mat('#5fb8ff', { emissive: '#1a4a7a' })); m.position.y = 0.01; add(m); break; }
+      case 'aquifer': { const m = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.22, 0.02, 12), mat('#5fb8ff', { emissive: '#1a4a7a', glow: 1 })); m.position.y = 0.01; add(m); break; }
     }
     return G;
   }
@@ -547,7 +617,7 @@ export class Engine {
     const t = tileAt(getSurface(this.U, body), h.c, h.r);
     const p = hexToWorld(h.c, h.r);
     const off = idx ? [[0, 0], [0.42, 0.2], [-0.42, 0.2], [0, -0.45], [0.4, -0.3], [-0.4, -0.3]][idx % 6] : [0, 0];
-    return new THREE.Vector3(p.x + off[0], TERRAIN[t.t].water ? 0.12 : tileTop(t.e), p.z + off[1]);
+    return new THREE.Vector3(p.x + off[0], TERRAIN[t.t].water ? Math.max(WATER_Y, tileTop(t.e) + 0.012) : tileTop(t.e), p.z + off[1]);
   }
 
   private syncUnits() {
@@ -572,8 +642,10 @@ export class Engine {
         const copies = Math.min(3, u.count);
         for (let i = 0; i < copies; i++) { const m = i ? model.clone() : model; m.position.set(-i * 0.18, 0, i * 0.18); obj.add(m); }
         if (this.view.kind === 'surface') {
-          const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.03, 16), mat(OWNER_COLOR(u.owner), { emissive: OWNER_COLOR(u.owner), opacity: 0.85 }));
-          disc.position.y = 0.015; obj.add(disc);
+          const disc = new THREE.Mesh(new THREE.CylinderGeometry(0.36, 0.36, 0.02, 20), mat('#0c1016', { opacity: 0.55 }));
+          disc.position.y = 0.01; obj.add(disc);
+          const rim = new THREE.Mesh(new THREE.TorusGeometry(0.36, 0.022, 4, 28), mat(OWNER_COLOR(u.owner), { emissive: OWNER_COLOR(u.owner), glow: 1.1 }));
+          rim.rotation.x = Math.PI / 2; rim.position.y = 0.025; obj.add(rim);
         }
         obj.scale.setScalar(scale);
         obj.traverse(o => { o.userData.pick = { kind: 'unit', id: u.id }; (o as THREE.Mesh).castShadow = true; });
@@ -704,6 +776,41 @@ export class Engine {
     if (this.pendingSegs.length > 200) this.pendingSegs = [];
   }
 
+  /** Drive the userData animation hooks set by models.ts (spin, blink, bob, pulse, rock, smoke). */
+  private animate(dt: number, t: number) {
+    this.animScan -= dt;
+    if (this.animScan <= 0) {
+      this.animScan = 0.5;
+      this.animNodes = [];
+      const scan = (root: THREE.Object3D) => root.traverse(o => {
+        const u = o.userData;
+        if (u.spin || u.blink || u.bob || u.pulse || u.rock || u.smoke) {
+          if (!u.base) u.base = { s: o.scale.clone(), y: o.position.y };
+          this.animNodes.push(o);
+        }
+      });
+      scan(this.root); scan(this.unitLayer);
+    }
+    const wm = this.waterMesh?.material as THREE.MeshStandardMaterial | undefined;
+    if (wm?.userData.uTime) wm.userData.uTime.value = t;
+    for (const o of this.animNodes) {
+      const u = o.userData, base = u.base as { s: THREE.Vector3; y: number };
+      if (u.spin) {
+        const sp = u.spin === true ? { speed: 1, axis: 'y' } : u.spin;
+        o.rotation[sp.axis as 'x' | 'y' | 'z'] += dt * sp.speed;
+      }
+      if (u.blink) { const on = Math.sin(t * Math.PI * 2 * u.blink.speed * 0.5 + u.blink.phase * 6.28) > 0.2; o.scale.copy(base.s).multiplyScalar(on ? 1 : 0.35); }
+      if (u.pulse) o.scale.copy(base.s).multiplyScalar(1 + Math.sin(t * u.pulse.speed * 3 + o.id) * 0.12);
+      if (u.bob) o.position.y = base.y + Math.sin(t * u.bob.speed * 2 + o.id * 0.7) * u.bob.amp;
+      if (u.rock) o.rotation.z = Math.sin(t * u.rock.speed * 2) * u.rock.amp;
+      if (u.smoke) {
+        const k = ((t * 0.35 + u.smoke.i / 3) % 1);
+        o.position.y = k * 0.45; o.scale.copy(base.s).multiplyScalar(0.6 + k * 1.6);
+        o.visible = k < 0.92;
+      }
+    }
+  }
+
   frame() {
     const dt = Math.min(0.05, this.clock.getDelta());
     const t = this.clock.elapsedTime;
@@ -776,7 +883,7 @@ export class Engine {
       m.position.y = Math.min(A.y, B.y) + 0.06 + Math.abs(Math.sin(w.t * 40)) * 0.01;
       m.rotation.y = Math.atan2(-(B.z - A.z), B.x - A.x);
     }
-    for (const o of this.root.children) if (o.type === 'Group') o.traverse(c => { if (c.userData.spin) c.rotation.y += dt; });
+    this.animate(dt, t);
     for (const sp of [...this.fx.children]) {
       sp.userData.life += dt;
       const l = sp.userData.life;
@@ -785,7 +892,9 @@ export class Engine {
       if (l > 0.9) { this.fx.remove(sp); const el = sp.userData.label as HTMLElement; el?.remove(); this.labels = this.labels.filter(x => x.el !== el); }
     }
     if (this.view.kind !== 'surface') this.root.rotation.y = 0;
-    this.renderer.render(this.scene, this.camera);
+    // bloom only pays off where emissives are on screen; space views keep it lighter so stars don't smear
+    this.bloom.strength = this.view.kind === 'surface' ? 0.55 : 0.4;
+    this.composer.render(dt);
     // labels
     const w = this.renderer.domElement.clientWidth, h = this.renderer.domElement.clientHeight;
     const v = new THREE.Vector3();
