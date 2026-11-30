@@ -1,3 +1,19 @@
-node_modules
-dist
-release
+# Unreal Engine
+Binaries/
+Intermediate/
+Saved/
+DerivedDataCache/
+.vs/
+.vscode/
+*.sln
+*.suo
+*.VC.db
+*.opensdf
+*.sdf
+Plugins/*/Binaries/
+Plugins/*/Intermediate/
+
+# Web prototype leftovers
+node_modules/
+dist/
+release/
