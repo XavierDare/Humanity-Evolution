@@ -18,6 +18,7 @@ import { Engine, type Pick, type ViewRef } from './render/engine';
 import {
   catIcon, cityDrawer, cleanMsg, endTurnCluster, endTurnPrompt, esc, objectiveCard, outliner, paintPopupArt, popupHtml, screenHtml,
   selectionPanel, strip, topBar, tracker, type PopupData, type Sel,
+  setTechCat,
 } from './ui/hud';
 import { icon } from './ui/icons';
 import { RouteDialog } from './ui/routeDialog';
@@ -435,6 +436,7 @@ document.addEventListener('click', e => {
     case 'flyto': res(orderTransit(s, un(), arg)); break;
     case 'jumpto': res(orderJump(s, un(), arg)); break;
     case 'spaceattack': res(spaceAttack(s, un(), unitById(s, Number(arg))!)); break;
+    case 'techcat': setTechCat(id); break;
     case 'tech': {
       const t = TECH_MAP[id];
       if ((e as MouseEvent).shiftKey) { const q = s.research.queue; s.research.queue = q.includes(id) ? q.filter(x => x !== id) : [...q, id]; break; }

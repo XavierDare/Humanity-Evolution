@@ -18,7 +18,7 @@ import { mulberry, hashStr } from '../world/rng';
 import { uni, type GameState, type Unit } from '../sim/state';
 import { EVENTS, type SimEvent } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { buildingModel, deadTree, mat, unitModel } from './models';
+import { buildingModel, civilianModel, deadTree, forkliftModel, mat, ruinGeometries, unitModel } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
 import { findPath, neighbors } from '../world/hex';
@@ -630,7 +630,7 @@ export class Engine {
       else if ((t.t === 'ash' || t.t === 'plains' || t.t === 'tundra') && r() < 0.3) for (let k = 0; k < 1 + Math.floor(r() * 2); k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));   // lone dead trees
       if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.3, y, p.z + (r() - 0.5) * 0.3), 0.55 + r() * 0.3]);
       if (t.t === 'hills') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z), 0.25]);
-      if (t.t === 'ruins') for (let k = 0; k < 3; k++) ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
+      if (t.t === 'ruins') { ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 0.3, y, p.z + (r() - 0.5) * 0.3)); if (r() < 0.4) ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 0.9, y, p.z + (r() - 0.5) * 0.9)); }
       if (t.f && !s.cleared.includes(`${bodyId}:${c}:${rr}`) && !s.settlements.some(st => st.body === bodyId && st.buildings.some(bl => bl.c === c && bl.r === rr && bl.type !== 'road' && bkind(bl.type) !== 'city'))) {
         const fm = this.featureModel(t.f);
         fm.position.set(p.x + 0.35, y, p.z + 0.3);
@@ -663,8 +663,19 @@ export class Engine {
     }
     const pg = new THREE.ConeGeometry(0.75, 1, 5); pg.translate(0, 0.5, 0);
     inst(pg, mat(U.bodies[bodyId].kind === 'ice' ? '#e8f0f4' : '#8c8a88'), peaks.map(p => p[0]), i => new THREE.Vector3(peaks[i][1], peaks[i][1] * 0.9, peaks[i][1]));
-    const rg = new THREE.BoxGeometry(0.22, 0.4, 0.22); rg.translate(0, 0.2, 0);
-    inst(rg, mat('#5e5a58'), ruins, () => new THREE.Vector3(1, 0.5 + Math.random() * 1.6, 1));
+    // the owner's ruined buildings: mostly the concrete block, the (heavier) wooden shack on one ruin in five
+    const ruinMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, side: THREE.DoubleSide, color: new THREE.Color(1.3, 1.25, 1.2) });
+    const hash = (p: THREE.Vector3) => ((p.x * 12.9898 + p.z * 78.233) % 1 + 1) % 1;
+    for (let v = 0; v < 2; v++) {
+      const list = ruins.filter(p => (hash(p) < 0.2 ? 0 : 1) === v);
+      if (!list.length) continue;
+      for (const geo of ruinGeometries(v)) {
+        const x = new THREE.InstancedMesh(geo, ruinMat, list.length);
+        const mm = new THREE.Matrix4(), q = new THREE.Quaternion();
+        list.forEach((p, i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(p) * 37 % 6.28); const sc = (v ? 0.55 : 0.5) + (hash(p) * 7 % 1) * 0.3; mm.compose(p, q, new THREE.Vector3(sc, sc, sc)); x.setMatrixAt(i, mm); });
+        x.castShadow = true; x.receiveShadow = true; this.decorations.add(x);
+      }
+    }
     this.root.add(this.decorations);
   }
 
@@ -803,18 +814,16 @@ export class Engine {
     this.setLabels(labels);
   }
 
-  /** Little people and carts walking between a settlement's buildings. */
+  /** Civilians (the owner's PSX civilian pack) and forklifts going about a settlement. */
   private spawnCitizens(st: GameState['settlements'][number], spots: THREE.Vector3[]) {
     if (spots.length < 2) return;
     const n = Math.min(24, Math.round(st.pop * 0.8) + 2);
     const r = mulberry(st.id * 7919);
-    const bodyGeo = new THREE.CapsuleGeometry(0.055, 0.11, 2, 5);
-    const cols = ['#d0c8b8', '#a0b8c8', '#c8a890', '#90a8a0'];
     for (let i = 0; i < n; i++) {
       const cart = i % 6 === 5;
-      const m = cart ? new THREE.Mesh(new THREE.BoxGeometry(0.2, 0.1, 0.12), mat('#d4ac0d')) : new THREE.Mesh(bodyGeo, mat(cols[i % 4]));
-      m.castShadow = false;
-      m.userData.walk = { a: Math.floor(r() * spots.length), b: Math.floor(r() * spots.length), t: r(), speed: (cart ? 0.25 : 0.12) * (0.7 + r() * 0.6), spots, off: new THREE.Vector3((r() - 0.5) * 0.5, 0, (r() - 0.5) * 0.5) };
+      const m = cart ? forkliftModel() : civilianModel(Math.floor(r() * 6));
+      m.traverse(o => { o.castShadow = false; });
+      m.userData.walk = { a: Math.floor(r() * spots.length), b: Math.floor(r() * spots.length), t: r(), speed: (cart ? 0.18 : 0.1) * (0.7 + r() * 0.6), spots, cart, off: new THREE.Vector3((r() - 0.5) * 0.5, 0, (r() - 0.5) * 0.5) };
       this.ambient.add(m);
     }
   }
@@ -1483,8 +1492,8 @@ export class Engine {
       if (w.t >= 1) { w.t = 0; w.a = w.b; w.b = Math.floor(Math.random() * w.spots.length); }
       const A = w.spots[w.a] as THREE.Vector3, B = w.spots[w.b] as THREE.Vector3;
       m.position.lerpVectors(A, B, w.t).add(w.off);
-      m.position.y = Math.min(A.y, B.y) + 0.06 + Math.abs(Math.sin(w.t * 40)) * 0.01;
-      m.rotation.y = Math.atan2(-(B.z - A.z), B.x - A.x);
+      m.position.y = Math.min(A.y, B.y) + 0.005 + (w.cart ? 0 : Math.abs(Math.sin(w.t * 40)) * 0.008);   // models stand on their feet/wheels
+      if (Math.hypot(B.x - A.x, B.z - A.z) > 0.01) m.rotation.y = Math.atan2(-(B.z - A.z), B.x - A.x);
     }
     this.animate(dt, t);
     { const cur = this.anims; this.anims = []; for (const a of cur) if (a(dt)) this.anims.push(a); } // effects may start new effects (impacts) while updating

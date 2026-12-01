@@ -11,6 +11,11 @@ import { CHAR_SNIPER } from './assets/char_sniper';
 import { CHAR_RECON } from './assets/char_recon';
 import { CHAR_HAZMAT } from './assets/char_hazmat';
 import { CHAR_ROBOT } from './assets/char_robot';
+import { CHAR_MARINE_R1 } from './assets/char_marine_r1';
+import { CHAR_MARINE_R2 } from './assets/char_marine_r2';
+import { CHAR_HEAVY_LMG } from './assets/char_heavy_lmg';
+import { CHAR_RECON_C } from './assets/char_recon_c';
+import { CHAR_HAZMAT_F } from './assets/char_hazmat_f';
 import { VEHICLES } from './assets/vehicles';
 import { PROPS } from './assets/props';
 
@@ -201,7 +206,8 @@ function supplyTruck(team: string) {
 
 // ------------------------------------------------------------ imported soldier with bullpup rifle (see tools/bake_soldier.py)
 type CharAsset = typeof SOLDIER;
-const CHARS: Record<string, CharAsset> = { soldier: SOLDIER, marine_e: CHAR_MARINE_E, sniper: CHAR_SNIPER, recon: CHAR_RECON, hazmat: CHAR_HAZMAT, robot: CHAR_ROBOT };
+const CHARS: Record<string, CharAsset> = { soldier: SOLDIER, marine_e: CHAR_MARINE_E, sniper: CHAR_SNIPER, recon: CHAR_RECON, hazmat: CHAR_HAZMAT, robot: CHAR_ROBOT,
+  marine_r1: CHAR_MARINE_R1, marine_r2: CHAR_MARINE_R2, heavy_lmg: CHAR_HEAVY_LMG, recon_c: CHAR_RECON_C, hazmat_f: CHAR_HAZMAT_F };
 const charGeo = new Map<string, { tag: number; geo: THREE.BufferGeometry }[]>();
 const charMats = new Map<string, THREE.Material[]>();
 const b64 = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
@@ -262,9 +268,9 @@ function trooper(team: string, x: number, z: number, yaw: number, phase: number,
   g.userData.bones = Object.fromEntries(bones.map(b => [b.name, b]));
   return g;
 }
-/** A team of figures in formation. */
-function fireTeam(team: string, slots: [number, number][], key = 'soldier', extra?: (g: THREE.Group) => void, suit?: string) {
-  const g = G(...slots.map(([x, z], i) => trooper(team, x, z, (i % 2 ? 0.12 : -0.1) * (i ? 1 : 0.3), i * 1.37, suit, key)));
+/** A team of figures in formation; `key` may give each slot its own figure (mixed weapons). */
+function fireTeam(team: string, slots: [number, number][], key: string | string[] = 'soldier', extra?: (g: THREE.Group) => void, suit?: string) {
+  const g = G(...slots.map(([x, z], i) => trooper(team, x, z, (i % 2 ? 0.12 : -0.1) * (i ? 1 : 0.3), i * 1.37, suit, Array.isArray(key) ? key[i % key.length] : key)));
   extra?.(g);
   return g;
 }
@@ -303,15 +309,20 @@ function staticModel(lib: Record<string, StaticAsset>, key: string, bright = 1.3
 // ownership shows in the coloured ring under each unit, so imported vehicles keep their own paint
 const vehicle = (key: string, _team: string) => staticModel(VEHICLES, key);
 export const deadTree = (i: number) => staticGeometries(PROPS, `tree${i % 3}`);
+/** Ruined buildings from the owner's packs: 0 = wooden shack (heavy, used sparingly), 1 = shattered concrete block. */
+export const ruinGeometries = (i: number) => staticGeometries(PROPS, `ruin${i}`);
+/** Settlement life: six civilians (forward +x) and the forklift. */
+export const civilianModel = (i: number) => staticModel(PROPS, `civ${i % 6}`, 1.25);
+export const forkliftModel = () => staticModel(PROPS, 'forklift', 1.3);
 
 // ------------------------------------------------------------ units
 /** Units built from the owner's imported models. */
 function importedUnit(key: string, c: string): THREE.Group | null {
   switch (key) {
-    case 'recon': return fireTeam(c, [[0.08, 0.08], [-0.08, -0.08]], 'recon');
-    case 'hazmat': return fireTeam(c, [[0.16, 0], [0.02, 0.17], [0.02, -0.17], [-0.14, 0]], 'hazmat');
+    case 'recon': return fireTeam(c, [[0.08, 0.08], [-0.08, -0.08]], ['recon', 'recon_c']);
+    case 'hazmat': return fireTeam(c, [[0.16, 0], [0.02, 0.17], [0.02, -0.17], [-0.14, 0]], ['hazmat_f', 'hazmat', 'hazmat', 'hazmat_f']);
     case 'robots': return fireTeam(c, [[0.14, 0.06], [-0.08, 0.15], [-0.06, -0.14]], 'robot');
-    case 'heavyteam': return fireTeam(c, [[0.04, 0.16], [0.02, -0.17], [-0.14, 0.02]], 'soldier', g => {
+    case 'heavyteam': return fireTeam(c, [[0.04, 0.16], [0.02, -0.17], [-0.14, 0.02]], ['heavy_lmg', 'marine_r1', 'heavy_lmg'], g => {
       const mg = staticModel(VEHICLES, 'mgturret'); mg.scale.setScalar(0.55); mg.position.set(0.2, 0, 0); g.add(mg);   // tripod machine gun
     });
     case 'technical': return staticModel(VEHICLES, 'technical');   // raiders carry no owner marking
@@ -337,7 +348,7 @@ export function unitModel(key: string, color: string): THREE.Group {
   if (imported) return imported;
   switch (key) {
     // ---------- infantry
-    case 'infantry': return fireTeam(c, WEDGE5);
+    case 'infantry': return fireTeam(c, WEDGE5, ['soldier', 'marine_r1', 'marine_r2', 'marine_r1', 'soldier']);   // mixed rifles from the gun pack
     case 'infantry_e': return fireTeam(c, WEDGE5, 'marine_e');
     case 'sniper': return fireTeam(c, [[0.1, 0.1], [-0.06, -0.12]], 'sniper');
     case 'exo': {

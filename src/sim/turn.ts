@@ -41,7 +41,7 @@ export function newGame(seed = (Date.now() % 2147483647) || 7): GameState {
     const h = ring[k++] ?? hq;
     return spawnUnit(s, type, 'player', { k: 'surf', body: 'sol:terra', c: h.c, r: h.r }, { mp: UNIT_MAP[type].mp, acted: false });
   };
-  for (const t of ['recon', 'rover', 'marines', 'marines', 'guntruck', 'settler', 'engineer']) sp(t);
+  for (const t of ['recon', 'recon', 'marines', 'marines', 'settler', 'engineer']) sp(t);
   populateWorld(s);
   initFallout(s);
   refreshExplored(s);

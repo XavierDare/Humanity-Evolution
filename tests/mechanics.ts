@@ -50,7 +50,7 @@ ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stat
 // 2b. lost convoys are rebuilt by the origin
 {
   const cv = s.units.find(u => u.route === (r as any).id)!;
-  s.units = s.units.filter(u => u !== cv); (r as any).convoy = null;
+  s.units = s.units.filter(u => u !== cv); (r as any).convoy = null; (r as any).down = 0;   // freshly lost (raiders may already have hit it)
   turns(s, 1);
   assert.notEqual(hq.stock, outpost.stock, 'losing the convoy splits the network');
   hq.stock.scrap = 400; hq.stock.alloys = 400;
@@ -96,7 +96,7 @@ ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stat
   const q = newGame(77);
   q.units = q.units.filter(u => u.owner === 'player');
   const qt = getSurface(uni(q), 'sol:terra');
-  const rover = q.units.find(u => u.type === 'rover')!;
+  const rover = q.units.find(u => u.type === 'recon')!;   // the scouts walk the queued route
   const rl = rover.loc as any;
   const near = hexesInRange(rl, 7, qt.w, qt.h).filter(h => hexDist2(h, rl) >= 5 && (pathTo(q, rover, h)?.length ?? 99) <= 9);
   const a = near[0];
@@ -106,9 +106,9 @@ ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stat
   assert.equal(queueMove(q, rover, b, true), null);
   assert.ok(rover.dest && rover.waypoints?.length === 1, 'two orders queued');
   let visitedA = false;
-  for (let i = 0; i < 10 && (rover.dest || rover.waypoints); i++) { turns(q, 1); q.units = q.units.filter(u => u.owner === 'player'); if (!rover.waypoints) visitedA = true; }
+  for (let i = 0; i < 18 && (rover.dest || rover.waypoints); i++) { turns(q, 1); q.units = q.units.filter(u => u.owner === 'player'); if (!rover.waypoints) visitedA = true; }
   const at = rover.loc as any;
-  assert.ok(visitedA && !rover.dest && at.c === b.c && at.r === b.r, `rover reached the second waypoint (at ${at.c},${at.r}, wanted ${b.c},${b.r})`);
+  assert.ok(visitedA && !rover.dest && at.c === b.c && at.r === b.r, `scouts reached the second waypoint (at ${at.c},${at.r}, wanted ${b.c},${b.r})`);
   ok('queued waypoints followed across turns');
 }
 

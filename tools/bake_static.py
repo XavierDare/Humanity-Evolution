@@ -9,9 +9,11 @@ spec.json: {"models": [{
     "bbox": [[x0,y0,z0],[x1,y1,z1]]   (optional: only meshes whose centre lies inside, in source world units)
     "include"/"exclude": ["substring", ...]   (optional: filter by prim path)
     "texture": "override.jpg"          (optional: one texture for every mesh)
+    "textures": {"substring": "tex.jpg"} (optional: texture per mesh, matched on prim path)
     "tris": 2500, "fit": "length"|"height"|"width", "size": 0.55,
     "forward": "+x"|"-x"|"+z"|"-z",     (which source axis is the front; the game's front is +x)
     "tint": ["substring", ...]          (optional: faces of these meshes are tinted with the owner's colour)
+    "rot": [x, y, z]                    (optional: extra rotation in degrees, for sources modelled lying down)
 }]}
 
 Colours are sampled from the base-colour texture at each triangle's corners and averaged, so every face gets one
@@ -125,6 +127,8 @@ def load_model(m):
         for gprim, faces in groups:
             tex_path, const = material_color(gprim, stage_dir)
             if m.get('texture'): tex_path = m['texture']
+            for sub, tp in m.get('textures', {}).items():   # per-mesh texture overrides (OBJ packs without materials)
+                if sub in path: tex_path = tp
             sel = np.ones(len(tri_v), bool) if faces is None else np.isin(tri_face, list(faces))
             col[sel] = const
             if tex_path and uv is not None:
@@ -144,6 +148,12 @@ def load_model(m):
     if not Ps: raise SystemExit(f"{m['name']}: no meshes matched")
     P = np.concatenate(Ps) * mpu * 100; F = np.concatenate(Fs); C = np.concatenate(Cs); T = np.concatenate(Tags)
     if zup: P = np.c_[P[:, 0], P[:, 2], -P[:, 1]]
+    if 'rot' in m:   # extra rotation in degrees [x, y, z] for sources modelled lying down
+        for ax, deg in zip('xyz', m['rot']):
+            if not deg: continue
+            a = np.radians(deg); c, s_ = np.cos(a), np.sin(a)
+            R = {'x': [[1, 0, 0], [0, c, -s_], [0, s_, c]], 'y': [[c, 0, s_], [0, 1, 0], [-s_, 0, c]], 'z': [[c, -s_, 0], [s_, c, 0], [0, 0, 1]]}[ax]
+            P = P @ np.array(R).T
     return P, F, C, T
 
 def weld(P, F, tol):

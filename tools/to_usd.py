@@ -3,6 +3,9 @@ import sys, bpy, os
 src, dst = sys.argv[1], sys.argv[2]
 if src.endswith('.blend'):
     bpy.ops.wm.open_mainfile(filepath=src)
+elif src.lower().endswith('.obj'):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.wm.obj_import(filepath=src)
 else:
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.import_scene.fbx(filepath=src)

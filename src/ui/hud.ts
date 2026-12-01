@@ -405,45 +405,77 @@ function depthOf(t: TechDef, memo: Map<string, number>): number {
   const d = t.prereqs.length ? 1 + Math.max(...t.prereqs.map(p => depthOf(TECH_MAP[p], memo))) : 0;
   memo.set(t.id, d); return d;
 }
+/** Which category the research screen shows ('all' = every lane). */
+let techCat = 'all';
+export function setTechCat(c: string) { techCat = c; }
 function techTree(s: GameState) {
   const techs = TECHS.filter(t => !t.faction);
   const memo = new Map<string, number>();
-  const order = Object.keys(BRANCH_INFO);
-  const cols = new Map<number, TechDef[]>();
-  for (const t of techs) { const d = depthOf(t, memo); (cols.get(d) ?? cols.set(d, []).get(d)!).push(t); }
-  const CW = 250, RH = 84, pos = new Map<string, [number, number]>();
-  let maxRows = 0;
-  for (const [d, list] of cols) {
-    list.sort((a, b) => order.indexOf(a.branch) - order.indexOf(b.branch) || a.cost - b.cost);
-    list.forEach((t, i) => pos.set(t.id, [d * CW, 26 + i * RH]));
-    maxRows = Math.max(maxRows, list.length);
-  }
-  const W = cols.size * CW, H = 26 + maxRows * RH;
-  const rate = researchRate(s);
-  let lines = '';
-  for (const t of techs) for (const p of t.prereqs) {
-    const a = pos.get(p), b = pos.get(t.id); if (!a || !b) continue;
-    const x1 = a[0] + 214, y1 = a[1] + 36, x2 = b[0], y2 = b[1] + 36;
-    const lit = hasTech(s, p);
-    lines += `<path d="M${x1} ${y1} C ${x1 + 22} ${y1}, ${x2 - 22} ${y2}, ${x2} ${y2}" stroke="${lit ? '#5f8fa8' : '#2a3a4c'}" stroke-width="${lit ? 2 : 1.5}" fill="none"/>`;
-  }
-  const cards = techs.map(t => {
-    const [x, y] = pos.get(t.id)!;
-    const done = hasTech(s, t.id), cur = s.research.current === t.id, avail = researchable(s, t.id);
-    const qi = s.research.queue.indexOf(t.id);
-    const turns = rate > 0 ? Math.ceil(t.cost / rate) : '∞';
-    return `<div class="tcard ${done ? 'done' : cur ? 'cur' : avail ? 'avail' : 'locked'}" style="left:${x}px;top:${y}px;--bc:${BRANCH_INFO[t.branch].color}" ${done ? '' : `data-act="tech" data-id="${t.id}"`}${tip(`<h4>${esc(t.name)}</h4>${esc(t.desc)}${t.prereqs.length ? `<div class="dim small">Requires ${t.prereqs.map(p => esc(TECH_MAP[p].name)).join(', ')}</div>` : ''}`)}>
-      <b>${esc(t.name)}</b><div class="meta">${icon('research', '', 12)}${t.cost}${done ? '' : ` · ${turns}t`}${t.resCost ? ' ' + costHtml(t.resCost, hqOf(s).stock) : ''}</div><div class="ds">${esc(t.desc)}</div>
-      ${qi >= 0 ? `<span class="qn">${qi + 1}</span>` : ''}${cur ? `<div class="pb" style="width:${(s.research.progress / t.cost) * 100}%"></div>` : ''}</div>`;
-  }).join('');
-  const heads = [...cols.keys()].map(d => `<div class="colhead" style="left:${d * CW}px">Tier ${d + 1}</div>`).join('');
-  const legend = `<div class="legend">${Object.entries(BRANCH_INFO).map(([, b]) => `<span style="--c:${b.color}">${b.name}</span>`).join('')}</div>`;
+  const lanesAll = Object.keys(BRANCH_INFO).filter(b => techs.some(t => t.branch === b));
   const xeno = TECHS.filter(t => t.faction);
-  const xenoHtml = `<div class="cat" style="margin-top:18px">Xeno technologies (${xeno.filter(t => hasTech(s, t.id)).length}/${xeno.length})</div><div class="fgrid">${xeno.map(t => {
+  if (techCat !== 'all' && techCat !== 'xeno' && !lanesAll.includes(techCat)) techCat = 'all';
+  const rate = researchRate(s);
+  // ---- status strip: current project, rate and queue
+  const cur = s.research.current ? TECH_MAP[s.research.current] : null;
+  const curHtml = cur
+    ? `<div class="rs-cur" style="--bc:${BRANCH_INFO[cur.branch].color}"><span class="k">Researching</span><b>${esc(cur.name)}</b><div class="rs-bar"><i style="width:${(s.research.progress / cur.cost) * 100}%"></i></div><span class="dim small">${Math.floor(s.research.progress)}/${cur.cost} · ${rate > 0 ? Math.ceil((cur.cost - s.research.progress) / rate) + ' turns' : 'stalled'}</span></div>`
+    : `<div class="rs-cur idle"><span class="k">Researching</span><b class="bad">Nothing: pick a technology</b></div>`;
+  const queue = s.research.queue.filter(q => q !== s.research.current);
+  const queueHtml = `<div class="rs-queue"><span class="k">Queue</span>${queue.length ? queue.map((q, i) => `<span class="rs-q" style="--bc:${BRANCH_INFO[TECH_MAP[q].branch].color}" data-act="tech" data-id="${q}"${tip('Shift-click to remove from the queue')}><em>${i + 1}</em>${esc(TECH_MAP[q].name)}</span>`).join('') : '<span class="dim small">empty: shift-click technologies to queue them</span>'}</div>`;
+  const status = `<div class="rs-strip">${curHtml}<div class="rs-rate">${icon('research', '', 16)}<b>${rate.toFixed(1)}</b><span class="dim small">per turn</span></div>${queueHtml}</div>`;
+  // ---- category tabs
+  const count = (b: string) => { const l = techs.filter(t => t.branch === b); return `${l.filter(t => hasTech(s, t.id)).length}/${l.length}`; };
+  const tab = (id: string, name: string, col: string, n: string) => `<div class="rtab${techCat === id ? ' on' : ''}" style="--c:${col}" data-act="techcat" data-id="${id}">${esc(name)}<span>${n}</span></div>`;
+  const tabs = `<div class="rtabs">${tab('all', 'All', '#9fb3c8', `${techs.filter(t => hasTech(s, t.id)).length}/${techs.length}`)}${lanesAll.map(b => tab(b, BRANCH_INFO[b as keyof typeof BRANCH_INFO].name, BRANCH_INFO[b as keyof typeof BRANCH_INFO].color, count(b))).join('')}${tab('xeno', 'Xeno', BRANCH_INFO.xeno.color, `${xeno.filter(t => hasTech(s, t.id)).length}/${xeno.length}`)}</div>`;
+  const xenoHtml = `<div class="fgrid">${xeno.map(t => {
     const known = s.factions[t.faction!].contacted, done = hasTech(s, t.id);
     return `<div class="fcard${known || done ? '' : ' unknown'}" style="--fc:${FACTION_MAP[t.faction!].color}"><b>${known || done ? esc(t.name) : 'Unknown technology'}</b>${done ? ' <span class="good">✓</span>' : ''}<div class="small dim">${known ? esc(FACTION_MAP[t.faction!].name) + ' · ' + esc(t.desc) : 'Held by an undiscovered civilization.'}</div></div>`;
   }).join('')}</div>`;
-  return legend + `<div class="techtree" style="width:${W}px;height:${H}px"><svg width="${W}" height="${H}">${lines}</svg>${heads}${cards}</div>` + xenoHtml;
+  if (techCat === 'xeno') return status + tabs + `<div class="dim" style="margin:4px 0 10px">Alien technologies are not researched: they are traded for in accords or captured with an enemy capital.</div>` + xenoHtml;
+  // ---- swim lanes: one band per category, columns by prerequisite depth
+  const lanes = techCat === 'all' ? lanesAll : [techCat];
+  const shown = techs.filter(t => lanes.includes(t.branch));
+  for (const t of techs) depthOf(t, memo);
+  // compact the columns to the depths actually shown
+  const depths = [...new Set(shown.map(t => memo.get(t.id)!))].sort((x, y) => x - y);
+  const colOf = new Map(depths.map((d, i) => [d, i]));
+  const LW = 142, CW = 228, RH = 80, PAD = 12, HEAD = 22;
+  const pos = new Map<string, [number, number]>();
+  let y = HEAD, bands = '';
+  for (const b of lanes) {
+    const list = shown.filter(t => t.branch === b);
+    const byCol = new Map<number, TechDef[]>();
+    for (const t of list) { const c = colOf.get(memo.get(t.id)!)!; (byCol.get(c) ?? byCol.set(c, []).get(c)!).push(t); }
+    let rows = 1;
+    for (const [c, l] of byCol) { l.sort((p, q) => p.cost - q.cost); l.forEach((t, i) => pos.set(t.id, [LW + c * CW, y + PAD + i * RH])); rows = Math.max(rows, l.length); }
+    const h = rows * RH + PAD * 2 - 8;
+    const bi = BRANCH_INFO[b as keyof typeof BRANCH_INFO];
+    bands += `<div class="lane" style="top:${y}px;height:${h}px;--c:${bi.color}"><div class="lane-h"><b>${esc(bi.name)}</b><span>${count(b)} researched</span></div></div>`;
+    y += h + 6;
+  }
+  const W = LW + depths.length * CW, H = y;
+  let lines = '';
+  // links only inside a category: prerequisites from other categories are named on the card instead
+  for (const t of shown) for (const p of t.prereqs) {
+    const a = pos.get(p), bb = pos.get(t.id); if (!a || !bb || TECH_MAP[p].branch !== t.branch) continue;
+    const x1 = a[0] + 214, y1 = a[1] + 36, x2 = bb[0], y2 = bb[1] + 36;
+    const lit = hasTech(s, p);
+    lines += `<path d="M${x1} ${y1} C ${x1 + 22} ${y1}, ${x2 - 22} ${y2}, ${x2} ${y2}" stroke="${lit ? '#5f8fa8' : '#2a3a4c'}" stroke-width="${lit ? 2 : 1.5}" fill="none"/>`;
+  }
+  const cards = shown.map(t => {
+    const [x, yy] = pos.get(t.id)!;
+    const done = hasTech(s, t.id), isCur = s.research.current === t.id, avail = researchable(s, t.id);
+    const qi = s.research.queue.indexOf(t.id);
+    const turns = rate > 0 ? Math.ceil(t.cost / rate) : '∞';
+    // prerequisites from other categories are easy to miss in a filtered view: name them on the card
+    const outside = t.prereqs.filter(p => TECH_MAP[p].branch !== t.branch && !hasTech(s, p));
+    return `<div class="tcard ${done ? 'done' : isCur ? 'cur' : avail ? 'avail' : 'locked'}" style="left:${x}px;top:${yy}px;--bc:${BRANCH_INFO[t.branch].color}" ${done ? '' : `data-act="tech" data-id="${t.id}"`}${tip(`<h4>${esc(t.name)}</h4>${esc(t.desc)}${t.prereqs.length ? `<div class="dim small">Requires ${t.prereqs.map(p => esc(TECH_MAP[p].name)).join(', ')}</div>` : ''}`)}>
+      <b>${esc(t.name)}</b><div class="meta">${icon('research', '', 12)}${t.cost}${done ? '' : ` · ${turns}t`}${t.resCost ? ' ' + costHtml(t.resCost, hqOf(s).stock) : ''}</div><div class="ds">${outside.length ? `<span class="needs">Needs ${outside.map(p => esc(TECH_MAP[p].name)).join(', ')}</span>` : esc(t.desc)}</div>
+      ${qi >= 0 ? `<span class="qn">${qi + 1}</span>` : ''}${isCur ? `<div class="pb" style="width:${(s.research.progress / t.cost) * 100}%"></div>` : ''}</div>`;
+  }).join('');
+  const heads = depths.map((_, i) => `<div class="colhead" style="left:${LW + i * CW}px">Tier ${i + 1}</div>`).join('');
+  return status + tabs + `<div class="techtree" style="width:${W}px;height:${H}px">${bands}<svg width="${W}" height="${H}">${lines}</svg>${heads}${cards}</div>`
+    + (techCat === 'all' ? `<div class="cat" style="margin-top:18px">Xeno technologies (${xeno.filter(t => hasTech(s, t.id)).length}/${xeno.length})</div>` + xenoHtml : '');
 }
 
 function logistics(s: GameState) {
