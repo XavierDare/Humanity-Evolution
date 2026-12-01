@@ -526,7 +526,7 @@ function settlementFalls(s: GameState, st: Settlement, by: Owner) {
 // ------------------------------------------------------------ space movement
 export function orderTransit(s: GameState, u: Unit, toBody: string): string | null {
   if (u.loc.k !== 'orbit') return 'Ship must be in orbit';
-  if (u.orbitSat) return 'A parked satellite cannot leave its orbit';
+  if (UNIT_MAP[u.type].sat) return 'Satellites stay in orbit of the world they were launched from';
   const from = u.loc.body;
   const U = uni(s);
   if (U.bodies[from].system !== U.bodies[toBody].system) return 'Different system';

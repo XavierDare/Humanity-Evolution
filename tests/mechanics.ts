@@ -4,6 +4,7 @@ import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw, researchable as resear
 import { addAffinity as addAffinityT, choosePerk as choosePerkT, enactDoctrine as enactDoctrineT, excavate as excavateT, excavateError as excavateErrorT, gainXp as gainXpT, resolveEvent as resolveEventT, tickEvents as tickEventsT } from '../src/sim/progression';
 import { getMods as getModsT } from '../src/sim/state';
 import { deploySatellite as deploySatT } from '../src/sim/satellites';
+import { canTrain as canTrainT, deployUnit as deployUnitT } from '../src/sim/economy';
 import { orderTransit as orderTransitT } from '../src/sim/units';
 import { tileVisible as tileVisibleT } from '../src/sim/fog';
 import { defensePower as defensePowerT } from '../src/sim/units';
@@ -361,8 +362,13 @@ ok(`marines hit raider (raider HP ${s.units.includes(raider) ? raider.hp : 'dead
 {
   const g = newGame(97), cap = hqOf(g);
   grant(g, 'p_thrusters', 'o_sats', 'o_spy', 'o_nav');
-  const sat = (t: string) => spawnUnit(g, t, 'player', { k: 'orbit', body: 'sol:terra' }, { mp: 6 });
+  const sat = (t: string) => spawnUnit(g, t, 'player', { k: 'orbit', body: 'sol:terra' }, { mp: 0 });
   endTurn(g);
+  // launched by a city: it goes up over its own world, parked over the launching city
+  assert.equal(canTrainT(g, cap, 'sat_weather'), null, 'any city can launch satellites');
+  const launched = deployUnitT(g, cap, 'sat_weather');
+  assert.ok(launched.loc.k === 'orbit' && launched.loc.body === cap.body && launched.orbitSat?.c === cap.c, 'launched over its city');
+  assert.ok(orderTransitT(g, launched, 'sol:luna'), 'satellites cannot leave their world');
   const e0 = cap.stats.energyProd, r0 = cap.stats.research;
   const solar = sat('sat_solar'), comms = sat('sat_comms');
   assert.equal(deploySatT(g, solar, cap), null); assert.equal(deploySatT(g, comms, cap), null);

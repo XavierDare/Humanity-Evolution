@@ -227,8 +227,8 @@ function unitPanel(s: GameState, u: Unit) {
       }
       if (d.role === 'colony' && b.w) { const t = colonyTechFor(s, b.id); actions += act('landmode', 'landing', 'Choose landing site', 'L', { id: u.id, cls: 'gold', dis: t && !hasTech(s, t) ? `Requires ${TECH_MAP[t].name}` : null }); }
       actions += act('fortify', 'fortify', u.fortified ? 'On station (click to wake)' : 'Hold station: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
-      actions += act('disband', 'disband', 'Scrap ship', 'Del', { id: u.id, cls: 'red' });
-      const dests = sys.bodies.filter(x => x !== l.body && (s.exploredSystems.includes(sys.id) || x.endsWith(':jump')));
+      actions += act('disband', 'disband', d.sat ? 'Deorbit (it burns up harmlessly)' : 'Scrap ship', 'Del', { id: u.id, cls: 'red' });
+      const dests = d.sat ? [] : sys.bodies.filter(x => x !== l.body && (s.exploredSystems.includes(sys.id) || x.endsWith(':jump')));   // satellites never leave their world
       hint += `<div class="stats" style="margin-top:6px">${dests.map(x => {
         const t = Math.max(1, Math.ceil(bodyDistance(U, l.body, x) / (d.mp * m.spaceSpeedMult)));
         return btn('flyto', `${icon('fly', '', 13)} ${esc(U.bodies[x].name)} <span class="dim">${t}t</span>`, { id: u.id, arg: x, cls: 'sm', dis: u.mp <= 0 ? 'Already moved this turn' : null });

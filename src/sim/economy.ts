@@ -9,7 +9,7 @@ import {
   type GameState, type Owner, type Settlement, type Unit,
 } from './state';
 import { spawnUnit, moveCost, killUnit, moveUnitTo } from './units';
-import { settlementCovered } from './satellites';
+import { deploySatellite, settlementCovered } from './satellites';
 import { isExplored, refreshExplored } from './fog';
 
 const RES_MULT: Partial<Record<Res, keyof Mods>> = {
@@ -219,7 +219,7 @@ export function canTrain(s: GameState, st: Settlement, unitId: string): string |
   if (u.tech && !hasTech(s, u.tech)) return 'Requires research';
   if (u.doctrine && !s.paths?.doctrines.includes(u.doctrine)) return 'Requires a path doctrine';
   if (u.routeOnly) return 'Supply vehicles are bought by supply routes';
-  if (u.facility === 'none') return st.orbital ? 'Surface settlements only' : null;
+  if (u.facility === 'none') return st.orbital ? 'Surface settlements only' : u.sat && !hasTech(s, 'p_thrusters') ? 'Requires rockets (Sub-Light Thrusters)' : null;
   if (!hasFacility(st, u.facility)) return `Needs a ${({ barracks: 'Barracks', vehiclebay: 'Vehicle Bay', naval: 'Naval Dock', launch: 'Launch Complex', orbitalyard: 'Orbital Shipyard', foldyard: 'Fold Drive Yard' } as Record<string, string>)[u.facility] ?? u.facility}`;
   return null;
 }
@@ -378,7 +378,10 @@ export function deployUnit(s: GameState, st: Settlement, unitId: string) {
   if (unitId === 'marines' && st.owner === 'player' && hasTech(s, 'w_laser')) {   // new squads come with Gauss rifles
     const u = deployUnitRaw(s, st, unitId); u.refit = 'energy'; return u;
   }
-  return deployUnitRaw(s, st, unitId);
+  const u = deployUnitRaw(s, st, unitId);
+  // a satellite goes up into orbit of its own world and starts out parked over the city that launched it
+  if (def.sat && !st.orbital) deploySatellite(s, u, { c: st.c, r: st.r });
+  return u;
 }
 function deployUnitRaw(s: GameState, st: Settlement, unitId: string) {
   const def = UNIT_MAP[unitId];
