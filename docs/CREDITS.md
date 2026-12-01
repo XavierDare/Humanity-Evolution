@@ -39,7 +39,7 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Raider camps | [Low-poly Survival Tent](https://sketchfab.com/3d-models/low-poly-survival-tent-f3f5283fa07a47e798017bc3c055fe88) | [simonaskLDE](https://sketchfab.com/simonaskLDE) |
 | Mountains | [Mountain low poly](https://sketchfab.com/3d-models/mountain-low-poly-cf8c27b8cc8344a78755505ee42e5a18) | [adventurer](https://sketchfab.com/ahmagh2e) |
 | Expedition sites | [Ancient Ruins](https://sketchfab.com/3d-models/ancient-ruins-105c85f4668245208fe71cac4861cf8c) | [Maksim Batyrev](https://sketchfab.com/c3posw01) |
-| Recon Drone | [UAV Drone](https://sketchfab.com/3d-models/uav-drone-01b83c9f40604cc19278eec23d52980e) | [STALKER](https://sketchfab.com/STALKER72) |
+| Recon Drone | [MQ-9](https://sketchfab.com/3d-models/mq-9-fabe963feb354c5584b51f9c470c3f7e) | [IProZenoN](https://sketchfab.com/IProZenoN) |
 | Tiltrotor Transport | [Quad Tiltrotor Aircraft](https://sketchfab.com/3d-models/quad-tiltrotor-aircraft-e9ebbcdbcd694957af117fba2a9e251a) | [AndriiChykrii](https://sketchfab.com/AndriiChykrii) |
 | Geothermal vents | [[FREE] Lowpoly Volcanic Rocks [Asset Pack]](https://sketchfab.com/3d-models/free-lowpoly-volcanic-rocks-asset-pack-4fe6a72f8afa4bafbd03cf384add10f0) | [SimplePolygon](https://sketchfab.com/SimplePolygon) |
 | Missile battery | [Missile Turret](https://sketchfab.com/3d-models/missile-turret-394cee7296e64174860865623823c787) | [AlexanderRuz](https://sketchfab.com/AlexanderRuz) |
@@ -75,7 +75,7 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Ghul'tar Tunnelers (unique unit) | [Heavy Rock Devil](https://sketchfab.com/3d-models/heavy-rock-devil-3c6205733f1446639166e624b9048cd9) | [PierreHuot](https://sketchfab.com/PierreHuot) |
 | Pelagi warriors, auxiliaries, walker crews and boat crews | [Space cephalopod](https://sketchfab.com/3d-models/space-cephalopod-ae8fefbd633c429998eb3c15ffeb8d4d) | [XennaDemonorph](https://sketchfab.com/demonorph) |
 | Pelagi Tide Riders (unique unit) | [Kraken v2](https://sketchfab.com/3d-models/kraken-v2-4691fa1b881b4d43936b706f18dba169) | [lawtrigg](https://sketchfab.com/lawtrigg) |
-| Quorr warriors, auxiliaries, walker crews and boat crews | [Rock Golem](https://sketchfab.com/3d-models/rock-golem-acca392dee2a45ffb7038d7a7f073956) | [RaySunandar](https://sketchfab.com/IRVF) |
+| Quorr warriors, auxiliaries, walker crews and boat crews | [Golem](https://sketchfab.com/3d-models/golem-a1c5f722efec4ad9832ddb58d426cd48) | [Oleg Karpman](https://sketchfab.com/karpman.cg) |
 | Quorr Storm Callers (unique unit) | [Storm Golem](https://sketchfab.com/3d-models/storm-golem-2f330aae49df4ab9bbf3333fa9767a2a) | [DanielMarsh22](https://sketchfab.com/DanielMarsh22) |
 | Vey warriors, auxiliaries, walker crews and boat crews | [sci fi  desert creature](https://sketchfab.com/3d-models/sci-fi-desert-creature-a510e91d2f91430f9798f6ec78e7f85a) | [Javier Martín Hidalgo](https://sketchfab.com/Jj.Mmhh) |
 | Vey'ru Slug Throwers (unique unit) | [Low-Poly Retro Sci-fi Tank](https://sketchfab.com/3d-models/low-poly-retro-sci-fi-tank-cc57c34389e54571af2f3e31baeafb01) | [martiangold](https://sketchfab.com/martiangold) |

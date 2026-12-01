@@ -200,9 +200,9 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
  },
  {
   "use": "Recon Drone",
-  "title": "UAV Drone",
-  "url": "https://sketchfab.com/3d-models/uav-drone-01b83c9f40604cc19278eec23d52980e",
-  "author": "STALKER"
+  "title": "MQ-9",
+  "url": "https://sketchfab.com/3d-models/mq-9-fabe963feb354c5584b51f9c470c3f7e",
+  "author": "IProZenoN"
  },
  {
   "use": "Tiltrotor Transport",
@@ -416,9 +416,9 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
  },
  {
   "use": "Quorr warriors, auxiliaries, walker crews and boat crews",
-  "title": "Rock Golem",
-  "url": "https://sketchfab.com/3d-models/rock-golem-acca392dee2a45ffb7038d7a7f073956",
-  "author": "RaySunandar"
+  "title": "Golem",
+  "url": "https://sketchfab.com/3d-models/golem-a1c5f722efec4ad9832ddb58d426cd48",
+  "author": "Oleg Karpman"
  },
  {
   "use": "Quorr Storm Callers (unique unit)",

@@ -14,6 +14,7 @@ spec.json: {"models": [{
     "forward": "+x"|"-x"|"+z"|"-z",     (which source axis is the front; the game's front is +x)
     "tint": ["substring", ...]          (optional: faces of these meshes are tinted with the owner's colour)
     "rot": [x, y, z]                    (optional: extra rotation in degrees, for sources modelled lying down)
+    "gamma": 0.6                        (optional: brighten a very dark source, colour ** gamma)
 }]}
 
 Colours are sampled from the base-colour texture at each triangle's corners and averaged, so every face gets one
@@ -205,6 +206,8 @@ def bake(m):
     s = m['size'] / dim
     shift = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
     out = [(t, (V - shift) * s, c) for t, V, c in out]
+    if 'gamma' in m:   # lift very dark source textures (colour ** gamma, gamma < 1 brightens shadows most)
+        out = [(t, V, np.clip(c, 0, 1) ** m['gamma']) for t, V, c in out]
     return out
 
 def encode(name, parts):
