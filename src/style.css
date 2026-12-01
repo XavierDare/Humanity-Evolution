@@ -434,3 +434,9 @@ body.phone .paths { grid-template-columns: 1fr; }
 @keyframes rot { 0%, 30% { transform: rotate(0); } 60%, 100% { transform: rotate(90deg); } }
 body.phone.portrait:not(.rotate-ok) #rotate { display: flex; }
 #strip .endbtn { display: none; }
+/* phone landscape: panels are scaled down so the map stays visible */
+body.phone #selpanel { zoom: 0.72; left: 70px; max-height: calc((100vh - 40px) / 0.72); width: min(520px, 62vw); }
+body.phone #selpanel .hint, body.phone #selpanel .sel-wrap + .dim { font-size: 12px; }
+body.phone #city { zoom: 0.8; top: 40px; bottom: 0; height: auto; }
+body.phone #menu .mm-panel, body.phone #popup .frame { zoom: 0.82; }
+body.phone #screen > .frame { zoom: 0.85; }

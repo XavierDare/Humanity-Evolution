@@ -928,8 +928,8 @@ export function buildingModel(key: string, accent: string): THREE.Group {
 export type PathLook = { path: 'purity' | 'hybrid' | 'xeno' | null; tier: number };
 const LOOK: Record<string, { tint: string; emissive: string; glow: number; metal: number }> = {
   purity: { tint: '#a8c0e0', emissive: '#10243c', glow: 0.25, metal: 0.45 },
-  hybrid: { tint: '#b8f0dc', emissive: '#14a884', glow: 0.55, metal: 0.1 },
-  xeno: { tint: '#c4a0f0', emissive: '#6a1aa8', glow: 0.6, metal: 0.2 },
+  hybrid: { tint: '#b8f0dc', emissive: '#14a884', glow: 0.3, metal: 0.1 },
+  xeno: { tint: '#c8b0e8', emissive: '#5a1a90', glow: 0.25, metal: 0.2 },
 };
 const lookMats = new Map<string, THREE.Material>();
 function lookMaterial(m: THREE.Material, path: string, strength: number) {
@@ -937,7 +937,7 @@ function lookMaterial(m: THREE.Material, path: string, strength: number) {
   let out = lookMats.get(k);
   if (!out) {
     const L = LOOK[path], c = (m as THREE.MeshStandardMaterial).clone();
-    c.color = c.color.clone().lerp(new THREE.Color(L.tint).multiplyScalar(c.color.r + c.color.g + c.color.b > 2 ? 1.4 : 1), 0.55 * strength);
+    c.color = c.color.clone().multiply(new THREE.Color(L.tint).lerp(new THREE.Color(1, 1, 1), 1 - 0.7 * strength));   // tint the baked colours, keep their detail
     c.emissive = new THREE.Color(L.emissive); c.emissiveIntensity = L.glow * strength;
     c.metalness = Math.min(1, (c.metalness ?? 0) + L.metal * strength);
     lookMats.set(k, c); out = c;

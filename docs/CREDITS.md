@@ -38,5 +38,6 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Creature nests | [Grobbo Alien Egg](https://sketchfab.com/3d-models/grobbo-alien-egg-9380040594d646d781675ae664673db7) | [Daniel Hudson](https://sketchfab.com/danielsamhudson) |
 | Raider camps | [Low-poly Survival Tent](https://sketchfab.com/3d-models/low-poly-survival-tent-f3f5283fa07a47e798017bc3c055fe88) | [simonaskLDE](https://sketchfab.com/simonaskLDE) |
 | Mountains | [Mountain low poly](https://sketchfab.com/3d-models/mountain-low-poly-cf8c27b8cc8344a78755505ee42e5a18) | [adventurer](https://sketchfab.com/ahmagh2e) |
+| Expedition sites | [Ancient Ruins](https://sketchfab.com/3d-models/ancient-ruins-105c85f4668245208fe71cac4861cf8c) | [Maksim Batyrev](https://sketchfab.com/c3posw01) |
 
 Other models, music and textures were supplied by the project owner.

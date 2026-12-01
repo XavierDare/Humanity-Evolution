@@ -191,5 +191,11 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "title": "Mountain low poly",
   "url": "https://sketchfab.com/3d-models/mountain-low-poly-cf8c27b8cc8344a78755505ee42e5a18",
   "author": "adventurer"
+ },
+ {
+  "use": "Expedition sites",
+  "title": "Ancient Ruins",
+  "url": "https://sketchfab.com/3d-models/ancient-ruins-105c85f4668245208fe71cac4861cf8c",
+  "author": "Maksim Batyrev"
  }
 ];
