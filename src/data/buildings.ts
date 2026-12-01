@@ -54,6 +54,11 @@ export interface BuildingDef {
   sight?: number;
   max?: number;
   buildable?: boolean;
+  /** stability for the settlement it stands in (recreation) and for every settlement (megaprojects) */
+  stability?: number;
+  empireStability?: number;
+  /** empire-wide modifiers once built (megaprojects) */
+  mods?: Partial<import('./types').Mods>;
   model: string;
 }
 
@@ -146,6 +151,22 @@ export const BUILDINGS: BuildingDef[] = [
   { id: 'missile', kind: 'special', name: 'Missile Battery', desc: 'Long-range guided missiles. Strikes a hostile within 3 hexes every turn for heavy damage.',
     cost: { alloys: 40, components: 15 }, turns: 3, where: 'surface', tech: 'w_md2', workers: 1, energy: -2, defense: 12, range: 3, dmg: 5, model: 'missile' },
 
+  // --------------- society: recreation (one each per settlement)
+  { id: 'commons', name: 'Commons Hall', desc: 'Canteen, chapel, school and meeting hall in one. +10 stability here.',
+    cost: { scrap: 40, alloys: 20 }, turns: 3, where: 'both', workers: 1, energy: -1, stability: 10, max: 1, model: 'hab' },
+  { id: 'holoplex', name: 'Holoplex', desc: 'Shows, games and news feeds from across the colonies. +15 stability here.',
+    cost: { alloys: 60, components: 15 }, turns: 4, where: 'both', tech: 'e_fusion', workers: 2, energy: -3, stability: 15, max: 1, model: 'lab' },
+  // --------------- megaprojects (one per empire, long builds with empire-wide effects)
+  { id: 'arcology', kind: 'special', wonder: true, name: 'Arcology', desc: 'Megaproject. A city in one tower: +60 housing here, +4 stability everywhere.',
+    cost: { alloys: 400, components: 120 }, turns: 20, where: 'surface', tech: 'c_hab', workers: 4, energy: -10, housing: 60, empireStability: 4, max: 1, model: 'archive' },
+  { id: 'seedvault', kind: 'special', wonder: true, name: 'Genesis Seed Vault', desc: 'Megaproject. Every seed Earth ever grew, ready to plant: +20% food, +20% growth.',
+    cost: { alloys: 300, components: 80, food: 300 }, turns: 18, where: 'surface', tech: 's_restore', workers: 3, energy: -6, mods: { foodMult: 0.2, growthMult: 0.2 }, max: 1, model: 'monument' },
+  { id: 'deeparray', kind: 'special', wonder: true, name: 'Deep Space Array', desc: 'Megaproject. Listening dishes across a whole valley: +25% research, +1 sight.',
+    cost: { alloys: 450, components: 150, rare: 60 }, turns: 22, where: 'surface', tech: 'p_ftl', workers: 4, energy: -12, mods: { researchMult: 0.25, sightBonus: 1 }, max: 1, model: 'observatory' },
+  { id: 'unity', kind: 'special', wonder: true, name: 'Unity Spire', desc: 'Megaproject. A beacon seen from every colony: +8 stability everywhere, +15% diplomacy.',
+    cost: { alloys: 350, components: 100, exotics: 20 }, turns: 20, where: 'surface', tech: 'c_mars', workers: 2, energy: -8, empireStability: 8, mods: { diplomacyMult: 0.15 }, max: 1, model: 'monument' },
+  { id: 'shieldgrid', kind: 'special', wonder: true, name: 'Planetary Shield Grid', desc: 'Megaproject. A deflector dome over every settlement: +30% defense, bombardment does half damage.',
+    cost: { alloys: 500, components: 160, exotics: 30 }, turns: 24, where: 'surface', tech: 'x_shields', workers: 3, energy: -15, mods: { defenseMult: 0.3 }, max: 1, model: 'sensor' },
   // --------------- wonders (one per empire)
   { id: 'archive', kind: 'special', wonder: true, name: 'Deep Archive', desc: 'Wonder. A vault holding everything humanity still knows, cross-indexed with alien data. +25 research.',
     cost: { alloys: 200, components: 60, salvage: 40 }, turns: 8, where: 'surface', tech: 'x_analysis', workers: 3, energy: -6, research: 25, max: 1, model: 'archive' },

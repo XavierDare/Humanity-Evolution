@@ -45,9 +45,12 @@ export interface Mods {
   infantryArmor: number; vehicleArmor: number; radProtectInf: number; radProtectVeh: number; robotMult: number;
   /** Leader, paths and artifacts */
   attackMult: number; defenseMult: number; regen: number; expeditionMult: number; affinityMult: number;
+  /** Society: added to every settlement's stability */
+  stability: number;
 }
 
 export const BASE_MODS: Mods = {
+  stability: 0,
   foodMult: 1, waterMult: 1, oreMult: 1, alloyMult: 1, rareMult: 1, salvageMult: 1,
   fuelMult: 1, scrapMult: 1, energyMult: 1, solarMult: 1, researchMult: 1, housingMult: 1,
   componentMult: 1, exoticMult: 1,

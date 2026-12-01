@@ -19,6 +19,7 @@ import { initFallout, tickFallout } from './fallout';
 import { coverage, tickSatellites } from './satellites';
 import { spaceBattles } from './spacewar';
 import { factionWarsTick } from './empire';
+import { tickSociety } from './society';
 import { addSites, gainXp, initProgression, onTechDone, tickEvents, type LeaderSetup } from './progression';
 
 // ------------------------------------------------------------ new game
@@ -185,6 +186,7 @@ function upkeep(s: GameState) {
   unitUpkeep(s);
   for (const st of [...s.settlements]) tickSettlement(s, st);
   settlePools(s);
+  tickSociety(s);
   turretFire(s);
   overwatch(s);
   tickSatellites(s);

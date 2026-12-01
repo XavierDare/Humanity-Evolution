@@ -24,6 +24,7 @@ import { icon } from './ui/icons';
 import { setPedia } from './ui/pedia';
 import { advanceTutorial, tutorialCard } from './ui/tutorial';
 import { buildReport, reportHtml, type Report } from './ui/summary';
+import { decide, decisionChoices, decisionText, decisionTitle, offerAmnesty, setCivic } from './sim/society';
 import { menuHtml, type MenuPage, type MenuState, type SaveInfo } from './ui/menu';
 import { EVENT_MAP, PATHS, PERKS, type EventEffect } from './data/progression';
 import { bombard } from './sim/spacewar';
@@ -621,6 +622,10 @@ function scanLog() {
     popups.push({ kind: 'proposal', faction: f.id, art: s.proposal.kind === 'help' || s.proposal.kind === 'tribute' ? 'raid' : 'contact', title: `${f.name}: ${proposalTitle(s.proposal.kind)}`, text: esc(proposalText(s)),
       choices: [{ label: s.proposal.kind === 'tribute' ? 'Pay the tribute' : s.proposal.kind === 'help' ? 'Join the war' : 'Accept', act: 'propyes', id: '', dis: proposalAcceptError(s) }, { label: s.proposal.kind === 'tribute' ? 'Refuse' : 'Decline', sub: s.proposal.kind === 'help' || s.proposal.kind === 'tribute' ? 'They will take it badly' : '', act: 'propno', id: '' }] });
   }
+  if (s.decision && !popups.some(p => p.kind === 'decision')) {
+    popups.push({ kind: 'decision', art: 'raid', title: decisionTitle(s), text: esc(decisionText(s)),
+      choices: decisionChoices(s).map((c, i) => ({ label: c.label, sub: esc(c.sub), act: 'decide', id: String(i), dis: c.dis })) });
+  }
   if (s.leader?.offer?.length && !popups.some(p => p.kind === 'perk')) {
     popups.push({ kind: 'perk', art: 'objective', title: `${s.leader.name}: level ${s.leader.level}`, text: 'Experience has taught your leader something new. Choose a perk.',
       choices: s.leader.offer.map(id => { const p = PERKS.find(x => x.id === id)!; return { label: p.name, sub: esc(p.desc), act: 'perkpop', id }; }) });
@@ -719,6 +724,9 @@ document.addEventListener('click', e => {
     case 'accord': res(signAccord(s, id)); break;
     case 'peace': res(makePeace(s, id)); break;
     case 'treaty': res(signTreaty(s, id, arg as any)); break;
+    case 'decide': { const err = decide(s, Number(id)); if (err) { toast(err, false); break; } popups.shift(); popupShown = null; break; }
+    case 'civic': { const [slot, cid] = id.split(':'); res(setCivic(s, slot, cid), 'Civic enacted.'); break; }
+    case 'amnesty': res(offerAmnesty(s, Number(id)), 'They accept the amnesty.'); break;
     case 'propyes': case 'propno': { const err = answerProposal(s, a === 'propyes'); if (err) { toast(err, false); break; } popups.shift(); popupShown = null; break; }
     case 'alliance': res(formAlliance(s, id)); break;
     case 'leavealliance': askConfirm(`Leave the alliance with the ${FACTION_MAP[id].name}? The accord stays, but relations drop.`, 'Leave alliance', () => leaveAlliance(s, id)); return;
@@ -808,6 +816,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'p') screen = screen === 'diplomacy' ? null : 'diplomacy';
   else if (k === 'o') screen = screen === 'objectives' ? null : 'objectives';
   else if (k === 'j') screen = screen === 'leader' ? null : 'leader';
+  else if (k === 'k') screen = screen === 'civics' ? null : 'civics';
   else if (k === 'x' && u?.owner === 'player') { const err = excavateError(s, u); if (err) toast(err, false); else excavate(s, u); }
   else if (k === 'h' && u?.owner === 'player') { u.fortified = !u.fortified; if (u.fortified) { nextUnit(); return; } }
   else if (k === 'k' && u?.owner === 'player') { u.mp = 0; nextUnit(); return; }
@@ -849,7 +858,7 @@ function refresh() {
   if (s.tutorial && screen === 'help') s.tutorial.pedia = true;
   advanceTutorial(s, { pediaSeen: !!s.tutorial?.pedia, tutorialTurns: s.turn - (s.tutorial?.t0 ?? s.turn) });
   put('tutorial', tutorialCard(s));
-  put('report', menu ? '' : reportHtml(report, reportOpen));
+  put('report', menu || screen ? '' : reportHtml(report, reportOpen));
   put('objective', objectiveCard(s));
   const city = cityId != null ? settlementById(s, cityId) : undefined;
   if (cityId != null && !city) cityId = null;

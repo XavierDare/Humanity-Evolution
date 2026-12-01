@@ -136,6 +136,10 @@ function spaceAI(s: GameState, u: Unit) {
     if (goal !== l.body) orderTransit(s, u, goal);
     return;
   }
+  if (u.name === 'visit') {   // the survey ship that brings first contact: it stays a while, then folds home
+    if (u.home && s.turn >= u.home.c) { s.units = s.units.filter(x => x !== u); log(s, 'The alien survey ship folds out of Sol.', 'info'); }
+    return;
+  }
   if (d.role === 'transport' && FACTION_MAP[u.owner]?.starfaring && rand(s) < 0.08) {
     const n = U.systems[sys].lanes; const to = n[Math.floor(rand(s) * n.length)];
     if (sys === FACTION_MAP[u.owner].system) orderJump(s, u, to); else orderJump(s, u, FACTION_MAP[u.owner].system);

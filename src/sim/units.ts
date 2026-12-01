@@ -521,7 +521,9 @@ export function assaultSettlement(s: GameState, att: Unit, st: Settlement, dist 
 }
 
 import { captureCapital } from './diplomacy';
+import { rejoin } from './society';
 function settlementFalls(s: GameState, st: Settlement, by: Owner) {
+  if (by === 'player' && st.rebel) { rejoin(s, st); log(s, `${st.name} has been retaken and rejoins humanity.`, 'good'); return; }
   if (by === 'player' && st.owner !== 'player') { captureCapital(s, st); return; }
   if (st.owner === 'player') {
     if (st.id === s.hq) { st.integrity = 10; st.pop *= 0.7; log(s, `☠ ${st.name} was overrun! Defenders barely held the core.`, 'bad'); return; }

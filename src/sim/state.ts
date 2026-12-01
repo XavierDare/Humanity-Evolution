@@ -1,5 +1,8 @@
 import type { Mods, Res, Stock } from '../data/types';
 import { BASE_MODS } from '../data/types';
+import { BUILDING_MAP as BMAP_S } from '../data/buildings';
+import { INNER } from '../data/civics';
+import { civicMods, civicsOf, innerBonuses } from './society';
 import { BACKGROUNDS, DOCTRINE_MAP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
 import { TECH_MAP } from '../data/techs';
 import { FACTIONS } from '../data/factions';
@@ -71,6 +74,14 @@ export interface Settlement {
   poolEnergy?: number;
   /** Power drawn by robotic units homed here (the capital), per turn. */
   unitPower?: number;
+  /** 0-100 (society.ts): contentment of the people; low stability means strikes, riots and uprisings */
+  stability?: number;
+  /** consecutive turns at uprising-level stability */
+  unrest?: number;
+  /** granted self-rule in a separatist crisis: calmer but produces less */
+  autonomy?: boolean;
+  /** a settlement that broke away from humanity in an uprising (owner 'raiders'): who it used to belong to */
+  rebel?: boolean;
 }
 
 export interface SettlementStats {
@@ -141,6 +152,19 @@ export interface GameState {
   options?: GameOptions;
   /** when this state was last written to a save slot (ms since epoch) */
   savedAt?: number;
+  /** civics (data/civics.ts): enacted policy per slot ('free' opens with the Fold Drive) */
+  civics?: Record<string, string | null>;
+  /** stability penalty from a recent change of civics lasts until this turn */
+  civicUnrest?: number;
+  /** humanity's internal factions: lasting mood from events and demands (-50..50), next demand turn */
+  inner?: { mood: Record<string, number>; nextDemand: number };
+  /** running crises (society.ts) and the next turn one may start */
+  crises?: { id: string; target?: number; left: number; mode?: string }[];
+  nextCrisis?: number;
+  /** a decision waiting for the player: a crisis that just broke out, or a faction's demand */
+  decision?: { kind: 'crisis' | 'demand'; id: string; target?: number } | null;
+  /** the alien survey ship that brings first contact once humanity holds orbit has come */
+  surveyShip?: boolean;
   /** guided first game (ui/tutorial.ts): current step, the turn it started, finished, Civilopedia opened */
   tutorial?: { step: number; t0: number; done?: boolean; pedia?: boolean; /** first unit id created after the game began */ base?: number };
   leader?: Leader;
@@ -217,7 +241,9 @@ export function getMods(s: GameState): Mods {
   const L = s.leader, P = s.paths;
   const allies = Object.values(s.factions ?? {}).filter(f => f.status === 'alliance').length;
   const pacts = Object.values(s.factions ?? {}).filter(f => (f.treaties?.research ?? 0) > s.turn).length;
-  const key = allies + ':' + pacts + ':' + s.research.done.join(',') + '|' + (L ? L.background + L.traits.join() + L.perks.join() : '') + '|' + (P ? [pathLevel(P.purity), pathLevel(P.hybrid), pathLevel(P.xeno), P.doctrines.join()].join() : '');
+  const wonders = s.settlements.filter(x => x.owner === 'player').flatMap(x => x.buildings).filter(b => !b.left && BMAP_S[b.type]?.mods).map(b => b.type);
+  const inner = innerBonuses(s);
+  const key = civicsOf(s).join() + '/' + wonders.join() + '/' + inner.join() + '/' + allies + ':' + pacts + ':' + s.research.done.join(',') + '|' + (L ? L.background + L.traits.join() + L.perks.join() : '') + '|' + (P ? [pathLevel(P.purity), pathLevel(P.hybrid), pathLevel(P.xeno), P.doctrines.join()].join() : '');
   if (modsCache && modsCache.key === key) return modsCache.mods;
   const m: Mods = { ...BASE_MODS };
   const addMods = (mods?: Partial<Mods>, times = 1) => { if (mods) for (const [k, v] of Object.entries(mods)) (m as any)[k] += (v as number) * times; };
@@ -231,7 +257,10 @@ export function getMods(s: GameState): Mods {
     for (const id of ['purity', 'hybrid', 'xeno'] as const) addMods(PATHS[id].perLevel, pathLevel(P[id]));
     for (const d of P.doctrines) addMods(DOCTRINE_MAP[d]?.mods);
   }
-  m.researchMult += 0.05 * allies + 0.08 * pacts;   // allied scientists and research agreements share their work
+  m.researchMult += 0.05 * allies + 0.08 * pacts;
+  for (const mods of civicMods(s)) addMods(mods);
+  for (const w of wonders) addMods(BMAP_S[w].mods);
+  for (const f of inner) addMods(INNER[f].bonusMods);   // allied scientists and research agreements share their work
   modsCache = { key, mods: m };
   return m;
 }

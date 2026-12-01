@@ -13,6 +13,7 @@ import { BUILDING_MAP } from '../src/data/buildings';
 import { UNIT_MAP } from '../src/data/units';
 import { FACTIONS } from '../src/data/factions';
 import { TECHS } from '../src/data/techs';
+import { civicError, decide, decisionChoices, offerAmnesty, setCivic, slotsOf } from '../src/sim/society';
 import { getSurface, tileAt, lanePath } from '../src/world/gen';
 import { hexDist, neighbors, type Hex } from '../src/world/hex';
 import { TERRAIN } from '../src/world/terrain';
@@ -146,6 +147,13 @@ function decisions() {
   if (s.pendingEvent) { for (let i = 0; i < 4; i++) if (!eventChoiceError(s, i) && !resolveEvent(s, i)) break; }
   if (s.proposal) answerProposal(s, s.proposal.kind !== 'tribute' && !proposalAcceptError(s));
   for (const t of [1, 2, 3]) enactDoctrine(s, path[0] + t);
+  // crises and faction demands: the first choice the capital can afford
+  if (s.decision) { const ch = decisionChoices(s); const i = ch.findIndex(c => !c.dis); decide(s, i < 0 ? ch.length - 1 : i); }
+  // civics: research, trade and stability as they unlock
+  const want: Record<string, string[]> = { government: ['assembly', 'technocracy'], labour: ['markets', 'charters'], society: ['circuses', 'faith', 'frontier'], free: ['xenostudies', 'frontier', 'technocracy'] };
+  if (s.turn % 10 === 0) for (const slot of slotsOf(s)) for (const id of want[slot] ?? []) { if ((s.civics ?? {})[slot] === id) break; if (!civicError(s, slot, id)) { setCivic(s, slot, id); break; } }
+  // breakaway cities: buy them back
+  for (const st of s.settlements.filter(x => x.rebel)) offerAmnesty(s, st.id);
   for (const f of FACTIONS) {
     if (!s.factions[f.id].contacted) continue;
     if (!allianceError(s, f.id)) formAlliance(s, f.id);
@@ -166,6 +174,8 @@ function turn() {
   // --- HQ economy
   const C = terraHQ;
   const pref = (f: string) => (h: Hex) => (tile(h).f === f ? 10 : 0);
+  // recreation where the people are restless
+  for (const st of mine()) { if ((st.stability ?? 60) < 60) build(st, 'commons', 1); if ((st.stability ?? 60) < 50) build(st, 'holoplex', 1); }
   // bootstrap: scrap and alloys first (scavenger yards on the scrap fields, a smelter for the ore)
   build(C, 'scavyard', 2); if ((C.stock.ore ?? 0) > 60 || s.turn > 15) build(C, 'smelter', 1); if ((C.stock.ore ?? 0) > 300) build(C, 'smelter', 2);
   // a production order stuck for lack of materials for 10 turns is dropped so the rest of the queue can move

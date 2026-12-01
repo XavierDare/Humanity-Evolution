@@ -10,6 +10,7 @@ import {
 } from './state';
 import { spawnUnit, moveCost, killUnit, moveUnitTo } from './units';
 import { deploySatellite, settlementCovered } from './satellites';
+import { settlementFactors } from './society';
 import { isExplored, refreshExplored } from './fog';
 
 const RES_MULT: Partial<Record<Res, keyof Mods>> = {
@@ -213,6 +214,12 @@ export function hasFacility(st: Settlement, f: string) {
   return st.buildings.some(b => !b.left && BUILDING_MAP[b.type].facility === f);
 }
 
+const FACILITY_HINT: Record<string, string> = {
+  barracks: 'Needs a Barracks', vehiclebay: 'Needs a Vehicle Bay', naval: 'Needs a Naval Dock (coastal)',
+  launch: 'Needs a Launch Complex in a surface settlement',
+  orbitalyard: 'Needs an Orbital Shipyard on a station in orbit (build a Launch Complex, found a station, then add the shipyard)',
+  foldyard: 'Needs a Fold Drive Yard on a station in orbit',
+};
 export function canTrain(s: GameState, st: Settlement, unitId: string): string | null {
   const u = UNIT_MAP[unitId];
   if (!u.human) return 'Not buildable';
@@ -222,8 +229,14 @@ export function canTrain(s: GameState, st: Settlement, unitId: string): string |
   if (u.faction && !['alliance', 'vassal', 'occupied'].includes(s.factions[u.faction]?.status)) return 'Needs this civilization as an ally or vassal, or conquered';
   if (u.routeOnly) return 'Supply vehicles are bought by supply routes';
   if (u.facility === 'none') return st.orbital ? 'Surface settlements only' : u.sat && !hasTech(s, 'p_thrusters') ? 'Requires rockets (Sub-Light Thrusters)' : null;
-  if (!hasFacility(st, u.facility)) return `Needs a ${({ barracks: 'Barracks', vehiclebay: 'Vehicle Bay', naval: 'Naval Dock', launch: 'Launch Complex', orbitalyard: 'Orbital Shipyard', foldyard: 'Fold Drive Yard' } as Record<string, string>)[u.facility] ?? u.facility}`;
-  return null;
+  if (hasFacility(st, u.facility)) return null;
+  // spacecraft: a surface city with a Launch Complex and the station above it build together (either can order)
+  if (u.cat === 'space' || u.cat === 'ftl') {
+    const partner = s.settlements.find(x => x.owner === st.owner && x.body === st.body && x.orbital !== st.orbital);
+    const pads = st.orbital || hasFacility(st, 'launch');
+    if (partner && pads && hasFacility(partner, u.facility)) return null;
+  }
+  return FACILITY_HINT[u.facility] ?? `Needs a ${u.facility}`;
 }
 
 // ------------------------------------------------------------ per-turn update
@@ -235,6 +248,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
   const net: Stock = {};
   const surf = st.orbital ? null : getSurface(uni(s), st.body);
   const active = st.buildings.filter(b => !b.left);
+  const F = settlementFactors(s, st);   // stability and crises (society.ts)
   let workers = 0, eProd = 0, eCons = (isPlayer ? st.unitPower ?? 0 : 0);
   for (const b of active) {
     const d = BUILDING_MAP[b.type];
@@ -293,7 +307,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
     const ground = tile ? TILE_YIELD[tile.t] ?? {} : {};
     if (d.outputs) for (const [r, v] of Object.entries(d.outputs) as [Res, number][]) {
       // an improvement on ground that yields the same resource works 25% better
-      const amt = v * eff * bonus * (ground[r as YieldKey] ? 1.25 : 1) * (RES_MULT[r] ? mm(RES_MULT[r]!) : 1) * (weather && (r === 'food' || r === 'water') ? 1.15 : 1);
+      const amt = v * eff * bonus * F.output * (r === 'food' ? F.food : 1) * (ground[r as YieldKey] ? 1.25 : 1) * (RES_MULT[r] ? mm(RES_MULT[r]!) : 1) * (weather && (r === 'food' || r === 'water') ? 1.15 : 1);
       add(st.stock, r, amt); add(net, r, amt);
     }
     // Salvage yards on the exotic anomaly also recover exotic matter once drive cores are understood
@@ -303,7 +317,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
     }
     // ruins hide fragments of the alien bombardment
     if (b.type === 'scavyard' && tile?.t === 'ruins') { add(st.stock, 'salvage', 0.8 * eff); add(net, 'salvage', 0.8 * eff); }
-    if (d.research) stats.research += d.research * eff;
+    if (d.research) stats.research += d.research * eff * F.research;
   }
   stats.research *= mm('researchMult') * (isPlayer && settlementCovered(s, 'comms', st) ? 1.15 : 1);
   for (const [k, v] of Object.entries(tileYield) as [YieldKey, number][]) {
@@ -314,7 +328,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
 
   // population upkeep (xeno capitals are self-sufficient)
   if (st.owner === 'player') {
-    const fNeed = st.pop * FOOD_PER_POP, wNeed = st.pop * WATER_PER_POP;
+    const fNeed = st.pop * FOOD_PER_POP * F.need, wNeed = st.pop * WATER_PER_POP * F.need;
     const fs = fNeed > 0 ? Math.min(1, (st.stock.food ?? 0) / fNeed) : 1;
     const ws = wNeed > 0 ? Math.min(1, (st.stock.water ?? 0) / wNeed) : 1;
     add(st.stock, 'food', -fNeed * fs); add(net, 'food', -fNeed * fs);
@@ -325,7 +339,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
       st.pop = Math.max(0, st.pop * (1 - 0.15 * (1 - sat)) - 0.3 * (1 - sat));
       if (s.turn % 4 === 0 || !st.stats.starving) log(s, `${st.name}: people are dying of ${fs < ws ? 'starvation' : 'thirst'}!`, 'bad');
     } else if (st.pop > 0 && st.pop < stats.housing) {
-      st.pop = Math.min(stats.housing, st.pop + (st.pop * 0.03 + 0.15) * mm('growthMult'));
+      st.pop = Math.min(stats.housing, st.pop + (st.pop * 0.03 + 0.15) * mm('growthMult') * F.growth);
     } else if (st.pop > stats.housing + 0.5) st.pop -= (st.pop - stats.housing) * 0.1;
   } else {
     st.pop = Math.min(stats.housing, st.pop + 0.2);

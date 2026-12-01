@@ -21,6 +21,8 @@ import { REFIT_COST, refitError, lairFor, razeError, boardError, carriersFor, pa
 import { buildingPortrait, unitPortrait } from './portraits';
 import { unitModelKey } from '../render/models';
 import { pediaHtml, pediaSel } from './pedia';
+import { civicsScreen, stabilityChip } from './civicsui';
+import { stabilityColor } from '../sim/society';
 import { BACKGROUNDS, DOCTRINES, LEADER_XP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
 import { doctrineError, excavateError, siteAt } from '../sim/progression';
 import { bombardError } from '../sim/spacewar';
@@ -77,6 +79,8 @@ export function topBar(s: GameState) {
   const rr = researchRate(s) / paceOf(s);
   const credit = pop * 0.2;
   items.push(`<div class="rv"${tip('<h4>Energy surplus</h4>Power is shared across each supply network. A shortage slows every building on it.' + sts.map(x => `<div class="kv"><span>${esc(x.name)}</span><span class="${x.stats.energyRatio < 1 ? 'bad' : ''}">${fmt(x.stats.energyProd, 1)} / ${fmt(x.stats.energyCons, 1)}</span></div>`).join(''))}><span style="color:#ffd166">${icon('energy', '', 16)}</span><b class="${eNet < 0 ? 'bad' : ''}">${sgn(eNet)}</b></div>`);
+  { const ss = sts.filter(x => !x.rebel); if (ss.length) { const avg = Math.round(ss.reduce((t, x) => t + (x.stability ?? 60), 0) / ss.length), low = ss.filter(x => (x.stability ?? 60) < 40);
+    items.push(`<div class="rv" data-act="screen" data-id="civics"${tip(`<h4>Stability</h4>Average ${avg} across ${ss.length} settlements.` + ss.map(x => `<div class="kv"><span>${esc(x.name)}</span><span style="color:${stabilityColor(x.stability ?? 60)}">${Math.round(x.stability ?? 60)}</span></div>`).join('') + '<br>Click for Civics and society.')}><span style="color:${stabilityColor(avg)}">${icon('city', '', 16)}</span><b class="${low.length ? 'bad' : ''}">${avg}</b></div>`); } }
   items.push(`<div class="rv"${tip(`<h4>Research</h4>${fmt(rr, 1)} points per turn from labs and command centres.`)}><span style="color:#7fc8ff">${icon('research', '', 16)}</span><b>${fmt(rr, 1)}</b></div>`);
   items.push(`<div class="rv"${tip('<h4>Credits</h4>Used for envoys and buying from xeno traders. Earned from population and trade.')}><span style="color:#f4d995">${icon('credits', '', 16)}</span><b>${fmt(s.credits)}</b><i class="good">+${fmt(credit, 1)}</i></div>`);
   items.push(`<div class="rv"${tip(`<h4>Population</h4>${fmt(pop, 1)}k people in ${sts.length} settlements, housing for ${fmt(housing)}k.`)}><span style="color:#e6edf3">${icon('pop', '', 16)}</span><b>${fmt(pop, 1)}k</b><i class="dim">/${fmt(housing)}</i></div>`);
@@ -89,7 +93,7 @@ export function strip(s: GameState, screen: string | null) {
   const contacts = Object.values(s.factions).filter(f => f.contacted).length;
   const b = (id: string, ic: string, name: string, badge = '') => `<button class="btn${screen === id ? ' on' : ''}" data-act="screen" data-id="${id}"${tip(`<h4>${name}</h4>`)}>${icon(ic, '', 22)}${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
   return b('tech', 'tech', 'Technology (T)', !s.research.current && TECHS.some(t => researchable(s, t.id)) ? '!' : '') + b('logistics', 'logistics', 'Logistics (L)', s.routes.some(r => r.convoy == null) ? '!' : '')
-    + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('leader', 'star', 'Leader &amp; path (J)', s.leader?.offer?.length ? '!' : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
+    + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('leader', 'star', 'Leader &amp; path (J)', s.leader?.offer?.length ? '!' : '') + b('civics', 'city', 'Civics &amp; society (K)', s.decision || s.settlements.some(x => x.rebel) || s.settlements.some(x => x.owner === 'player' && (x.stability ?? 60) < 25) ? '!' : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
     + '<div style="height:10px"></div>' + b('help', 'help', 'Civilopedia (F1): how to play, units, buildings, techs') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="menu-open"${tip('<h4>Main menu</h4>New game, load, settings')}>${icon('menu', '', 20)}</button><button class="btn gold endbtn" data-act="prompt">${icon('next', '', 18)}<span>End</span></button>`;
 }
 
@@ -367,7 +371,7 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
     + `<div class="yield"${tip('<h4>Workers</h4>Needed by buildings')}><span>${icon('workers', '', 15)}</span>${fmt(S.workers, 1)}<i class="${S.workRatio < 1 ? 'bad' : 'dim'}">${Math.round(S.workRatio * 100)}%</i></div>`
     + `<div class="yield"${tip('<h4>Research</h4>')}><span style="color:#7fc8ff">${icon('research', '', 15)}</span>${fmt(S.research, 1)}</div>`
     + `<div class="yield"${tip('<h4>Storage</h4>Per resource')}><span>${icon('storage', '', 15)}</span>${fmt(S.storage)}</div>`;
-  let body = '';
+  let body = st.owner === 'player' ? `<div class="stab-row">Stability ${stabilityChip(s, st)}</div>` : '';
   if (tab === 'build') {
     const fp = footprint(s, st);
     if (!st.orbital) body += `<div class="small dim" style="margin:2px 0 4px">City space ${cityUsed(st)}/${cityCap(st)}: grows with population.</div>`;
@@ -400,8 +404,11 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
       return `<div class="q">${esc(d.name)}${waiting ? `<span class="small bad">waiting for ${costHtml(d.cost, st.stock)}</span>` : `<div class="pbar"><div style="width:${(1 - q.left / total) * 100}%"></div></div><span class="small">${q.left}t</span>`}${btn('cancelq', icon('close', '', 12), { id: st.id, arg: String(i), cls: 'sm' })}</div>`; }).join('');
     for (const [cat, title] of groups) {
       const us = UNITS.filter(x => x.human && !x.routeOnly && x.cat === cat && !canTrain(s, st, x.id));
-      if (!us.length) continue;
+      // researched but not buildable here yet: shown greyed with the reason (usually a missing yard)
+      const locked = UNITS.filter(x => x.human && !x.routeOnly && x.cat === cat && (!x.tech || hasTech(s, x.tech)) && !x.faction && !x.doctrine && !x.needsAlly && canTrain(s, st, x.id) && !/Surface settlements only/.test(canTrain(s, st, x.id)!));
+      if (!us.length && !locked.length) continue;
       body += `<div class="cat">${title}</div>`;
+      for (const x of locked) body += `<div class="opt locked"${tip(`<h4>${x.name}</h4>${esc(x.desc)}<br><span class="warn">${esc(canTrain(s, st, x.id)!)}</span>`)}><div class="t"><b>${esc(x.name)}</b><span class="warn">${esc(canTrain(s, st, x.id)!)}</span></div></div>`;
       for (const x of us) {
         const img = unitPortrait(x.model, '#4fe3ff');
         const line = (x.role === 'combat' ? `attack ${x.atk}/${x.nrg} · defense ${x.def}` : x.role === 'worker' ? 'builds improvements' : x.role) + (upkeepText(x) ? ` · upkeep ${upkeepText(x)}` : '') + (x.radProof ? ' · rad-proof' : '');
@@ -433,6 +440,7 @@ export function screenHtml(s: GameState, id: string): string {
     case 'objectives': return head('objective', 'Objectives') + `<div class="scr-body">${objectives(s)}</div>`;
     case 'log': return head('log', 'Event log') + `<div class="scr-body">${[...s.log].reverse().slice(0, 250).map(l => `<div class="logl l-${l.kind}"${l.at ? ` data-act="goto" data-arg="${esc(JSON.stringify(l.at))}" style="cursor:pointer"` : ''}><span class="t">T${l.turn}</span>${icon(l.kind === 'bad' ? 'warning' : l.kind === 'combat' ? 'attack' : l.kind === 'story' ? 'star' : l.kind === 'good' ? 'fortify' : 'log', '', 16)}<span>${esc(cleanMsg(l.text))}</span></div>`).join('')}</div>`;
     case 'leader': return head('star', 'Leader &amp; humanity\'s path') + `<div class="scr-body">${leaderScreen(s)}</div>`;
+    case 'civics': return head('city', 'Civics &amp; society') + `<div class="scr-body">${civicsScreen(s)}</div>`;
     case 'audio': return head('sound', 'Sound') + `<div class="scr-body" style="max-width:640px">${soundPanel()}</div>`;
     case 'help': return head('help', 'Civilopedia') + `<div class="scr-body pd-body">${pediaHtml(pediaSel)}</div>`;
   }
@@ -610,7 +618,7 @@ export function soundPanel() {
 }
 
 // ------------------------------------------------------------ popups
-export interface PopupData { title: string; text: string; kind: 'contact' | 'objective' | 'raid' | 'tech' | 'victory' | 'defeat' | 'intro' | 'event' | 'perk' | 'expedition' | 'path' | 'proposal'; faction?: string;
+export interface PopupData { title: string; text: string; kind: 'contact' | 'objective' | 'raid' | 'tech' | 'victory' | 'defeat' | 'intro' | 'event' | 'perk' | 'expedition' | 'path' | 'proposal' | 'decision'; faction?: string;
   /** decision cards: each button runs an action instead of Continue */
   choices?: { label: string; sub?: string; act: string; id: string; dis?: string | null }[]; art?: string; color?: string }
 export function popupHtml(p: PopupData) {
