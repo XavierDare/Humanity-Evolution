@@ -1446,6 +1446,8 @@ export class Engine {
       const base = (h.userData.base ??= { x: h.position.x, z: h.position.z }) as { x: number; z: number };
       h.position.x = base.x + ox; h.position.z = base.z + oz;
       const troopers: THREE.Object3D[] = h.userData.troopers ??= (() => { const l: THREE.Object3D[] = []; h.traverse(o => { if (o.userData.trooper) l.push(o); }); return l; })();
+      const aliens: THREE.Object3D[] = h.userData.aliens ??= (() => { const l: THREE.Object3D[] = []; h.traverse(o => { if (o.userData.alien) l.push(o); }); return l; })();
+      if (aliens.length) { this.alienMotion(aliens, t, mv); continue; }
       if (uv.cat === 'infantry' && troopers.length) {
         // each soldier keeps his own step: bob, lean into the march, sway the rifle; breathe at rest
         for (const tr of troopers) {
@@ -1491,6 +1493,29 @@ export class Engine {
       } else if (uv.cat === 'water') {
         h.rotation.x = Math.sin(ph * 1.6) * 0.06;                       // rolls on the swell
         h.rotation.z = Math.sin(ph * 1.1) * 0.03 - 0.06 * mv;
+      }
+    }
+  }
+
+  /** Alien figures move by their people's gait (models.ts GAIT): each keeps its own phase; hovering ones are bobbed by animate(). */
+  private alienMotion(list: THREE.Object3D[], t: number, mv: number) {
+    for (const m of list) {
+      const A = m.userData.alien as { gait: string; phase: number; ry: number; y: number }, q = t + A.phase, rest = 1 - mv;
+      const lift = (v: number) => { if (!m.userData.bob) m.position.y = A.y + v; };
+      switch (A.gait) {
+        case 'walk':     // stride bob, waddle and lean
+          lift(Math.abs(Math.sin(q * 7)) * 0.025 * mv); m.rotation.z = -0.08 * mv + Math.sin(q * 7) * 0.05 * mv; m.rotation.x = Math.sin(q * 3.5) * 0.06 * mv + Math.sin(q * 0.9) * 0.02 * rest;
+          m.rotation.y = A.ry; m.scale.y = m.scale.x * (1 + Math.sin(q * 1.8) * 0.012 * rest); break;
+        case 'skitter':  // quick small hops and jittery turns, twitching at rest
+          lift(Math.abs(Math.sin(q * 18)) * 0.01 * mv); m.rotation.y = A.ry + Math.sin(q * 9) * 0.18 * mv + (Math.sin(q * 1.7) * 0.05 + (Math.sin(q * 3.1) > 0.97 ? 0.3 : 0)) * rest; m.rotation.z = -0.05 * mv; break;
+        case 'slither':  // side-to-side undulation
+          m.rotation.y = A.ry + Math.sin(q * 4) * (0.28 * mv + 0.06 * rest); m.rotation.x = Math.sin(q * 4 + 1) * 0.06 * (mv + 0.3); lift(Math.abs(Math.sin(q * 4)) * 0.008 * mv); break;
+        case 'stomp':    // slow heavy steps rocking side to side
+          lift(Math.abs(Math.sin(q * 3)) * 0.04 * mv); m.rotation.x = Math.sin(q * 3) * 0.09 * mv + Math.sin(q * 0.7) * 0.015 * rest; m.rotation.z = -0.05 * mv; m.rotation.y = A.ry; break;
+        case 'sway':     // trees: lean and swing their crowns
+          m.rotation.x = Math.sin(q * 2.4) * 0.12 * mv + Math.sin(q * 0.8) * 0.035 * rest; m.rotation.z = -0.06 * mv + Math.sin(q * 1.3) * 0.02; lift(Math.abs(Math.sin(q * 2.4)) * 0.012 * mv); break;
+        case 'hover':    // tilt into the direction of travel and turn slowly in place
+          m.rotation.z = -0.18 * mv; m.rotation.y = A.ry + Math.sin(q * 0.6) * 0.25 * rest; m.rotation.x = Math.sin(q * 1.4) * 0.05; break;
       }
     }
   }

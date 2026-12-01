@@ -373,20 +373,29 @@ const ALIEN_LOOK: Record<string, { s?: number; fly?: number; squad?: number; us?
   veyru: { un: 1, us: 1.1 }, lumen: { fly: 0.14, s: 0.8, un: 4, us: 0.55, ufly: 0.26 }, hruun: { squad: 2, s: 0.8, un: 1, us: 1.35 },
   sere: { fly: 0.16, s: 0.9, un: 1, us: 1.7, ufly: 0.05 },
 };
+/** How each civilization's warriors (inf) and unique unit (u) move: engine.ts unitMotion animates each figure by its gait. */
+export type Gait = 'walk' | 'skitter' | 'slither' | 'stomp' | 'sway' | 'hover';
+const GAIT: Record<string, { inf: Gait; u: Gait }> = {
+  vharr: { inf: 'walk', u: 'walk' }, ossuan: { inf: 'stomp', u: 'walk' }, talkesh: { inf: 'walk', u: 'hover' }, drenn: { inf: 'skitter', u: 'skitter' },
+  aelith: { inf: 'hover', u: 'hover' }, korrgan: { inf: 'stomp', u: 'hover' }, synthari: { inf: 'walk', u: 'hover' }, myrrhani: { inf: 'sway', u: 'stomp' },
+  ghultar: { inf: 'stomp', u: 'walk' }, pelagi: { inf: 'slither', u: 'slither' }, quorr: { inf: 'stomp', u: 'hover' }, veyru: { inf: 'slither', u: 'stomp' },
+  lumen: { inf: 'hover', u: 'hover' }, hruun: { inf: 'stomp', u: 'stomp' }, sere: { inf: 'hover', u: 'hover' },
+};
 const SQUAD: [number, number][] = [[0.12, 0], [-0.08, 0.14], [-0.08, -0.14], [0.02, 0.24], [0.02, -0.24], [-0.18, 0]];
 const am = (key: string, scale: number) => { const g = staticModel(ALIENS, key, 1.3); g.scale.setScalar(scale); return g; };
-function alienGroup(key: string, n: number, scale: number, fly = 0) {
-  if (n <= 1) { const m = am(key, scale); m.position.y = fly; return G(fly ? bob(m, 0.02, 1.3) : m); }
-  return G(...SQUAD.slice(0, n).map(([x, z], i) => { const m = am(key, scale); at(m, x * (n > 3 ? 1.1 : 1), fly + (fly ? (i % 2) * 0.06 : 0), z, (i * 0.37) % 0.5 - 0.25); return fly ? bob(m, 0.02, 1.2 + i * 0.3) : m; }));
+function alienGroup(key: string, n: number, scale: number, fly = 0, gait: Gait = 'walk') {
+  const tag = (m: THREE.Object3D, i: number) => { m.userData.alien = { gait, phase: i * 1.37, ry: m.rotation.y, y: m.position.y }; return m; };
+  if (n <= 1) { const m = am(key, scale); m.position.y = fly; return G(tag(fly ? bob(m, 0.02, 1.3) : m, 0)); }
+  return G(...SQUAD.slice(0, n).map(([x, z], i) => { const m = am(key, scale); at(m, x * (n > 3 ? 1.1 : 1), fly + (fly ? (i % 2) * 0.06 : 0), z, (i * 0.37) % 0.5 - 0.25); return tag(fly ? bob(m, 0.02, 1.2 + i * 0.3) : m, i); }));
 }
 /** An alien civilization's unit: its own infantry and unique models, plus walkers, boats and traders kitbashed from them. */
 function alienModel(fid: string, kind: AlienKind, c: string): THREE.Group {
   const L = ALIEN_LOOK[fid] ?? {}, s = (L.s ?? 1) * 0.9, inf = `a_${fid}_inf`, ship = `a_${fid}_ship`;
   switch (kind) {
-    case 'inf': return alienGroup(inf, L.squad ?? 3, s, L.fly ?? 0);
+    case 'inf': return alienGroup(inf, L.squad ?? 3, s, L.fly ?? 0, GAIT[fid]?.inf);
     case 'u': {
       const sp = UNIT_MAP['u_' + fid]?.cat === 'space';
-      return sp ? G(am(`a_${fid}_u`, 1.25)) : alienGroup(`a_${fid}_u`, L.un ?? 1, L.us ?? 1, L.ufly ?? 0);
+      return sp ? G(am(`a_${fid}_u`, 1.25)) : alienGroup(`a_${fid}_u`, L.un ?? 1, L.us ?? 1, L.ufly ?? 0, GAIT[fid]?.u);
     }
     case 'walker': {   // the generic war machine, crewed by one of their people
       const g = unitModel('walker', c), pilot = am(inf, s * 0.7);
