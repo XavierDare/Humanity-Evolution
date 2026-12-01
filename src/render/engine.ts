@@ -271,12 +271,14 @@ export class Engine {
     const el = this.renderer.domElement;
     el.addEventListener('pointerdown', e => { this.down = { x: e.clientX, y: e.clientY, b: e.button }; });
     el.addEventListener('pointerup', e => {
-      if (Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > 6) return;
+      // a finger wobbles more than a mouse: allow a little drift before a tap becomes a pan
+      if (Math.hypot(e.clientX - this.down.x, e.clientY - this.down.y) > (e.pointerType === 'touch' ? 14 : 6)) return;
       this.onPick(this.pickAt(e.clientX, e.clientY), e.button, e.shiftKey);
     });
     el.addEventListener('contextmenu', e => e.preventDefault());
     let last = 0;
     el.addEventListener('pointermove', e => {
+      if (e.pointerType === 'touch') return;   // no hover on touch screens
       const now = performance.now(); if (now - last < 60) return; last = now;
       this.onHover(this.pickAt(e.clientX, e.clientY));
     });
@@ -1565,6 +1567,14 @@ export class Engine {
       if (show) L.el.style.transform = `translate(${(v.x * 0.5 + 0.5) * w}px, ${(-v.y * 0.5 + 0.5) * h}px) translate(-50%, -50%)`;
     }
     void t;
+  }
+
+  /** Touch screens: one finger pans, two fingers pinch-zoom and twist to rotate; labels get bigger. */
+  private touchMode = false;
+  setTouchMode(on: boolean) {
+    this.touchMode = on;
+    this.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
+    this.renderer.domElement.style.touchAction = 'none';
   }
 
   setLens(l: Engine['lens']) {

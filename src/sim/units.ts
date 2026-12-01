@@ -6,7 +6,7 @@ import { bodyDistance, getSurface, lanePath, systemDistance, tileAt } from '../w
 import { findPath, hexDist, neighbors, reachable, type Hex } from '../world/hex';
 export type { Hex };
 import {
-  add, getMods, hasTech, isHostile, log, rand, settlementAt, uni, unitsAt,
+  add, diffOf, getMods, hasTech, isHostile, log, rand, settlementAt, uni, unitsAt,
   type GameState, type Loc, type Owner, type Settlement, type Unit,
 } from './state';
 import { isExplored, refreshExplored, tileVisible, unitVisible } from './fog';
@@ -306,10 +306,12 @@ export function battle(s: GameState, att: Unit, defenders: Unit[], dist = 1): { 
   const roll = () => 0.75 + rand(s) * 0.5;
   const total = A + D || 1;
   const convoyArmor = def.owner === 'player' && def.route != null ? Math.max(0.25, getMods(s).escortLossMult) : 1;
-  const dmgD = Math.min(10, Math.round(7 * (A / total) * roll() * convoyArmor));
+  // difficulty: hostiles hit our units harder (or softer)
+  const hurtUs = (victim: Unit, by: Unit) => victim.owner === 'player' && by.owner !== 'player' ? diffOf(s).enemyDmg : 1;
+  const dmgD = Math.min(10, Math.round(7 * (A / total) * roll() * convoyArmor * hurtUs(def, att)));
   // fired on from beyond its own reach, the defender cannot answer
   const answers = dist <= 1 || (UNIT_MAP[def.type].range ?? 1) >= dist;
-  const dmgA = answers ? Math.min(10, Math.round(5 * (D / total) * roll() * (ad.atk + ad.nrg > 0 ? 1 : 1.5))) : 0;
+  const dmgA = answers ? Math.min(10, Math.round(5 * (D / total) * roll() * (ad.atk + ad.nrg > 0 ? 1 : 1.5) * hurtUs(att, def))) : 0;
   def.hp -= dmgD; att.hp -= dmgA;
   att.acted = true; att.mp = 0;
   const killed: number[] = [];
@@ -417,6 +419,41 @@ function afterSurfaceAttack(s: GameState, att: Unit, body: string, c: number, r:
   }
 }
 
+// ------------------------------------------------------------ razing lairs
+/** A raider camp or creature nest on or next to this squad that it could burn out (none defending it). */
+export function lairFor(s: GameState, u: Unit): Hex | null {
+  const d = UNIT_MAP[u.type];
+  if (u.loc.k !== 'surf' || d.cat !== 'infantry' || d.role !== 'combat' || d.atk + d.nrg <= 0) return null;
+  const l = u.loc, surf = getSurface(uni(s), l.body);
+  for (const h of [{ c: l.c, r: l.r }, ...neighbors(l.c, l.r, surf.w, surf.h)]) {
+    const f = tileAt(surf, h.c, h.r).f;
+    if ((f === 'camp' || f === 'nest') && !s.cleared.includes(`${l.body}:${h.c}:${h.r}`)) return h;
+  }
+  return null;
+}
+export function razeError(s: GameState, u: Unit): string | null {
+  const h = lairFor(s, u);
+  if (!h) return 'Infantry must stand on or next to a raider camp or creature nest';
+  if (u.acted || u.mp <= 0) return 'No action left this turn';
+  if (unitsAt(s, (u.loc as any).body, h.c, h.r).some(o => isHostile(s, u.owner, o.owner))) return 'Defenders still hold it: clear them out first';
+  return null;
+}
+/** Burn out a lair for good: nothing spawns there again, and raider camps give up their stolen goods. */
+export function razeLair(s: GameState, u: Unit): string | null {
+  const err = razeError(s, u); if (err) return err;
+  const h = lairFor(s, u)!, body = (u.loc as any).body as string;
+  const camp = tileAt(getSurface(uni(s), body), h.c, h.r).f === 'camp';
+  s.cleared.push(`${body}:${h.c}:${h.r}`);
+  u.acted = true; u.mp = 0;
+  const loot: Partial<Record<Res, number>> = camp ? { alloys: 30, scrap: 40, food: 15 } : { food: 10 };
+  const hq = s.settlements.find(x => x.id === s.hq) ?? s.settlements.find(x => x.owner === 'player');
+  if (hq) for (const [r, v] of Object.entries(loot) as [Res, number][]) add(hq.stock, r, v);
+  emit({ k: 'shot', body, from: { c: (u.loc as any).c, r: (u.loc as any).r }, to: h, target: -1, dmg: 0, killed: false, heavy: true });   // the blaze
+  log(s, camp ? `★ Raider camp razed and pillaged: ${hq ? '30 alloys, 40 scrap and 15 food recovered. ' : ''}No more bands will gather there.`
+    : '★ Creature nest burned out. Nothing will breed there again.', 'good', { body, c: h.c, r: h.r });
+  return null;
+}
+
 export function settlementDefense(s: GameState, st: Settlement) {
   let d = 4 + st.pop * 0.3;
   for (const b of st.buildings) if (!b.left && BUILDING_MAP[b.type].defense) d += BUILDING_MAP[b.type].defense!;
@@ -427,7 +464,7 @@ export function assaultSettlement(s: GameState, att: Unit, st: Settlement, dist 
   const A = strength(s, att, 0, false);
   const D = settlementDefense(s, st);
   const roll = 0.75 + rand(s) * 0.5;
-  const dmg = Math.round(12 * (A / (A + D)) * roll);
+  const dmg = Math.round(12 * (A / (A + D)) * roll * (st.owner === 'player' && att.owner !== 'player' ? diffOf(s).enemyDmg : 1));
   const back = dist > 1 ? 0 : Math.round(5 * (D / (A + D)) * (0.75 + rand(s) * 0.5));   // shelling from range: the garrison can't reply
   att.hp -= back; att.acted = true; att.mp = 0;
   st.integrity -= dmg;

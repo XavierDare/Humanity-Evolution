@@ -4,8 +4,8 @@ import { BUILDING_MAP } from '../data/buildings';
 import { UNIT_MAP } from '../data/units';
 import { FACTIONS, FACTION_MAP } from '../data/factions';
 import {
-  add, baseState, canAfford, hasTech, log, pay, settlementById, uni,
-  type GameState, type Settlement,
+  add, baseState, canAfford, hasTech, log, paceOf, pay, settlementById, uni,
+  type GameOptions, type GameState, type Settlement,
 } from './state';
 import { getSurface } from '../world/gen';
 import { autoImprove, tickSettlement, newSettlement, footprint, improvementSpots, poolNetworks, settlePools, unitUpkeep } from './economy';
@@ -18,8 +18,9 @@ import { checkContacts, tickDiplomacy, discoverSystem } from './diplomacy';
 import { initFallout, tickFallout } from './fallout';
 
 // ------------------------------------------------------------ new game
-export function newGame(seed = (Date.now() % 2147483647) || 7): GameState {
+export function newGame(seed = (Date.now() % 2147483647) || 7, options: GameOptions = { difficulty: 'normal', pace: 'standard' }): GameState {
   const s = baseState(seed);
+  s.options = { ...options };
   const U = uni(s);
   // no city yet: the survivors' convoy picks where the capital goes (U.terraHQ is just a sheltered starting point)
   const hq = U.terraHQ;
@@ -70,7 +71,7 @@ export const researchRate = (s: GameState) => s.settlements.filter(x => x.owner 
 function tickResearch(s: GameState) {
   if (!s.research.current) for (const q of s.research.queue) if (researchable(s, q) && !startResearch(s, q)) break;
   const cur = s.research.current; if (!cur) return;
-  s.research.progress += researchRate(s);
+  s.research.progress += researchRate(s) / paceOf(s);
   const t = TECH_MAP[cur];
   if (s.research.progress >= t.cost) {
     s.research.done.push(cur); s.research.current = null; s.research.progress = 0;

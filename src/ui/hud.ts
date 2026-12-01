@@ -6,7 +6,7 @@ import { BRANCH_INFO, TECHS, TECH_MAP, type TechDef } from '../data/techs';
 import { FACTIONS, FACTION_MAP } from '../data/factions';
 import { BODY_KIND_INFO, bodyDistance, getSurface, lanePath, tileAt } from '../world/gen';
 import { TERRAIN, FEATURE_INFO } from '../world/terrain';
-import { canAfford, getMods, hasTech, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
+import { canAfford, getMods, hasTech, paceOf, paceTurns, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
 import { buildingUpkeep, canFoundStation, canImprove, canPlace, canTrain, cityCap, cityUsed, engineerBusy, footprint, improvementOwner, improvementSpots, maxModules, STATION_COST } from '../sim/economy';
 import { canFoundAt, colonyTechFor, ftlLegTurns, unitLabel } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
@@ -17,7 +17,7 @@ import { OWNER_COLOR } from '../render/engine';
 import { emblem, icon, RES_ICON } from './icons';
 import { audio } from '../audio/audio';
 import { falloutAt, radProtection } from '../sim/fallout';
-import { REFIT_COST, refitError, boardError, carriersFor, passengers, unloadError } from '../sim/units';
+import { REFIT_COST, refitError, lairFor, razeError, boardError, carriersFor, passengers, unloadError } from '../sim/units';
 import { buildingPortrait, unitPortrait } from './portraits';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -68,13 +68,13 @@ export function topBar(s: GameState) {
   });
   const eNet = sts.reduce((a, x) => a + x.stats.energyProd - x.stats.energyCons, 0);
   const pop = totalPop(s), housing = sts.reduce((a, x) => a + x.stats.housing, 0);
-  const rr = researchRate(s);
+  const rr = researchRate(s) / paceOf(s);
   const credit = pop * 0.2;
   items.push(`<div class="rv"${tip('<h4>Energy surplus</h4>Power is shared across each supply network. A shortage slows every building on it.' + sts.map(x => `<div class="kv"><span>${esc(x.name)}</span><span class="${x.stats.energyRatio < 1 ? 'bad' : ''}">${fmt(x.stats.energyProd, 1)} / ${fmt(x.stats.energyCons, 1)}</span></div>`).join(''))}><span style="color:#ffd166">${icon('energy', '', 16)}</span><b class="${eNet < 0 ? 'bad' : ''}">${sgn(eNet)}</b></div>`);
   items.push(`<div class="rv"${tip(`<h4>Research</h4>${fmt(rr, 1)} points per turn from labs and command centres.`)}><span style="color:#7fc8ff">${icon('research', '', 16)}</span><b>${fmt(rr, 1)}</b></div>`);
   items.push(`<div class="rv"${tip('<h4>Credits</h4>Used for envoys and buying from xeno traders. Earned from population and trade.')}><span style="color:#f4d995">${icon('credits', '', 16)}</span><b>${fmt(s.credits)}</b><i class="good">+${fmt(credit, 1)}</i></div>`);
   items.push(`<div class="rv"${tip(`<h4>Population</h4>${fmt(pop, 1)}k people in ${sts.length} settlements, housing for ${fmt(housing)}k.`)}><span style="color:#e6edf3">${icon('pop', '', 16)}</span><b>${fmt(pop, 1)}k</b><i class="dim">/${fmt(housing)}</i></div>`);
-  return `<div class="empire">${emblem('humanity', '#5fd3e6', 28)} UNITED EARTH REMNANT</div><div class="res">${items.join('')}</div>
+  return `<div class="empire">${emblem('humanity', '#5fd3e6', 28)} <span class="ename">UNITED EARTH REMNANT</span></div><div class="res">${items.join('')}</div>
     <div class="turn"><span class="dim">${turnDate(s.turn)}</span><b>TURN ${s.turn}</b></div>`;
 }
 
@@ -84,7 +84,7 @@ export function strip(s: GameState, screen: string | null) {
   const b = (id: string, ic: string, name: string, badge = '') => `<button class="btn${screen === id ? ' on' : ''}" data-act="screen" data-id="${id}"${tip(`<h4>${name}</h4>`)}>${icon(ic, '', 22)}${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
   return b('tech', 'tech', 'Technology (T)', !s.research.current && TECHS.some(t => researchable(s, t.id)) ? '!' : '') + b('logistics', 'logistics', 'Logistics (L)', s.routes.some(r => r.convoy == null) ? '!' : '')
     + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
-    + '<div style="height:10px"></div>' + b('help', 'help', 'How to play') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="newgame"${tip('<h4>New game</h4>')}>${icon('newgame', '', 20)}</button>`;
+    + '<div style="height:10px"></div>' + b('help', 'help', 'How to play') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="menu-open"${tip('<h4>Main menu</h4>New game, load, settings')}>${icon('menu', '', 20)}</button><button class="btn gold endbtn" data-act="prompt">${icon('next', '', 18)}<span>End</span></button>`;
 }
 
 function ring(frac: number, label: string, color = '#d9b46a') {
@@ -94,7 +94,7 @@ function ring(frac: number, label: string, color = '#d9b46a') {
 
 export function tracker(s: GameState) {
   const cur = s.research.current ? TECH_MAP[s.research.current] : null;
-  const rate = researchRate(s);
+  const rate = researchRate(s) / paceOf(s);   // effective points per turn at this game's pace
   if (!cur) return `<div class="head">${icon('research', '', 14)} Research</div><div class="row">${ring(0, '!', '#ff6b5e')}<div><b class="warn">Choose a research project</b><div class="small dim">Open the technology tree (T)</div></div></div>`;
   const turns = rate > 0 ? Math.ceil((cur.cost - s.research.progress) / rate) : '∞';
   return `<div class="head">${icon('research', '', 14)} Research</div><div class="row">${ring(s.research.progress / cur.cost, String(turns))}<div style="min-width:0"><b style="color:${BRANCH_INFO[cur.branch].color}">${esc(cur.name)}</b><div class="small dim" style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${esc(cur.desc)}</div>${s.research.queue.length ? `<div class="tiny dim">Next: ${esc(TECH_MAP[s.research.queue[0]].name)}</div>` : ''}</div></div>`;
@@ -185,6 +185,7 @@ function unitPanel(s: GameState, u: Unit) {
         : u.mp > 0 ? 'Click a hex to move, a red hex to attack. Shift+click queues waypoints.' : 'No movement left this turn. Orders given now start next turn.');
       if (d.role === 'colony') actions += act('found', 'found', s.settlements.some(x => x.owner === 'player') ? 'Found outpost here' : 'Found the capital here (the survivors settle for good)', 'F', { id: u.id, cls: 'gold', dis: canFoundAt(s, l.body, l.c, l.r) });
       if (u.type === 'marines' && !u.refit && hasTech(s, 'w_laser')) actions += act('refit', 'energy', `Refit with M13 Gauss rifles: damage becomes energy (${Object.entries(REFIT_COST).map(([r, v]) => `${v} ${r}`).join(', ')}, inside a settlement)`, '', { id: u.id, cls: 'gold', dis: refitError(s, u) });
+      if (lairFor(s, u)) actions += act('raze', 'fire', 'Raze and pillage this lair: nothing spawns here again (raider camps yield their loot)', 'Z', { id: u.id, cls: 'red', dis: razeError(s, u) });
       for (const c of carriersFor(s, u)) actions += act('board', 'vehicle', `Board the ${UNIT_MAP[c.type].name} (${passengers(s, c).length}/${UNIT_MAP[c.type].troops} aboard)`, '', { id: u.id, arg: String(c.id), cls: 'gold', dis: boardError(s, u, c) });
       if (d.troops) {
         const ps = passengers(s, u);
@@ -193,6 +194,7 @@ function unitPanel(s: GameState, u: Unit) {
       }
       if (d.role !== 'worker') actions += act('explore', 'explore', u.auto === 'explore' ? 'Auto-exploring (click to stop)' : 'Auto-explore', 'E', { id: u.id, cls: u.auto === 'explore' ? 'on' : '' });
       else actions += act('explore', 'engineer', u.auto === 'improve' ? 'Auto-improving (click to stop)' : 'Auto-improve: build improvements automatically', 'E', { id: u.id, cls: u.auto === 'improve' ? 'on' : '' });
+      actions += act('queuemode', 'route', queueMode ? 'Waypoint mode ON: taps add waypoints (click to stop)' : 'Waypoint mode: each tap adds a waypoint (same as Shift+click)', 'Q', { id: u.id, cls: queueMode ? 'on' : '' });
       actions += act('fortify', 'fortify', u.fortified ? 'Fortified (click to wake)' : 'Fortify / sentry: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
       actions += act('skip', 'skip', 'Skip this turn', 'K', { id: u.id });
       if (u.dest || u.waypoints?.length) actions += act('cancelmove', 'close', 'Cancel all move orders', 'C', { id: u.id });
@@ -202,7 +204,7 @@ function unitPanel(s: GameState, u: Unit) {
         const owner = (B: BuildingDef) => improvementOwner(s, B, l.body, l.c, l.r);
         hint += `<div class="cat" style="margin-top:6px">Build improvement here</div><div class="stats">${opts.map(B => {
           const err = canImprove(s, u, B.id), st = owner(B);
-          return btn('improve', `${icon('engineer', '', 13)} ${esc(B.name)} <span class="dim">${B.turns}t</span>`, { id: u.id, arg: B.id, cls: 'sm' + (err ? '' : ' gold'),
+          return btn('improve', `${icon('engineer', '', 13)} ${esc(B.name)} <span class="dim">${paceTurns(s, B.turns)}t</span>`, { id: u.id, arg: B.id, cls: 'sm' + (err ? '' : ' gold'),
             dis: err, tip: `<h4>${esc(B.name)}</h4>${esc(B.desc)}<br>${esc(bLine(B))}<br>Cost: ${costText(B.cost)}${st ? ` from ${esc(st.name)}` : ''}` });
         }).join('')}</div>`;
       }
@@ -360,7 +362,7 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
         const img = buildingPortrait(B.model, '#5fd3e6');
         body += `<div class="opt${why ? ' dis' : ''}" ${why ? tip(`<h4>${B.name}</h4>${esc(why)}`) : `data-act="place" data-id="${st.id}" data-arg="${B.id}"${tip(`<h4>${B.name}</h4>${esc(B.desc)}`)}`}>
           ${img ? `<img src="${img}" alt="">` : ''}<div class="t"><b>${esc(B.name)}${n ? ` <span class="dim tiny">×${n}</span>` : ''}</b><span>${esc(bLine(B))}</span></div>
-          <div class="c">${costHtml(B.cost, st.stock)}<div class="dim">${B.turns} turns</div></div></div>`;
+          <div class="c">${costHtml(B.cost, st.stock)}<div class="dim">${paceTurns(s, B.turns)} turns</div></div></div>`;
       }
     }
     if (!st.orbital) {
@@ -372,8 +374,8 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
     }
   } else if (tab === 'units') {
     const groups: [string, string][] = [['infantry', 'Infantry'], ['land', 'Land vehicles'], ['water', 'Naval'], ['space', 'Sub-light craft'], ['ftl', 'FTL craft']];
-    if (st.queue.length) body += `<div class="cat">Production queue</div>` + st.queue.map((q, i) => { const d = UNIT_MAP[q.unit]; const waiting = q.left === d.turns && !canAfford(st.stock, d.cost);
-      return `<div class="q">${esc(d.name)}${waiting ? `<span class="small bad">waiting for ${costHtml(d.cost, st.stock)}</span>` : `<div class="pbar"><div style="width:${(1 - q.left / d.turns) * 100}%"></div></div><span class="small">${q.left}t</span>`}${btn('cancelq', icon('close', '', 12), { id: st.id, arg: String(i), cls: 'sm' })}</div>`; }).join('');
+    if (st.queue.length) body += `<div class="cat">Production queue</div>` + st.queue.map((q, i) => { const d = UNIT_MAP[q.unit]; const total = q.total ?? d.turns, waiting = !(q.paid ?? q.left < total) && !canAfford(st.stock, d.cost);
+      return `<div class="q">${esc(d.name)}${waiting ? `<span class="small bad">waiting for ${costHtml(d.cost, st.stock)}</span>` : `<div class="pbar"><div style="width:${(1 - q.left / total) * 100}%"></div></div><span class="small">${q.left}t</span>`}${btn('cancelq', icon('close', '', 12), { id: st.id, arg: String(i), cls: 'sm' })}</div>`; }).join('');
     for (const [cat, title] of groups) {
       const us = UNITS.filter(x => x.human && !x.routeOnly && x.cat === cat && !canTrain(s, st, x.id));
       if (!us.length) continue;
@@ -381,7 +383,7 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
       for (const x of us) {
         const img = unitPortrait(x.model, '#4fe3ff');
         const line = (x.role === 'combat' ? `attack ${x.atk}/${x.nrg} · defense ${x.def}` : x.role === 'worker' ? 'builds improvements' : x.role) + (upkeepText(x) ? ` · upkeep ${upkeepText(x)}` : '') + (x.radProof ? ' · rad-proof' : '');
-        body += `<div class="opt" data-act="train" data-id="${st.id}" data-arg="${x.id}"${tip(`<h4>${x.name}</h4>${esc(x.desc)}`)}>${img ? `<img src="${img}" alt="">` : ''}<div class="t"><b>${esc(x.name)}</b><span>${line} · move ${x.mp} · sight ${x.sight}</span></div><div class="c">${costHtml(x.cost, st.stock)}<div class="dim">${x.turns} turns</div></div></div>`;
+        body += `<div class="opt" data-act="train" data-id="${st.id}" data-arg="${x.id}"${tip(`<h4>${x.name}</h4>${esc(x.desc)}`)}>${img ? `<img src="${img}" alt="">` : ''}<div class="t"><b>${esc(x.name)}</b><span>${line} · move ${x.mp} · sight ${x.sight}</span></div><div class="c">${costHtml(x.cost, st.stock)}<div class="dim">${paceTurns(s, x.turns)} turns</div></div></div>`;
       }
     }
     if (!body) body = '<div class="dim">Build a Barracks, Vehicle Bay, Naval Dock, Launch Complex or station shipyard to produce units here.</div>';
@@ -419,6 +421,9 @@ function depthOf(t: TechDef, memo: Map<string, number>): number {
   const d = t.prereqs.length ? 1 + Math.max(...t.prereqs.map(p => depthOf(TECH_MAP[p], memo))) : 0;
   memo.set(t.id, d); return d;
 }
+/** Touch-friendly stand-in for Shift: while on, map taps queue waypoints. */
+let queueMode = false;
+export function setQueueMode(v: boolean) { queueMode = v; }
 /** Which category the research screen shows ('all' = every lane). */
 let techCat = 'all';
 export function setTechCat(c: string) { techCat = c; }
@@ -428,7 +433,7 @@ function techTree(s: GameState) {
   const lanesAll = Object.keys(BRANCH_INFO).filter(b => techs.some(t => t.branch === b));
   const xeno = TECHS.filter(t => t.faction);
   if (techCat !== 'all' && techCat !== 'xeno' && !lanesAll.includes(techCat)) techCat = 'all';
-  const rate = researchRate(s);
+  const rate = researchRate(s) / paceOf(s);   // effective points per turn at this game's pace
   // ---- status strip: current project, rate and queue
   const cur = s.research.current ? TECH_MAP[s.research.current] : null;
   const curHtml = cur
@@ -545,13 +550,13 @@ const HELP = `<p>The Vharr burned Terra. From Cheyenne Deep, scout the wasteland
 <h3 class="gold">Sound</h3><p>Each map and world type has its own soundscape and music. The score switches to a combat arrangement when our forces are fighting, armed hostiles reach our troops or settlements, or a faction we are at war with has forces nearby. Volume sliders are on the Sound button in the left bar; M mutes.</p>
 <h3 class="gold">Victory</h3><p>Capture the Vharr Throne, sign Accords with five star-faring powers, or build five Atmospheric Terraformers on Terra.</p>`;
 
-function soundPanel() {
+export function soundPanel() {
   const S = audio.settings;
   const row = (k: string, label: string, hint: string) => `<div class="snd-row"><label>${label}<small>${hint}</small></label>
     <input type="range" min="0" max="100" value="${Math.round((S as any)[k] * 100)}" data-snd="${k}"><span class="v">${Math.round((S as any)[k] * 100)}</span></div>`;
-  return `<p class="dim">All sound is synthesized live: each map and world type has its own soundscape and score, which shifts to a combat
-    arrangement when fighting breaks out near you, hostile forces close in, or an enemy you are at war with is in the area.</p>
-    ${row('master', 'Master volume', '')}${row('music', 'Music', 'Calm and combat scores')}${row('ambience', 'Ambience', 'Wind, sea, wildlife, station hum')}${row('sfx', 'Effects', 'Weapons, engines, footsteps, interface')}
+  return `<p class="dim">Music switches from the calm soundtrack to a combat track when fighting breaks out near you, hostile forces close in,
+    or an enemy you are at war with is in the area. Ambience and effects are synthesized live for each map and world type.</p>
+    ${row('master', 'Master volume', '')}${row('music', 'Music', 'Calm and combat soundtrack')}${row('ambience', 'Ambience', 'Wind, sea, wildlife, station hum')}${row('sfx', 'Effects', 'Weapons, engines, footsteps, interface')}
     <div class="row" style="margin-top:12px;gap:12px;align-items:center">${btn('mute', S.muted ? `${icon('sound', '', 16)} Unmute` : `${icon('mute', '', 16)} Mute all`, { cls: 'gold' })}<span class="dim small">Hotkey: M</span></div>
     <p class="small dim" style="margin-top:10px">Now playing: <b>${esc(audio.nowPlaying)}</b></p>`;
 }

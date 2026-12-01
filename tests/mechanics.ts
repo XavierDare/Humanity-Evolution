@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw } from '../src/sim/turn';
 import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
-import { boardCarrier, boardError, unloadCarrier, passengers, killUnit, refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
+import { razeError, razeLair, boardCarrier, boardError, unloadCarrier, passengers, killUnit, refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
 import { autoImprove, placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
 import { deleteRoute } from '../src/sim/logistics';
 import { isExplored, refreshExplored as refreshExploredT } from '../src/sim/fog';
@@ -246,6 +246,27 @@ marine.acted = false; marine.mp = 2;
 assert.equal(attackHex(s, marine, adj.c, adj.r), null);
 assert.ok(raider.hp < 10 || !s.units.includes(raider));
 ok(`marines hit raider (raider HP ${s.units.includes(raider) ? raider.hp : 'dead'})`);
+
+// 3a. infantry raze a lair: it stops spawning and a camp gives up its loot
+{
+  const g = newGame(94);
+  const gt = getSurface(uni(g), 'sol:terra');
+  const idx = gt.tiles.findIndex((t, i) => t.f === 'camp' && !g.cleared.includes(`sol:terra:${i % gt.w}:${Math.floor(i / gt.w)}`));
+  const camp = { c: idx % gt.w, r: Math.floor(idx / gt.w) };
+  g.units = g.units.filter(u => !(u.owner === 'raiders'));
+  const m = g.units.find(u => u.type === 'marines')!;
+  m.loc = { k: 'surf', body: 'sol:terra', c: camp.c, r: camp.r }; m.mp = 2; m.acted = false;
+  const before = hqOf(g).stock.alloys ?? 0;
+  const guard = spawnUnit(g, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', c: camp.c, r: camp.r });
+  assert.ok(razeError(g, m), 'cannot raze while defended');
+  g.units = g.units.filter(u => u !== guard);
+  assert.equal(razeLair(g, m), null);
+  assert.ok(g.cleared.includes(`sol:terra:${camp.c}:${camp.r}`), 'lair cleared');
+  assert.ok((hqOf(g).stock.alloys ?? 0) > before, 'loot sent home');
+  g.turn = 59; for (let i = 0; i < 25; i++) endTurn(g);
+  assert.ok(!g.units.some(u => u.owner === 'raiders' && u.home && u.home.c === camp.c && u.home.r === camp.r), 'no new raiders from a razed camp');
+  ok(`raze: camp at ${camp.c},${camp.r} burned out, loot recovered, no more spawns`);
+}
 
 // 3b. ranged fire: a sniper team hits from 2 hexes and takes no return fire; a howitzer reaches 3
 {

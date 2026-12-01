@@ -6,9 +6,9 @@ import { TECH_MAP } from './data/techs';
 import { hexDist, hexesInRange, neighbors, type Hex } from './world/hex';
 import { getSurface, tileAt } from './world/gen';
 import { TERRAIN, FEATURE_INFO } from './world/terrain';
-import { type LogEntry, isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
+import { DIFFICULTY, PACE, type Difficulty, type Pace, type LogEntry, isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
 import { newGame, endTurn, startResearch, researchable, hqOf, OWNER_NAME, OBJECTIVES } from './sim/turn';
-import { boardCarrier, unloadCarrier, refitUnit, attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
+import { boardCarrier, razeLair, unloadCarrier, refitUnit, attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
 import { findPath } from './world/hex';
 import { autoImprove, footprint, poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
@@ -18,9 +18,10 @@ import { Engine, OWNER_COLOR, type Pick, type ViewRef } from './render/engine';
 import {
   catIcon, cityDrawer, cleanMsg, endTurnCluster, endTurnPrompt, esc, objectiveCard, outliner, paintPopupArt, popupHtml, screenHtml,
   selectionPanel, strip, topBar, tracker, type PopupData, type Sel,
-  setTechCat,
+  setTechCat, setQueueMode, soundPanel,
 } from './ui/hud';
 import { icon } from './ui/icons';
+import { menuHtml, type MenuPage, type MenuState } from './ui/menu';
 import { RouteDialog } from './ui/routeDialog';
 import { audio, type Env } from './audio/audio';
 import { falloutAt } from './sim/fallout';
@@ -28,6 +29,9 @@ import { FACTION_MAP as FMAP } from './data/factions';
 
 const SAVE_KEY = 'humanity-evolution-save';
 let s: GameState = load() ?? newGame();
+/** main menu state (null = closed); it opens at start-up over a world rendering behind it */
+let menu: MenuState | null = { page: 'main', difficulty: 'normal', pace: 'standard', seed: '', save: saveSummary(), inGame: false };
+let menuSig = '';
 let sel: Sel = null;
 let screen: string | null = null;
 let cityId: number | null = null;
@@ -40,6 +44,75 @@ let logCursor = s.turn === 1 ? 0 : s.log.length;
 
 function load(): GameState | null {
   try { const raw = localStorage.getItem(SAVE_KEY); const g = raw ? migrate(JSON.parse(raw)) : null; if (g) poolNetworks(g); return g; } catch { return null; }
+}
+// ------------------------------------------------------------ phone layout
+const LAYOUT_KEY = 'humanity-evolution-layout';
+function layoutPref(): 'auto' | 'desktop' | 'phone' {
+  try { const v = localStorage.getItem(LAYOUT_KEY); if (v === 'desktop' || v === 'phone') return v; } catch { /* storage blocked */ }
+  return 'auto';
+}
+/** Phone layout: chosen in settings, or automatic on small touch screens. */
+function isPhone() {
+  const p = layoutPref(); if (p !== 'auto') return p === 'phone';
+  const touch = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
+  return touch && Math.min(window.innerWidth, window.innerHeight) < 620 || window.innerWidth < 700;
+}
+function applyLayout() {
+  const on = isPhone();
+  document.body.classList.toggle('phone', on);
+  engine?.setTouchMode(on);
+}
+let queueMode = false;
+window.addEventListener('resize', () => applyLayout());
+
+/** One line describing the saved game for the menu, or null. */
+function saveSummary(): string | null {
+  try {
+    const raw = localStorage.getItem(SAVE_KEY); if (!raw) return null;
+    const g = JSON.parse(raw) as GameState;
+    const d = DIFFICULTY[g.options?.difficulty ?? 'normal'].name;
+    return `turn ${g.turn}, ${d}`;
+  } catch { return null; }
+}
+function renderMenu() {
+  const el = $('menu');
+  document.body.classList.toggle('menu-open', !!menu);
+  if (!menu) { if (menuSig) { el.classList.remove('show'); el.innerHTML = ''; menuSig = ''; } return; }
+  const settings = `<div class="mm-cat">Interface</div><div class="mm-opts">${(['auto', 'desktop', 'phone'] as const).map(k => `<button class="mm-opt${layoutPref() === k ? ' on' : ''}" data-act="menu-layout" data-id="${k}"><b>${{ auto: 'Automatic', desktop: 'Desktop', phone: 'Phone' }[k]}</b><span>${{ auto: 'Phone layout on small touch screens', desktop: 'Full strategy interface', phone: 'Compact layout with big touch targets' }[k]}</span></button>`).join('')}</div>
+    <div class="mm-cat">Sound</div>${soundPanel()}`;
+  const sig = JSON.stringify(menu) + layoutPref() + JSON.stringify(audio.settings.muted);
+  if (sig === menuSig) return;
+  menuSig = sig;
+  el.innerHTML = menuHtml(menu, settings);
+  el.classList.add('show');
+}
+function openMenu(page: MenuPage = 'main') { menu = { page, difficulty: s.options?.difficulty ?? 'normal', pace: s.options?.pace ?? 'standard', seed: '', save: saveSummary(), inGame: true }; renderMenu(); }
+function beginGame(g: GameState, fresh: boolean) {
+  s = g; sel = null; cityId = null; screen = null; placing = null; landing = null; popups.length = 0;
+  logCursor = fresh ? 0 : s.log.length;
+  menu = null; renderMenu(); goHome(); refresh();
+}
+function handleMenu(a: string, id: string) {
+  if (!menu) return;
+  switch (a) {
+    case 'menu-new': menu.page = 'new'; break;
+    case 'menu-settings': menu.page = 'settings'; break;
+    case 'menu-back': menu.page = 'main'; break;
+    case 'menu-diff': menu.difficulty = id as Difficulty; break;
+    case 'menu-pace': menu.pace = id as Pace; break;
+    case 'menu-layout': try { localStorage.setItem(LAYOUT_KEY, id); } catch { /* storage blocked */ } applyLayout(); break;
+    case 'menu-resume': menu = null; break;
+    case 'menu-save': save(); menu.save = saveSummary(); break;
+    case 'menu-start': {
+      const raw = ($('mm-seed') as HTMLInputElement | null)?.value.trim() ?? '';
+      const seed = raw ? (Math.abs(parseInt(raw, 10)) || [...raw].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 2147483647, 7)) : undefined;
+      beginGame(newGame(seed, { difficulty: menu.difficulty, pace: menu.pace }), true);
+      toast(`New game: ${DIFFICULTY[s.options!.difficulty].name} difficulty, ${PACE[s.options!.pace].name} pace.`);
+      return;
+    }
+    case 'menu-continue': case 'menu-load': { const g = load(); if (g) { beginGame(g, false); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
+  }
+  renderMenu();
 }
 function save(quiet = false) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); if (!quiet) toast('Game saved.'); } catch { if (!quiet) toast('Could not save: browser storage is unavailable.', false); }
@@ -61,7 +134,7 @@ appRoot.innerHTML = `
   <div id="endturn"></div>
   <div id="phase"></div><div id="modebar"></div>
   <div id="screen"><div class="frame" id="scrframe"></div></div>
-  <div id="notes"></div><div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div>`;
+  <div id="notes"></div><div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div><div id="menu"></div>`;
 const $ = (id: string) => document.getElementById(id)!;
 const engine = new Engine($('viewport'), $('labels'));
 const dialog = new RouteDialog(() => s, msg => { toast(msg); refresh(); });
@@ -266,7 +339,8 @@ function goHome() {
 }
 
 engine.onPick = (p: Pick | null, button: number, shift = false) => {
-  if (engine.busy || popups.length || screen) return;
+  if (engine.busy || popups.length || screen || menu) return;
+  shift = shift || queueMode;
   // supply convoys belong to their settlements: clicking one selects the ground under it
   if (p?.kind === 'unit') { const pu = unitById(s, p.id); if (pu?.route != null) p = pu.loc.k === 'surf' ? { kind: 'hex', body: pu.loc.body, c: pu.loc.c, r: pu.loc.r } : null; }
   const hexOf = (q: Pick | null): { body: string; c: number; r: number } | null => {
@@ -443,6 +517,9 @@ document.addEventListener('click', e => {
   if (!el || (el as HTMLButtonElement).disabled || $('modal').contains(el)) return;
   const a = el.dataset.act!, id = el.dataset.id ?? '', arg = el.dataset.arg ?? '';
   if (!a) return;
+  if (a === 'menu-open') { openMenu(); return; }
+  if (a.startsWith('menu-')) { audio.play('click'); handleMenu(a, id); return; }
+  if (menu && !$('menu').contains(el)) return;
   const res = (err: string | null | undefined, ok?: string) => { if (err) toast(err, false); else if (ok) toast(ok); };
   const st = () => settlementById(s, Number(id))!;
   const un = () => unitById(s, Number(id))!;
@@ -472,6 +549,8 @@ document.addEventListener('click', e => {
     case 'cancelmove': clearOrders(un()); break;
     case 'explore': toggleExplore(un()); break;
     case 'board': { const u = un(), c = unitById(s, Number(arg)); if (c) res(boardCarrier(s, u, c), `${unitLabel(s, u)} boarded the ${UNIT_MAP[c.type].name}.`); break; }
+    case 'raze': res(razeLair(s, un())); break;
+    case 'queuemode': queueMode = !queueMode; setQueueMode(queueMode); toast(queueMode ? 'Waypoint mode: each tap adds a waypoint.' : 'Waypoint mode off.'); break;
     case 'unload': { const c = un(); res(unloadCarrier(s, c), 'Troops deployed.'); break; }
     case 'refit': res(refitUnit(s, un()), 'Squad refit with M13 Gauss rifles.'); break;
     case 'improve': res(startImprovement(s, un(), arg), `${BUILDING_MAP[arg].name}: the crew starts work.`); break;
@@ -506,7 +585,7 @@ document.addEventListener('click', e => {
     case 'war': askConfirm(`Declare war on the ${FACTION_MAP[id].name}? Their forces will attack our units and settlements.`, 'Declare war', () => declareWar(s, id)); return;
     case 'save': save(); break;
     case 'load': { const g = load(); if (g) { s = g; sel = null; cityId = null; logCursor = s.log.length; popups.length = 0; goHome(); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
-    case 'newgame': askConfirm('Start a new game? Progress since your last save will be lost.', 'New game', () => { s = newGame(); sel = null; cityId = null; logCursor = 0; popups.length = 0; setView({ kind: 'surface', id: 'sol:terra' }); }); return;
+    case 'newgame': openMenu('new'); return;
     case 'help': screen = 'help'; break;
     case 'mute': toggleMute(); break;
     case 'prompt': { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); break; }
@@ -566,6 +645,8 @@ window.addEventListener('keydown', e => {
     if (popups.length) { popups.shift(); popupShown = null; }
     else if (e.shiftKey) doEndTurn();
     else { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); }
+  } else if (e.key === 'Escape' && menu) { if (menu.page !== 'main') menu.page = 'main'; else if (menu.inGame) menu = null; renderMenu(); return;
+  } else if (menu) { return;
   } else if (e.key === 'Escape') { if (popups.length) { popups.shift(); popupShown = null; } else if (screen) screen = null; else if (placing || landing != null) { placing = null; landing = null; } else if (cityId != null) cityId = null; else sel = null; dialog.close(); }
   else if (e.key === ' ' && engine.busy) { engine.skipAnimations(); e.preventDefault(); }
   else if (k === 't') screen = screen === 'tech' ? null : 'tech';
@@ -579,6 +660,8 @@ window.addEventListener('keydown', e => {
   else if (k === 'm') toggleMute();
   else if (k === 'e' && u?.owner === 'player' && u.loc.k === 'surf' && u.route == null) toggleExplore(u);
   else if (k === 'c' && u?.owner === 'player') clearOrders(u);
+  else if (k === 'q' && u?.owner === 'player') { queueMode = !queueMode; setQueueMode(queueMode); }
+  else if (k === 'z' && u?.owner === 'player') { const err = razeLair(s, u); if (err) toast(err, false); }
   else if (k === 'u' && u?.owner === 'player') { const c = u.loc.k === 'aboard' ? unitById(s, u.loc.carrier) : u; if (c && UNIT_MAP[c.type].troops) { const err = unloadCarrier(s, c); toast(err ?? 'Troops deployed.', !err); } }
   else if (k >= '1' && k <= '4') { const btns = $('modes').querySelectorAll('button'); (btns[Number(k) - 1] as HTMLButtonElement)?.click(); return; }
   else return;
@@ -589,6 +672,7 @@ window.addEventListener('keydown', e => {
 const cache: Record<string, string> = {};
 function put(id: string, html: string) { if (cache[id] !== html) { $(id).innerHTML = html; cache[id] = html; } }
 function refresh() {
+  renderMenu();
   engine.sync(s);
   updateOverlays();
   scanLog();
@@ -630,6 +714,7 @@ function loop(t: number) {
   if (t - lastMini > 400) { engine.drawMinimap($('minimap') as HTMLCanvasElement); lastMini = t; }
   requestAnimationFrame(loop);
 }
+applyLayout();
 goHome();
 setInterval(refresh, 500);
 requestAnimationFrame(loop);

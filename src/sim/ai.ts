@@ -4,7 +4,7 @@ import { TERRAIN } from '../world/terrain';
 import { getSurface, tileAt } from '../world/gen';
 import { hexDist, hexesInRange, neighbors, type Hex } from '../world/hex';
 import {
-  hasTech, isHostile, log, rand, settlementAt, uni,
+  diffOf, hasTech, isHostile, log, rand, settlementAt, uni,
   type GameState, type Owner, type Unit,
 } from './state';
 import {
@@ -149,9 +149,10 @@ function spawns(s: GameState, owner: Owner) {
   const U = uni(s);
   if (owner === 'raiders' || owner === 'wild') {
     // lairs refill slowly; raider bands grow a little as the years pass
-    const every = owner === 'raiders' ? 10 : 14;
+    const sp = diffOf(s).spawn;
+    const every = Math.max(3, Math.round((owner === 'raiders' ? 10 : 14) / sp));
     if (s.turn % every) return;
-    const cap = owner === 'raiders' ? 1 + Math.floor(s.turn / 60) : 1;
+    const cap = Math.max(1, Math.round((owner === 'raiders' ? 1 + Math.floor(s.turn / 60) : 1) * (sp > 1.2 ? 2 : 1)));
     for (const bodyId of lairBodies(s)) {
       const surf = getSurface(U, bodyId);
       surf.tiles.forEach((t, i) => {
@@ -246,9 +247,10 @@ export function populateWorld(s: GameState) {
     const h = { c: i % terra.w, r: Math.floor(i / terra.w) };
     const far = hexDist(h, hq);
     const put = (type: string, owner: Owner) => { const at = freeHexNear(s, type, owner, 'sol:terra', h); if (at) spawnUnit(s, type, owner, { k: 'surf', body: 'sol:terra', ...at }, { home: h }); };
-    if (t.f === 'camp' && far > 6) put('raiders', 'raiders');
-    if (t.f === 'nest' && far > 6 && rand(s) < 0.6) put('stalker', 'wild');
-    if (t.f === 'salvage' && far > 8 && rand(s) < 0.3) put('drone', 'wild');
+    const sp = diffOf(s).spawn;
+    if (t.f === 'camp' && far > 6) { put('raiders', 'raiders'); if (rand(s) < sp - 1) put('raiders', 'raiders'); }
+    if (t.f === 'nest' && far > 6 && rand(s) < 0.6 * sp) put('stalker', 'wild');
+    if (t.f === 'salvage' && far > 8 && rand(s) < 0.3 * sp) put('drone', 'wild');
     if (t.f === 'exotic') put('drone', 'wild');
   });
   // a sea monster in the deep

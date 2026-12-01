@@ -41,7 +41,7 @@ export interface Unit {
 
 export interface Building { type: string; c: number; r: number; left: number } // left = turns of construction remaining
 
-export interface QueueItem { unit: string; left: number }
+export interface QueueItem { unit: string; left: number; total?: number; paid?: boolean }
 
 export interface Settlement {
   id: number;
@@ -104,7 +104,28 @@ export interface FactionState {
 
 export interface LogEntry { turn: number; text: string; kind: 'info' | 'good' | 'bad' | 'combat' | 'story'; at?: { body: string; c: number; r: number } }
 
+export type Difficulty = 'easy' | 'normal' | 'hard' | 'brutal';
+export type Pace = 'quick' | 'standard' | 'epic';
+export interface GameOptions { difficulty: Difficulty; pace: Pace }
+export const DIFFICULTY: Record<Difficulty, { name: string; enemyDmg: number; spawn: number; desc: string }> = {
+  easy: { name: 'Easy', enemyDmg: 0.7, spawn: 0.6, desc: 'Fewer raiders and beasts, and they hit softer.' },
+  normal: { name: 'Normal', enemyDmg: 1, spawn: 1, desc: 'The intended challenge.' },
+  hard: { name: 'Hard', enemyDmg: 1.3, spawn: 1.4, desc: 'More hostiles that hit harder and come back sooner.' },
+  brutal: { name: 'Brutal', enemyDmg: 1.6, spawn: 1.8, desc: 'The wasteland wants you dead.' },
+};
+export const PACE: Record<Pace, { name: string; mult: number; desc: string }> = {
+  quick: { name: 'Quick', mult: 0.5, desc: 'Building and research take half as long.' },
+  standard: { name: 'Standard', mult: 1, desc: 'The intended pace.' },
+  epic: { name: 'Epic', mult: 1.5, desc: 'Everything takes 50% longer: a long campaign.' },
+};
+export const diffOf = (s: GameState) => DIFFICULTY[s.options?.difficulty ?? 'normal'];
+export const paceOf = (s: GameState) => PACE[s.options?.pace ?? 'standard'].mult;
+/** Turns for something with this base duration at the game's pace. */
+export const paceTurns = (s: GameState, base: number) => Math.max(1, Math.round(base * paceOf(s)));
+
 export interface GameState {
+  /** chosen on the new-game screen */
+  options?: GameOptions;
   version: 3;
   seed: number;
   turn: number;

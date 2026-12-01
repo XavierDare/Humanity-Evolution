@@ -5,7 +5,7 @@ import { TERRAIN } from '../world/terrain';
 import { getSurface, tileAt } from '../world/gen';
 import { hexDist, hexesInRange, neighbors, type Hex } from '../world/hex';
 import {
-  add, canAfford, emptyStats, getMods, hasTech, isHostile, log, pay, rand, uni, unitsAt,
+  add, canAfford, emptyStats, getMods, hasTech, isHostile, log, paceTurns, pay, rand, uni, unitsAt,
   type GameState, type Owner, type Settlement, type Unit,
 } from './state';
 import { spawnUnit, moveCost, killUnit, moveUnitTo } from './units';
@@ -176,7 +176,7 @@ export function startImprovement(s: GameState, u: Unit, id: string): string | nu
   const l = u.loc as Extract<Unit['loc'], { k: 'surf' }>;
   const st = improvementOwner(s, def, l.body, l.c, l.r)!;
   pay(st.stock, def.cost);
-  st.buildings.push({ type: id, c: l.c, r: l.r, left: Math.max(1, Math.ceil(def.turns / getMods(s).constructionMult)) });
+  st.buildings.push({ type: id, c: l.c, r: l.r, left: Math.max(1, Math.ceil(paceTurns(s, def.turns) / getMods(s).constructionMult)) });
   u.dest = undefined; u.waypoints = undefined; u.auto = undefined; u.fortified = false; u.mp = 0;
   return null;
 }
@@ -197,7 +197,7 @@ export function placeBuilding(s: GameState, st: Settlement, id: string, c: numbe
   pay(st.stock, def.cost);
   if (st.orbital) { c = st.buildings.length; r = 0; }
   else if ((def.kind ?? 'city') === 'city') { c = st.c; r = st.r; }
-  st.buildings.push({ type: id, c, r, left: Math.max(1, Math.ceil(def.turns / getMods(s).constructionMult)) });
+  st.buildings.push({ type: id, c, r, left: Math.max(1, Math.ceil(paceTurns(s, def.turns) / getMods(s).constructionMult)) });
   return null;
 }
 
@@ -333,8 +333,8 @@ function tickQueue(s: GameState, st: Settlement) {
   const q = st.queue[0];
   if (!q) return;
   const def = UNIT_MAP[q.unit];
-  if (q.left === def.turns && !canAfford(st.stock, def.cost)) return; // waiting for materials
-  if (q.left === def.turns) pay(st.stock, def.cost);
+  const paid = q.paid ?? q.left < (q.total ?? def.turns);
+  if (!paid) { if (!canAfford(st.stock, def.cost)) return; pay(st.stock, def.cost); q.paid = true; }   // waits for materials, then pays once
   q.left--;
   if (q.left > 0) return;
   st.queue.shift();
@@ -368,7 +368,8 @@ function deployUnitRaw(s: GameState, st: Settlement, unitId: string) {
 export function enqueueUnit(s: GameState, st: Settlement, unitId: string): string | null {
   const err = canTrain(s, st, unitId); if (err) return err;
   if (st.queue.length >= 6) return 'Queue full';
-  st.queue.push({ unit: unitId, left: UNIT_MAP[unitId].turns });
+  const t = paceTurns(s, UNIT_MAP[unitId].turns);
+  st.queue.push({ unit: unitId, left: t, total: t, paid: false });
   return null;
 }
 
@@ -376,7 +377,7 @@ export function cancelQueue(s: GameState, st: Settlement, idx: number) {
   const q = st.queue[idx];
   if (!q) return;
   const def = UNIT_MAP[q.unit];
-  if (q.left < def.turns) for (const [r, v] of Object.entries(def.cost) as [Res, number][]) add(st.stock, r, v * 0.75);
+  if (q.paid ?? q.left < (q.total ?? def.turns)) for (const [r, v] of Object.entries(def.cost) as [Res, number][]) add(st.stock, r, v * 0.75);
   st.queue.splice(idx, 1);
 }
 
