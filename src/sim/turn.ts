@@ -8,7 +8,7 @@ import {
   type GameState, type Settlement,
 } from './state';
 import { getSurface } from '../world/gen';
-import { tickSettlement, newSettlement, footprint, improvementSpots, poolNetworks, settlePools, unitUpkeep } from './economy';
+import { autoImprove, tickSettlement, newSettlement, footprint, improvementSpots, poolNetworks, settlePools, unitUpkeep } from './economy';
 import { aiTurn, populateWorld, turretFire } from './ai';
 import { tickRoutes, continueFtlConvoys } from './logistics';
 import { advanceSpace, autoExplore, continueOrders, emit, moveCost, spawnUnit } from './units';
@@ -178,6 +178,7 @@ function upkeep(s: GameState) {
     if (u.route != null) { u.mp = 0; continue; }
     if (u.loc.k !== 'surf') continue;
     if (u.auto === 'explore') autoExplore(s, u);
+    else if (u.auto === 'improve') autoImprove(s, u);
     else if (u.dest || u.waypoints?.length) continueOrders(s, u);
   }
   refreshExplored(s);

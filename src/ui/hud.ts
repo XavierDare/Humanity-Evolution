@@ -17,7 +17,7 @@ import { OWNER_COLOR } from '../render/engine';
 import { emblem, icon, RES_ICON } from './icons';
 import { audio } from '../audio/audio';
 import { falloutAt, radProtection } from '../sim/fallout';
-import { REFIT_COST, refitError } from '../sim/units';
+import { REFIT_COST, refitError, boardError, carriersFor, passengers, unloadError } from '../sim/units';
 import { buildingPortrait, unitPortrait } from './portraits';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -114,13 +114,14 @@ export function outliner(s: GameState, sel: Sel, collapsed: Set<string>) {
     const l = u.loc;
     if (l.k === 'surf' || l.k === 'orbit') return U.bodies[l.body].name + (l.k === 'orbit' ? ' orbit' : '');
     if (l.k === 'transit') return `→ ${U.bodies[l.to].name}`;
+    if (l.k === 'aboard') { const c = unitById(s, l.carrier); return c && c.loc.k === 'surf' ? `in APC, ${U.bodies[c.loc.body].name}` : 'in APC'; }
     return `→ ${U.systems[l.dest].name}`;
   };
   const unitRow = (u: Unit) => `<div class="oi${sel?.kind === 'unit' && sel.id === u.id ? ' sel' : ''}" data-act="selunit" data-id="${u.id}">${icon(catIcon(u), '', 14)}${esc(unitLabel(s, u))}<span class="r">${esc(where(u))}</span><span class="hpb"><div style="width:${u.hp * 10}%;background:${hpColor(u.hp)}"></div></span></div>`;
   const sts = mine(s).map(st => `<div class="oi${sel?.kind === 'settlement' && sel.id === st.id ? ' sel' : ''}" data-act="selst" data-id="${st.id}">${icon(st.orbital ? 'station' : st.id === s.hq ? 'star' : 'city', '', 14)}${esc(st.name)}<span class="r">${fmt(st.pop, 1)}k${st.stats.starving ? ' ⚠' : ''}${st.queue.length ? ' ' + icon('build', '', 11) : ''}</span></div>`);
   const mil = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'combat');
-  const armies = mil.filter(u => u.loc.k === 'surf').map(unitRow);
-  const fleets = mil.filter(u => u.loc.k !== 'surf').map(unitRow);
+  const armies = mil.filter(u => u.loc.k === 'surf' || u.loc.k === 'aboard').map(unitRow);
+  const fleets = mil.filter(u => u.loc.k !== 'surf' && u.loc.k !== 'aboard').map(unitRow);
   const civ = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role !== 'combat' && u.route == null).map(unitRow);
   const convoys = s.routes.map(r => { const c = unitById(s, r.convoy); return `<div class="oi" data-act="${c ? 'findconvoy' : 'screen'}" data-id="${c ? r.id : 'logistics'}">${icon('route', '', 14)}${esc(r.name)}<span class="r ${c ? '' : 'bad'}">${c ? (r.phase === 'out' ? 'outbound' : 'returning') : 'no convoy'}</span></div>`; });
   return `<div class="head">${icon('menu', '', 14)} Outliner</div><div class="scroll">${group('st', 'city', 'Settlements', sts)}${group('ar', 'infantry', 'Armies', armies)}${group('fl', 'ftl', 'Fleets', fleets)}${group('cv', 'transport', 'Civilian units', civ)}${group('rt', 'route', 'Supply routes', convoys)}</div>`;
@@ -178,12 +179,20 @@ function unitPanel(s: GameState, u: Unit) {
       const orders = (u.dest ? 1 : 0) + (u.waypoints?.length ?? 0);
       const rad = falloutAt(s, l.body, l.c, l.r) && radProtection(s, u) < 1 ? '<span class="bad">In radioactive fallout: taking damage each turn. Move out or shelter in a settlement.</span> ' : '';
       hint = rad + (u.auto === 'explore' ? 'Exploring automatically. Give any order to take back control.'
+        : u.auto === 'improve' ? (engineerBusy(s, u) ? 'Automatic: building an improvement here, then moving on to the next site.' : 'Automatic: choosing and building improvements on their own. Give any order to take back control.')
         : engineerBusy(s, u) ? 'Building an improvement here. Moving away pauses construction.'
         : orders ? `Following orders: ${orders} waypoint${orders > 1 ? 's' : ''} queued. Shift+click to add more.`
         : u.mp > 0 ? 'Click a hex to move, a red hex to attack. Shift+click queues waypoints.' : 'No movement left this turn. Orders given now start next turn.');
       if (d.role === 'colony') actions += act('found', 'found', 'Found outpost here', 'F', { id: u.id, cls: 'gold', dis: canFoundAt(s, l.body, l.c, l.r) });
       if (u.type === 'marines' && !u.refit && hasTech(s, 'w_laser')) actions += act('refit', 'energy', `Refit with M13 Gauss rifles: damage becomes energy (${Object.entries(REFIT_COST).map(([r, v]) => `${v} ${r}`).join(', ')}, inside a settlement)`, '', { id: u.id, cls: 'gold', dis: refitError(s, u) });
+      for (const c of carriersFor(s, u)) actions += act('board', 'vehicle', `Board the ${UNIT_MAP[c.type].name} (${passengers(s, c).length}/${UNIT_MAP[c.type].troops} aboard)`, '', { id: u.id, arg: String(c.id), cls: 'gold', dis: boardError(s, u, c) });
+      if (d.troops) {
+        const ps = passengers(s, u);
+        hint += `<div class="cat" style="margin-top:6px">Troops aboard ${ps.length}/${d.troops}</div><div class="stats">${ps.length ? ps.map(p => btn('selunit', `${icon('infantry', '', 13)} ${esc(unitLabel(s, p))}`, { id: p.id, cls: 'sm' })).join('') : '<span class="dim small">Empty. Select an infantry squad next to it and choose Board.</span>'}</div>`;
+        if (ps.length) actions += act('unload', 'move', 'Unload all troops onto this hex', 'U', { id: u.id, cls: 'gold', dis: unloadError(s, u) });
+      }
       if (d.role !== 'worker') actions += act('explore', 'explore', u.auto === 'explore' ? 'Auto-exploring (click to stop)' : 'Auto-explore', 'E', { id: u.id, cls: u.auto === 'explore' ? 'on' : '' });
+      else actions += act('explore', 'engineer', u.auto === 'improve' ? 'Auto-improving (click to stop)' : 'Auto-improve: build improvements automatically', 'E', { id: u.id, cls: u.auto === 'improve' ? 'on' : '' });
       actions += act('fortify', 'fortify', u.fortified ? 'Fortified (click to wake)' : 'Fortify / sentry: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
       actions += act('skip', 'skip', 'Skip this turn', 'K', { id: u.id });
       if (u.dest || u.waypoints?.length) actions += act('cancelmove', 'close', 'Cancel all move orders', 'C', { id: u.id });
@@ -216,6 +225,11 @@ function unitPanel(s: GameState, u: Unit) {
       const foes = s.units.filter(o => o.loc.k === 'orbit' && o.loc.body === l.body && o.owner !== 'player' && unitVisible(s, o));
       if (foes.length && d.atk + d.nrg > 0) hint += `<div class="stats">${foes.map(f => btn('spaceattack', `${icon('attack', '', 13)} ${esc(unitLabel(s, f))}`, { id: u.id, arg: String(f.id), cls: 'sm red', dis: u.acted ? 'Already attacked' : null })).join('')}</div>`;
     } else if (l.k === 'transit') hint = `In transit to ${esc(U.bodies[l.to].name)}: arrives in ${l.total - l.t} turn(s).`;
+    else if (l.k === 'aboard') {
+      const c = unitById(s, l.carrier);
+      hint = `Riding inside ${c ? esc(unitLabel(s, c)) : 'a carrier'}: protected from fire and fallout. Unload the carrier to deploy.`;
+      if (c) actions += act('selunit', 'vehicle', 'Select the carrier', '', { id: c.id }) + act('unload', 'move', 'Unload all troops', 'U', { id: c.id, dis: unloadError(s, c) });
+    }
     else hint = `Folding to ${esc(U.systems[l.dest].name)}: ${l.legTotal - l.t} turn(s) to the next star.`;
   }
   const img = unitPortrait(d.model + (u.refit === 'energy' ? '_e' : ''), OWNER_COLOR(u.owner));

@@ -7,7 +7,7 @@ import { findPath, hexDist, neighbors, reachable, type Hex } from '../world/hex'
 export type { Hex };
 import {
   add, getMods, hasTech, isHostile, log, rand, settlementAt, uni, unitsAt,
-  type GameState, type Owner, type Settlement, type Unit,
+  type GameState, type Loc, type Owner, type Settlement, type Unit,
 } from './state';
 import { isExplored, refreshExplored, unitVisible } from './fog';
 import { falloutHexes, radProtection } from './fallout';
@@ -31,11 +31,53 @@ export function spawnUnit(s: GameState, type: string, owner: Owner, loc: Unit['l
 }
 
 export function killUnit(s: GameState, u: Unit) {
-  s.units = s.units.filter(x => x.id !== u.id);
+  // troops inside a knocked-out carrier are lost with it
+  const riders = s.units.filter(x => x.loc.k === 'aboard' && x.loc.carrier === u.id);
+  if (riders.length && u.owner === 'player') log(s, `${riders.length} squad${riders.length > 1 ? 's' : ''} lost inside the destroyed ${UNIT_MAP[u.type].name}.`, 'bad');
+  s.units = s.units.filter(x => x.id !== u.id && !riders.includes(x));
   for (const r of s.routes) {
     if (r.convoy === u.id) r.convoy = null;
     r.escorts = r.escorts.filter(e => e !== u.id);
   }
+}
+
+// ------------------------------------------------------------ troop carriers (APC)
+/** Squads riding inside a carrier. */
+export const passengers = (s: GameState, carrier: Unit) => s.units.filter(x => x.loc.k === 'aboard' && x.loc.carrier === carrier.id);
+/** Own carriers with room that this squad could board (same or a neighbouring hex). */
+export function carriersFor(s: GameState, u: Unit) {
+  if (u.loc.k !== 'surf' || UNIT_MAP[u.type].cat !== 'infantry') return [];
+  const l = u.loc;
+  return s.units.filter(c => c.owner === u.owner && c.id !== u.id && (UNIT_MAP[c.type].troops ?? 0) > passengers(s, c).length
+    && c.loc.k === 'surf' && c.loc.body === l.body && hexDist(c.loc, l) <= 1);
+}
+export function boardError(s: GameState, u: Unit, c: Unit): string | null {
+  if (UNIT_MAP[u.type].cat !== 'infantry') return 'Only infantry can ride in a carrier';
+  if (!carriersFor(s, u).includes(c)) return 'The carrier must be on this or a neighbouring hex, with room inside';
+  if (u.mp <= 0) return 'No movement left this turn';
+  return null;
+}
+/** Climb into a carrier: the squad leaves the map and travels with it until unloaded. */
+export function boardCarrier(s: GameState, u: Unit, c: Unit): string | null {
+  const err = boardError(s, u, c); if (err) return err;
+  const from = u.loc as Extract<Loc, { k: 'surf' }>;
+  if (from.c !== (c.loc as any).c || from.r !== (c.loc as any).r) emit({ k: 'move', unit: u.id, body: from.body, path: [{ c: from.c, r: from.r }, { c: (c.loc as any).c, r: (c.loc as any).r }] });
+  u.loc = { k: 'aboard', carrier: c.id };
+  u.dest = undefined; u.waypoints = undefined; u.auto = undefined; u.fortified = false; u.mp = 0;
+  return null;
+}
+export function unloadError(s: GameState, c: Unit): string | null {
+  if (!passengers(s, c).length) return 'Nobody aboard';
+  if (c.loc.k !== 'surf') return 'Must be on the ground';
+  return null;
+}
+/** Everyone out onto the carrier's hex. Squads that did not ride this turn can still move. */
+export function unloadCarrier(s: GameState, c: Unit): string | null {
+  const err = unloadError(s, c); if (err) return err;
+  const l = c.loc as Extract<Loc, { k: 'surf' }>;
+  for (const p of passengers(s, c)) p.loc = { k: 'surf', body: l.body, c: l.c, r: l.r };
+  if (c.owner === 'player') refreshExplored(s);
+  return null;
 }
 
 // ------------------------------------------------------------ structures on hexes (walls, roads), cached per turn

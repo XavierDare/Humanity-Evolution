@@ -14,7 +14,8 @@ export type Loc =
   | { k: 'surf'; body: string; c: number; r: number }
   | { k: 'orbit'; body: string }
   | { k: 'transit'; system: string; from: string; to: string; t: number; total: number }
-  | { k: 'ftl'; path: string[]; leg: number; t: number; legTotal: number; dest: string };
+  | { k: 'ftl'; path: string[]; leg: number; t: number; legTotal: number; dest: string }
+  | { k: 'aboard'; carrier: number };   // riding inside a troop carrier (APC); off the map until unloaded
 
 export interface Unit {
   id: number;
@@ -31,7 +32,7 @@ export interface Unit {
   home?: Hex;          // AI leash point (camp, nest, capital)
   dest?: Hex;          // multi-turn surface move order
   waypoints?: Hex[];   // queued move orders after dest
-  auto?: 'explore';    // automated behaviour
+  auto?: 'explore' | 'improve';    // automated behaviour (scouting, or an engineer building on his own)
   refit?: 'energy';    // re-armed with energy weapons (Marine Squads after Pulse Lasers)
   surveyed?: string;   // body surveyed last turn
   fortified?: boolean; // player sentry: don't ask for orders

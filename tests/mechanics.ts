@@ -2,8 +2,8 @@
 import assert from 'node:assert/strict';
 import { newGame, endTurn, hqOf } from '../src/sim/turn';
 import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
-import { refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
-import { placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
+import { boardCarrier, boardError, unloadCarrier, passengers, killUnit, refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
+import { autoImprove, placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
 import { deleteRoute } from '../src/sim/logistics';
 import { isExplored } from '../src/sim/fog';
 import { createRoute } from '../src/sim/logistics';
@@ -122,6 +122,48 @@ ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stat
   assert.ok(count() > before, 'more of Terra explored');
   ok(`auto-explore: ${count() - before} new hexes revealed`);
   recon.auto = undefined;
+}
+
+// 2e2. engineers on automatic pick a site, walk there and build without orders
+{
+  const q = newGame(91);
+  q.units = q.units.filter(u => u.owner === 'player');
+  const eng = q.units.find(u => u.type === 'engineer')!;
+  const qhq = hqOf(q); qhq.stock.scrap = 300; qhq.stock.alloys = 300;
+  const before = qhq.buildings.filter(b => BUILDING_MAP[b.type].kind === 'improvement').length;
+  eng.auto = 'improve'; autoImprove(q, eng);
+  for (let i = 0; i < 14; i++) { turns(q, 1); q.units = q.units.filter(u => u.owner === 'player'); }
+  const built = qhq.buildings.filter(b => BUILDING_MAP[b.type].kind === 'improvement');
+  assert.ok(built.length >= before + 2, `engineer built improvements on his own (${built.length - before})`);
+  assert.equal(eng.auto, 'improve', 'stays on automatic');
+  ok(`auto-improve: ${built.length - before} improvements (${built.slice(before).map(b => BUILDING_MAP[b.type].name).join(', ')})`);
+}
+
+// 2e3. APC carries two squads, they ride along, unload, and die with it
+{
+  const q = newGame(92);
+  q.units = q.units.filter(u => u.owner === 'player');
+  const m = q.units.filter(u => u.type === 'marines');
+  const l = m[0].loc as any;
+  const apc = spawnUnit(q, 'apc', 'player', { k: 'surf', body: l.body, c: l.c, r: l.r }, { mp: 4, acted: false });
+  for (const x of m) x.mp = 2;
+  assert.equal(boardCarrier(q, m[0], apc), null);
+  const err1 = boardCarrier(q, m[1], apc);
+  if (err1) { (m[1].loc as any).c = l.c; (m[1].loc as any).r = l.r; assert.equal(boardCarrier(q, m[1], apc), null); }
+  const r3 = q.units.find(u => u.type === 'recon')!; (r3.loc as any).c = l.c; (r3.loc as any).r = l.r; r3.mp = 3;
+  assert.ok(boardError(q, r3, apc), 'third squad does not fit');
+  assert.equal(passengers(q, apc).length, 2);
+  const qt = getSurface(uni(q), l.body);
+  const far = hexesInRange(l, 4, qt.w, qt.h).find(h => hexDist2(h, l) === 3 && (pathTo(q, apc, h)?.length ?? 99) <= 4)!;
+  moveUnitTo(q, apc, far);
+  const al = apc.loc as any;
+  assert.equal(unloadCarrier(q, apc), null);
+  assert.ok(m.every(x => x.loc.k === 'surf' && (x.loc as any).c === al.c && (x.loc as any).r === al.r), 'troops unloaded where the APC went');
+  assert.equal(boardCarrier(q, m[0], apc), 'No movement left this turn');
+  m[0].mp = 1; assert.equal(boardCarrier(q, m[0], apc), null);
+  killUnit(q, apc);
+  assert.ok(!q.units.includes(m[0]) && q.units.includes(m[1]), 'passenger lost with the APC, unloaded squad survives');
+  ok(`APC: boarded 2 squads, drove ${hexDist2(l, al)} hexes, unloaded; passengers die with it`);
 }
 
 // 2f. a defensive perimeter blocks hostile ground units

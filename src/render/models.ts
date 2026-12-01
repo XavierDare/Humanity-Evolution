@@ -260,7 +260,7 @@ function trooper(team: string, x: number, z: number, yaw: number, phase: number,
   for (const p of charGeometries(key)) {
     const m = new THREE.SkinnedMesh(p.geo, mats[p.tag]);
     // no self-shadowing: at this size the shadow map texels are bigger than the figure and would black it out
-    m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false;
+    m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false; m.userData.tag = p.tag;
     g.add(m); m.bind(skeleton);
   }
   g.position.set(x, 0, z); g.rotation.y = yaw;
@@ -322,11 +322,17 @@ function importedUnit(key: string, c: string): THREE.Group | null {
     case 'recon': return fireTeam(c, [[0.08, 0.08], [-0.08, -0.08]], ['recon', 'recon_c']);
     case 'hazmat': return fireTeam(c, [[0.16, 0], [0.02, 0.17], [0.02, -0.17], [-0.14, 0]], ['hazmat_f', 'hazmat', 'hazmat', 'hazmat_f']);
     case 'robots': return fireTeam(c, [[0.14, 0.06], [-0.08, 0.15], [-0.06, -0.14]], 'robot');
-    case 'heavyteam': return fireTeam(c, [[0.04, 0.16], [0.02, -0.17], [-0.14, 0.02]], ['heavy_lmg', 'marine_r1', 'heavy_lmg'], g => {
+    case 'heavyteam': return fireTeam(c, [[0.02, 0.17], [-0.02, -0.17], [-0.16, 0.02]], ['heavy_lmg', 'marine_r1', 'heavy_lmg'], g => {
       const mg = staticModel(VEHICLES, 'mgturret'); mg.scale.setScalar(0.55); mg.position.set(0.2, 0, 0); g.add(mg);   // tripod machine gun
+      // the gunner kneels behind it with both hands on the grips (his own rifle slung out of sight)
+      const gunner = trooper(c, 0.06, 0, 0, 0.7, undefined, 'soldier');
+      for (const m of [...gunner.children]) if (m.userData.tag === 2) gunner.remove(m);
+      gunner.userData.trooper.pose = 'kneel';
+      g.add(gunner);
     });
     case 'technical': return staticModel(VEHICLES, 'technical');   // raiders carry no owner marking
-    case 'rover': case 'guntruck': case 'settler': case 'tank': case 'hover': case 'apc': case 'howitzer': return vehicle(key, c);
+    case 'rover': case 'guntruck': case 'settler': case 'tank': case 'hover': case 'howitzer': return vehicle(key, c);
+    case 'apc': { const m = vehicle('apc', c); m.rotation.y = Math.PI; return G(m); }   // the BTR was baked nose-back
     case 'mech': { const g = vehicle('mech', c); g.userData.trooper = { phase: 0 }; return g; }
     case 'quadbots': {
       // a flight of three drones hovering at different heights

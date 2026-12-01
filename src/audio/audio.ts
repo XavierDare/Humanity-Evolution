@@ -1,6 +1,22 @@
-// Procedural sound: every note, ambience and effect is synthesized with the Web Audio API, so the game needs no
-// audio files and the offline single-file build sounds the same. Music is generated live from a per-environment
-// profile with two layers, calm and combat, that crossfade with the game's tension level.
+// Sound: ambience beds and effects are synthesized with the Web Audio API. Music is the owner's tracks
+// (src/audio/music, inlined as data URLs so the offline single-file build plays them too), on two layers,
+// calm and combat, that crossfade with the game's tension level.
+import calmNeutral from './music/calm_neutral.mp3?inline';
+import calmGameOn from './music/calm_gameon.mp3?inline';
+import combatAction from './music/combat_action.mp3?inline';
+import combatDark from './music/combat_dark.mp3?inline';
+import combatCyber from './music/combat_cyber.mp3?inline';
+
+interface Track { title: string; url: string }
+const T_NEUTRAL: Track = { title: 'Neutral Background (AtlasAudio)', url: calmNeutral };
+const T_GAMEON: Track = { title: 'Game On (DopeStuff)', url: calmGameOn };
+/** Calm music: planets open on the ambient piece, space views on the brighter one; each then alternates. */
+const CALM_SURFACE = [T_NEUTRAL, T_GAMEON], CALM_SPACE = [T_GAMEON, T_NEUTRAL];
+const COMBAT: Track[] = [
+  { title: 'Action (AtlasAudio)', url: combatAction },
+  { title: 'Dark Ambient (Cinematic Soul)', url: combatDark },
+  { title: 'Synthetic Deception (JoelFazhari)', url: combatCyber },
+];
 
 export type Env = 'galaxy' | 'system' | 'orbit' | 'terran' | 'ruined' | 'ocean' | 'jungle' | 'desert' | 'ice' | 'tundra'
   | 'lava' | 'barren' | 'toxic' | 'crystal' | 'asteroid';
@@ -59,7 +75,8 @@ export class Audio {
   private env: Env = 'ruined';
   private tension = 0;           // 0..1, smoothed
   private aggressive = false;
-  private step = 0; private nextTime = 0; private timer: number | null = null;
+  private layers: Record<'calm' | 'combat', { el: HTMLAudioElement; list: Track[]; i: number; cur: Track | null }> | null = null;
+  private combatStop: number | null = null;
   private ambNodes: AudioNode[] = [];
   private ambTimer: number | null = null;
   private active = 0;            // concurrent one-shot voices, to keep busy turns from turning into noise
@@ -85,8 +102,7 @@ export class Audio {
     this.revSend = this.gain(this.reverb, 0.9); this.reverb.connect(this.master);
     this.noiseBuf = this.makeNoise('white'); this.brownBuf = this.makeNoise('brown');
     this.applySettings();
-    this.nextTime = ctx.currentTime + 0.1;
-    this.timer = window.setInterval(() => this.schedule(), 90);
+    this.startMusic();
     this.startAmbience();
   }
 
@@ -109,8 +125,18 @@ export class Audio {
   /** Which soundscape and music profile to use. */
   setEnvironment(e: Env) {
     if (e === this.env) return;
+    const space = (x: Env) => x === 'galaxy' || x === 'system' || x === 'orbit';
+    const swap = space(e) !== space(this.env);
     this.env = e;
-    if (this.ctx) this.startAmbience();
+    if (!this.ctx) return;
+    this.startAmbience();
+    if (swap && this.layers) {
+      // moving between space and a planet: fade the calm track out and start the one for the new setting
+      const L = this.layers.calm, t = this.ctx.currentTime;
+      L.list = space(e) ? CALM_SPACE : CALM_SURFACE; L.i = 0;
+      this.calmBus.gain.setTargetAtTime(0, t, 0.4);
+      setTimeout(() => { this.playNext('calm'); if (!this.aggressive) this.calmBus.gain.setTargetAtTime(1, this.ctx!.currentTime, 0.8); }, 1600);
+    }
   }
   /** 0 = peace, 1 = open battle. Above ~0.5 the combat score takes over (with hysteresis). */
   setTension(level: number) {
@@ -119,8 +145,12 @@ export class Audio {
     if (want !== this.aggressive && this.ctx) {
       this.aggressive = want;
       const t = this.ctx.currentTime;
-      this.calmBus.gain.setTargetAtTime(want ? 0.12 : 1, t, want ? 0.6 : 2.5);
+      this.calmBus.gain.setTargetAtTime(want ? 0 : 1, t, want ? 0.6 : 2.5);
       this.aggBus.gain.setTargetAtTime(want ? 1 : 0, t, want ? 0.5 : 2.5);
+      if (this.combatStop) { clearTimeout(this.combatStop); this.combatStop = null; }
+      // a fresh combat track each time fighting starts; once it has faded out after the battle, pause it
+      if (want && this.layers?.combat.el.paused) this.playNext('combat');
+      if (!want) this.combatStop = window.setTimeout(() => { this.layers?.combat.el.pause(); this.combatStop = null; }, 12000);
     }
   }
   get combat() { return this.aggressive; }
@@ -135,7 +165,8 @@ export class Audio {
   get nowPlaying() {
     const names: Record<Env, string> = { galaxy: 'Deep Space', system: 'Star System', orbit: 'Orbital Station', terran: 'Temperate World', ruined: 'Scorched Earth', ocean: 'Ocean World',
       jungle: 'Xeno Jungle', desert: 'Desert World', ice: 'Ice World', tundra: 'Tundra', lava: 'Volcanic World', barren: 'Barren Rock', toxic: 'Toxic World', crystal: 'Crystal World', asteroid: 'Asteroid Belt' };
-    return `${names[this.env]} (${this.aggressive ? 'combat' : 'calm'})${this.ctx ? '' : ' - starts after your first click'}`;
+    const tr = this.layers?.[this.aggressive ? 'combat' : 'calm'].cur;
+    return `${tr ? tr.title + ' - ' : ''}${names[this.env]} (${this.aggressive ? 'combat' : 'calm'})${this.ctx ? '' : ' - starts after your first click'}`;
   }
 
   // ------------------------------------------------------------ building blocks
@@ -181,54 +212,26 @@ export class Audio {
   private send(node: AudioNode, amt: number) { const g = this.gain(this.revSend, amt); node.connect(g); }
 
   // ------------------------------------------------------------ music
-  private schedule() {
+  private startMusic() {
     const ctx = this.ctx!;
-    if (ctx.state !== 'running') return;
-    if (this.nextTime < ctx.currentTime - 0.5) this.nextTime = ctx.currentTime + 0.05; // tab was asleep
-    const P = PROFILES[this.env];
-    const bpm = this.aggressive ? 112 : 72;
-    const sixteenth = 60 / bpm / 4;
-    while (this.nextTime < ctx.currentTime + 0.35) {
-      this.musicStep(P, this.step, this.nextTime, sixteenth);
-      this.step++;
-      this.nextTime += sixteenth;
-    }
+    const mk = (bus: GainNode, list: Track[], layer: 'calm' | 'combat') => {
+      const el = new window.Audio(); el.preload = 'auto';
+      el.addEventListener('ended', () => this.playNext(layer));
+      ctx.createMediaElementSource(el).connect(bus);
+      return { el, list, i: 0, cur: null as Track | null };
+    };
+    const space = this.env === 'galaxy' || this.env === 'system' || this.env === 'orbit';
+    this.layers = { calm: mk(this.calmBus, space ? CALM_SPACE : CALM_SURFACE, 'calm'), combat: mk(this.aggBus, COMBAT, 'combat') };
+    this.layers.combat.i = Math.floor(Math.random() * COMBAT.length);
+    this.playNext('calm');
+    if (this.aggressive) this.playNext('combat');
   }
-  private note(P: Profile, degree: number, octave = 0) {
-    const n = P.scale.length;
-    const o = Math.floor(degree / n), d = ((degree % n) + n) % n;
-    return mtof(P.root + P.scale[d] + 12 * (o + octave));
-  }
-  private musicStep(P: Profile, step: number, t: number, six: number) {
-    const bar = Math.floor(step / 16), beat = step % 16;
-    const chordRoot = P.prog[Math.floor(bar / 2) % P.prog.length];
-    const chord = [0, 2, 4].map(k => chordRoot + k);
-    const calmOn = !this.aggressive || this.tension < 0.95;
-    // ---- calm layer: slow pads every two bars, sparse bells, a soft low pulse
-    if (calmOn) {
-      if (beat === 0 && bar % 2 === 0) this.pad(P, chord, t, six * 32, this.calmBus);
-      if (beat % 4 === 0 && Math.random() < P.bells) this.bell(this.note(P, pick(chord) + pick([7, 9, 11, 14]), 1), t + rnd(0, 0.04), this.calmBus);
-      if (beat === 0 && bar % 4 === 0) this.bass(this.note(P, chordRoot, -1), t, six * 30, this.calmBus, 0.18, 'sine');
-    }
-    // ---- combat layer: driving bass ostinato, taiko-style drums, tense string stabs, low brass swells
-    if (this.aggressive) {
-      const A = this.aggBus;
-      if (beat % 2 === 0) this.bass(this.note(P, chordRoot + (beat === 6 || beat === 14 ? 4 : 0), -1), t, six * 1.6, A, 0.32, 'sawtooth');
-      if (beat === 0 || beat === 8 || beat === 11) this.kick(t, A, beat === 0 ? 1 : 0.7);
-      if (beat === 4 || beat === 12) this.taiko(t, A, 0.9);
-      if (beat === 14 && bar % 2 === 1) { this.taiko(t, A, 0.6); this.taiko(t + six, A, 0.7); }
-      if (beat % 2 === 1 && Math.random() < 0.55) this.hat(t, A, 0.12);
-      if (beat === 0 && bar % 2 === 0) this.brass(P, chord, t, six * 30, A);
-      if ((beat === 2 || beat === 10) && Math.random() < 0.7) this.stab(P, chord, t, A);
-      if (beat === 0 && bar % 4 === 3) this.riser(t, six * 16, A);
-    }
-  }
-  private pad(P: Profile, chord: number[], t: number, dur: number, bus: AudioNode) {
-    const f = this.filter('lowpass', P.cutoff, 0.7);
-    f.frequency.setValueAtTime(P.cutoff * 0.5, t); f.frequency.linearRampToValueAtTime(P.cutoff, t + dur * 0.5); f.frequency.linearRampToValueAtTime(P.cutoff * 0.6, t + dur);
-    const g = this.envGain(bus, t, dur * 0.3, dur * 0.35, dur * 0.45, 0.07);
-    f.connect(g); this.send(g, 0.6);
-    for (const d of chord) for (const det of [-7, 7]) this.osc(P.pad, this.note(P, d), t, dur, f, det + rnd(-3, 3));
+  /** Start the next track of a layer's playlist. */
+  private playNext(layer: 'calm' | 'combat') {
+    const L = this.layers?.[layer]; if (!L) return;
+    const tr = L.list[L.i % L.list.length]; L.i++;
+    L.cur = tr; L.el.src = tr.url; L.el.currentTime = 0;
+    void L.el.play().catch(() => { /* blocked until a gesture: unlock() resumes */ });
   }
   private bell(f: number, t: number, bus: AudioNode) {
     const g = this.envGain(bus, t, 0.005, 0, 2.6, 0.06); this.send(g, 1.2);
@@ -243,30 +246,6 @@ export class Audio {
     const g = this.envGain(bus, t, 0.002, 0.02, 0.35, 0.6 * vol);
     const o = this.osc('sine', 120, t, 0.4, g); o.frequency.exponentialRampToValueAtTime(42, t + 0.18);
   }
-  private taiko(t: number, bus: AudioNode, vol: number) {
-    const g = this.envGain(bus, t, 0.002, 0.03, 0.55, 0.45 * vol); this.send(g, 0.4);
-    const o = this.osc('sine', 180, t, 0.6, g); o.frequency.exponentialRampToValueAtTime(70, t + 0.25);
-    const n = this.noiseSrc(true); const nf = this.filter('lowpass', 900, 1, this.envGain(bus, t, 0.001, 0, 0.18, 0.5 * vol)); n.connect(nf); n.start(t); n.stop(t + 0.3);
-  }
-  private hat(t: number, bus: AudioNode, vol: number) {
-    const n = this.noiseSrc(); const f = this.filter('highpass', 7000, 1, this.envGain(bus, t, 0.001, 0, 0.05, vol)); n.connect(f); n.start(t); n.stop(t + 0.08);
-  }
-  private brass(P: Profile, chord: number[], t: number, dur: number, bus: AudioNode) {
-    const f = this.filter('lowpass', 300, 1.5); f.frequency.linearRampToValueAtTime(1600, t + dur * 0.6); f.frequency.linearRampToValueAtTime(400, t + dur);
-    const g = this.envGain(bus, t, dur * 0.4, dur * 0.2, dur * 0.4, 0.06); f.connect(g); this.send(g, 0.5);
-    for (const d of chord) this.osc('sawtooth', this.note(P, d, -1), t, dur, f, rnd(-6, 6));
-  }
-  private stab(P: Profile, chord: number[], t: number, bus: AudioNode) {
-    const f = this.filter('bandpass', 1400, 0.8); const g = this.envGain(bus, t, 0.005, 0.05, 0.18, 0.05); f.connect(g); this.send(g, 0.4);
-    for (const d of chord) for (const det of [-10, 10]) this.osc('sawtooth', this.note(P, d, 1), t, 0.3, f, det);
-  }
-  private riser(t: number, dur: number, bus: AudioNode) {
-    const n = this.noiseSrc(false); const f = this.filter('bandpass', 400, 4);
-    f.frequency.setValueAtTime(400, t); f.frequency.exponentialRampToValueAtTime(5000, t + dur);
-    n.connect(f); f.connect(this.envGain(bus, t, dur * 0.9, 0, 0.1, 0.05)); n.start(t); n.stop(t + dur + 0.2);
-  }
-
-  // ------------------------------------------------------------ ambience beds
   private stopAmbience() {
     const t = this.ctx!.currentTime;
     for (const n of this.ambNodes) { if (n instanceof GainNode) n.gain.setTargetAtTime(0, t, 0.6); }

@@ -5,10 +5,10 @@ import { TERRAIN } from '../world/terrain';
 import { getSurface, tileAt } from '../world/gen';
 import { hexDist, hexesInRange, neighbors, type Hex } from '../world/hex';
 import {
-  add, canAfford, emptyStats, getMods, hasTech, log, pay, rand, uni, unitsAt,
+  add, canAfford, emptyStats, getMods, hasTech, isHostile, log, pay, rand, uni, unitsAt,
   type GameState, type Owner, type Settlement, type Unit,
 } from './state';
-import { spawnUnit, moveCost, killUnit } from './units';
+import { spawnUnit, moveCost, killUnit, moveUnitTo } from './units';
 import { isExplored, refreshExplored } from './fog';
 
 const RES_MULT: Partial<Record<Res, keyof Mods>> = {
@@ -504,4 +504,57 @@ export function settlePools(s: GameState) {
   }
   // non-player settlements keep their own caps
   for (const st of s.settlements) if (st.owner !== 'player') for (const r of Object.keys(st.stock) as Res[]) st.stock[r] = Math.max(0, Math.min(st.stats.storage, st.stock[r] ?? 0));
+}
+
+// ------------------------------------------------------------ automated engineers
+/** Rough value of an improvement for its settlement: deposits first, then ruins, then open-ground farms of power. */
+function improvementValue(s: GameState, st: Settlement, def: BuildingDef): number {
+  if (def.id === 'road') return 0;
+  if (def.id === 'solarfield') return st.buildings.filter(b => b.type === 'solarfield').length < 2 + Math.floor(st.pop / 10) ? 3 : 0;
+  if (def.id === 'scavyard') return 6;
+  if (def.id === 'grove') return 5;
+  if (def.needFeature) return 10;
+  return def.needTerrain ? 2 : 4;
+}
+
+/**
+ * An engineer on automatic: finish what he is building, otherwise walk to the most valuable free, affordable
+ * improvement site in our settlements on this world (away from visible hostiles) and start it there.
+ * Returns false when there is nothing worth doing right now (he waits and tries again next turn).
+ */
+export function autoImprove(s: GameState, u: Unit): boolean {
+  if (u.loc.k !== 'surf' || UNIT_MAP[u.type].role !== 'worker') return false;
+  if (engineerBusy(s, u)) return true;
+  const l = u.loc;
+  const hostiles = s.units.filter(o => o.loc.k === 'surf' && o.loc.body === l.body && isHostile(s, 'player', o.owner) && isExplored(s, l.body, o.loc.c, o.loc.r));
+  // sites other automated crews are already heading for
+  const claimed = new Set(s.units.filter(o => o !== u && o.auto === 'improve' && o.dest).map(o => `${o.dest!.c},${o.dest!.r}`));
+  let best: { h: Hex; def: BuildingDef; score: number } | null = null;
+  for (const st of s.settlements) {
+    if (st.owner !== 'player' || st.orbital || st.body !== l.body) continue;
+    for (const def of Object.values(BUILDING_MAP)) {
+      if (def.kind !== 'improvement') continue;   // tech is checked with the site
+      const v = improvementValue(s, st, def); if (!v || !canAfford(st.stock, def.cost)) continue;
+      for (const h of improvementSpots(s, st, def)) {
+        const k = `${h.c},${h.r}`;
+        if (claimed.has(k) || hostiles.some(o => hexDist(o.loc as Hex, h) <= 2)) continue;
+        if (engineerOn(s, l.body, h.c, h.r) && !(h.c === l.c && h.r === l.r)) continue;
+        const d = hexDist(l, h);
+        if (d > 0 && !isFinite(moveCost(s, u, l.body, h.c, h.r))) continue;
+        const score = v - d * 0.7;
+        if (!best || score > best.score) best = { h, def, score };
+      }
+    }
+  }
+  if (!best) { u.dest = undefined; return false; }
+  if (best.h.c === l.c && best.h.r === l.r) {
+    if (!startImprovement(s, u, best.def.id)) { u.auto = 'improve'; log(s, `Engineers began a ${best.def.name} on their own.`, 'info', { body: l.body, c: l.c, r: l.r }); }
+    return true;
+  }
+  u.waypoints = undefined;
+  const err = moveUnitTo(s, u, best.h);
+  if (err) { u.dest = undefined; return false; }
+  const at = u.loc as Hex;
+  if (at.c === best.h.c && at.r === best.h.r && !startImprovement(s, u, best.def.id)) { u.auto = 'improve'; log(s, `Engineers began a ${best.def.name} on their own.`, 'info', { body: l.body, c: at.c, r: at.r }); }
+  return true;
 }

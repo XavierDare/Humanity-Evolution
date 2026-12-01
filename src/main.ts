@@ -8,13 +8,13 @@ import { getSurface, tileAt } from './world/gen';
 import { TERRAIN, FEATURE_INFO } from './world/terrain';
 import { type LogEntry, isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
 import { newGame, endTurn, startResearch, researchable, hqOf, OWNER_NAME, OBJECTIVES } from './sim/turn';
-import { refitUnit, attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
+import { boardCarrier, unloadCarrier, refitUnit, attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
 import { findPath } from './world/hex';
-import { poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
+import { autoImprove, footprint, poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
 import { declareWar, sendEnvoy, signAccord } from './sim/diplomacy';
 import { isExplored, unitVisible } from './sim/fog';
-import { Engine, type Pick, type ViewRef } from './render/engine';
+import { Engine, OWNER_COLOR, type Pick, type ViewRef } from './render/engine';
 import {
   catIcon, cityDrawer, cleanMsg, endTurnCluster, endTurnPrompt, esc, objectiveCard, outliner, paintPopupArt, popupHtml, screenHtml,
   selectionPanel, strip, topBar, tracker, type PopupData, type Sel,
@@ -51,6 +51,7 @@ appRoot.id = 'app';
 document.body.appendChild(appRoot);
 appRoot.innerHTML = `
   <div id="viewport"><div id="labels"></div></div>
+  <div id="lensveil"><div class="tag"></div></div>
   <div id="topbar"></div><div id="strip"></div>
   <div id="leftcol"><div id="tracker" class="frame" data-act="screen" data-id="tech"></div><div id="objective" class="frame" data-act="screen" data-id="objectives"></div></div>
   <div id="outliner" class="frame"></div>
@@ -166,7 +167,8 @@ function selectUnit(id: number) {
   sel = { kind: 'unit', id }; cityId = null; gotoUnit(id); refresh();
 }
 function gotoUnit(id: number) {
-  const u = unitById(s, id); if (!u) return;
+  let u = unitById(s, id); if (!u) return;
+  if (u.loc.k === 'aboard') u = unitById(s, u.loc.carrier) ?? u;   // a squad riding in an APC: look at the APC
   const l = u.loc;
   if (l.k === 'surf') { if (engine.view.kind !== 'surface' || engine.view.id !== l.body) setView({ kind: 'surface', id: l.body }); engine.focusHex(l.body, l); }
   else if (l.k === 'orbit') { if (engine.view.kind !== 'orbit' || engine.view.id !== l.body) setView({ kind: 'orbit', id: l.body }); }
@@ -185,6 +187,9 @@ function openCity(id: number) {
 function updateOverlays() {
   const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
   engine.selectedUnit = u?.id ?? null;
+  // a selected (or open, or building) settlement shows its borders: the hexes its improvements and specials can use
+  const bst = placing ? settlementById(s, placing.st) : cityId != null ? settlementById(s, cityId) : sel?.kind === 'settlement' ? settlementById(s, sel.id) : undefined;
+  if (bst && !bst.orbital) engine.showInfluence(footprint(s, bst), bst.body, OWNER_COLOR(bst.owner)); else engine.showInfluence(null, '', '');
   if (placing) { const st = settlementById(s, placing.st)!; engine.showPlacement(validHexes(s, st, BUILDING_MAP[placing.b]), st.body); return; }
   if (landing != null && engine.view.kind === 'surface') {
     const b = uni(s).bodies[engine.view.id]; const list: Hex[] = [];
@@ -259,16 +264,25 @@ engine.onPick = (p: Pick | null, button: number, shift = false) => {
   }
   const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
   const h = hexOf(p);
+  // while a unit is under orders, a click anywhere but on its own hex (the selection marker) is an order:
+  // attack a hostile next to it, march toward a distant one, or move there, even onto other units or a city
   if (u && u.owner === 'player' && u.loc.k === 'surf' && h && h.body === u.loc.body && u.route == null && (shift || h.c !== u.loc.c || h.r !== u.loc.r)) {
     const st = settlementAt(s, h.body, h.c, h.r);
     const hostile = unitsAt(s, h.body, h.c, h.r).some(o => isHostile(s, 'player', o.owner)) || (st && isHostile(s, 'player', st.owner));
     if (hostile && hexDist(u.loc, h) === 1 && !shift) { const err = attackHex(s, u, h.c, h.r); if (err) toast(err, false); return refresh(); }
-    const ownHere = unitsAt(s, h.body, h.c, h.r).some(o => o.owner === 'player' && o.route == null);
-    if (!hostile && (shift || button === 2 || (p?.kind === 'hex' && !ownHere))) {
-      const err = queueMove(s, u, h, shift);
-      if (err) toast(err, false); else { audio.play(shift ? 'queue' : 'move'); if (shift) toast(`Waypoint queued (${(u.dest ? 1 : 0) + (u.waypoints?.length ?? 0)} in orders).`); }
-      return refresh();
-    }
+    const go = (to: Hex) => { const err = queueMove(s, u, to, shift); if (!err) { audio.play(shift ? 'queue' : 'move'); if (shift) toast(`Waypoint queued (${(u.dest ? 1 : 0) + (u.waypoints?.length ?? 0)} in orders).`); } return err; };
+    let err: string | null;
+    if (hostile) {
+      // close in: the nearest free hex next to the target
+      const b = uni(s).bodies[h.body], from = u.loc;
+      const nbs = neighbors(h.c, h.r, b.w, b.h).filter(n => !unitsAt(s, h.body, n.c, n.r).some(o => isHostile(s, 'player', o.owner))).sort((a, c) => hexDist(from, a) - hexDist(from, c));
+      err = 'No way to reach the target.';
+      for (const n of nbs) { if (n.c === from.c && n.r === from.r) { err = null; break; } const e2 = go(n); if (!e2) { err = null; if (!shift) toast('Moving to engage.'); break; } }
+    } else err = go(h);
+    if (!err) return refresh();
+    // the order is impossible: fall back to selecting what was clicked (if anything), otherwise explain
+    const something = p?.kind !== 'hex' || unitsAt(s, h.body, h.c, h.r).some(o => o.route == null) || st;
+    if (!something || button === 2) { toast(err, false); return refresh(); }
   }
   if (!p) { sel = null; cityId = null; return refresh(); }
   if (p.kind === 'unit') { sel = { kind: 'unit', id: p.id }; cityId = null; if (unitById(s, p.id)?.owner === 'player') audio.play('select'); }
@@ -428,6 +442,8 @@ document.addEventListener('click', e => {
     case 'skip': { const u = un(); u.mp = 0; clearOrders(u); nextUnit(); return; }
     case 'cancelmove': clearOrders(un()); break;
     case 'explore': toggleExplore(un()); break;
+    case 'board': { const u = un(), c = unitById(s, Number(arg)); if (c) res(boardCarrier(s, u, c), `${unitLabel(s, u)} boarded the ${UNIT_MAP[c.type].name}.`); break; }
+    case 'unload': { const c = un(); res(unloadCarrier(s, c), 'Troops deployed.'); break; }
     case 'refit': res(refitUnit(s, un()), 'Squad refit with M13 Gauss rifles.'); break;
     case 'improve': res(startImprovement(s, un(), arg), `${BUILDING_MAP[arg].name}: the crew starts work.`); break;
     case 'findconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { screen = null; gotoUnit(r.convoy); } break; }
@@ -467,7 +483,13 @@ document.addEventListener('click', e => {
     case 'endturn': doEndTurn(); return;
     case 'mode': { const [k, v] = arg.split('|'); setView(k === 'galaxy' ? { kind: 'galaxy', id: '' } : { kind: k as any, id: v }); return; }
     case 'home': { const hq = hqOf(s); if (hq.orbital) setView({ kind: 'orbit', id: hq.body }); else { setView({ kind: 'surface', id: hq.body }); engine.focusHex(hq.body, hq); } return; }
-    case 'lens': engine.setLens(id as any); break;
+    case 'lens': {
+      engine.setLens(id as any);
+      const veil = $('lensveil'), info: Record<string, [string, string]> = { resources: ['#ffd166', 'Resources lens'], logistics: ['#5fd3e6', 'Supply routes lens'] };
+      veil.classList.toggle('on', id in info);
+      if (id in info) { veil.style.setProperty('--lc', info[id][0]); (veil.firstElementChild as HTMLElement).textContent = info[id][1]; }
+      break;
+    }
     case 'vieworbit': setView({ kind: 'orbit', id: arg }); return;
     case 'viewsurf': setView({ kind: 'surface', id: arg }); return;
     case 'viewsys': setView({ kind: 'system', id: arg }); return;
@@ -479,10 +501,19 @@ document.addEventListener('click', e => {
 $('minimap').addEventListener('click', e => { const r = (e.target as HTMLElement).getBoundingClientRect(); engine.minimapClick((e.clientX - r.left) * (568 / r.width), (e.clientY - r.top) * (300 / r.height)); });
 
 function toggleExplore(u: Unit) {
+  if (UNIT_MAP[u.type].role === 'worker') return toggleImprove(u);
   if (u.auto === 'explore') { clearOrders(u); toast('Auto-explore stopped.'); return; }
   clearOrders(u); u.fortified = false; u.auto = 'explore';
   if (autoExplore(s, u)) toast(`${UNIT_MAP[u.type].name} is exploring on its own.`);
   if (u.auto && sel?.kind === 'unit' && sel.id === u.id) nextUnit();
+}
+/** Engineers on automatic pick and build improvements by themselves (the E key / Auto-improve button). */
+function toggleImprove(u: Unit) {
+  if (u.auto === 'improve') { clearOrders(u); toast('Automatic building stopped.'); return; }
+  clearOrders(u); u.fortified = false; u.auto = 'improve';
+  if (autoImprove(s, u)) toast('Engineers will choose and build improvements on their own.');
+  else toast('Engineers set to automatic: no affordable site right now, they will start when one opens up.');
+  if (sel?.kind === 'unit' && sel.id === u.id) nextUnit();
 }
 let shiftHeld = false;
 window.addEventListener('keydown', e => { if (e.key === 'Shift') shiftHeld = true; });
@@ -518,6 +549,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'm') toggleMute();
   else if (k === 'e' && u?.owner === 'player' && u.loc.k === 'surf' && u.route == null) toggleExplore(u);
   else if (k === 'c' && u?.owner === 'player') clearOrders(u);
+  else if (k === 'u' && u?.owner === 'player') { const c = u.loc.k === 'aboard' ? unitById(s, u.loc.carrier) : u; if (c && UNIT_MAP[c.type].troops) { const err = unloadCarrier(s, c); toast(err ?? 'Troops deployed.', !err); } }
   else if (k >= '1' && k <= '4') { const btns = $('modes').querySelectorAll('button'); (btns[Number(k) - 1] as HTMLButtonElement)?.click(); return; }
   else return;
   refresh();

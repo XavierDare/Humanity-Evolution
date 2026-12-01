@@ -224,6 +224,9 @@ export class Engine {
   flags = new Map<number, HTMLElement>();
   lens: 'none' | 'resources' | 'logistics' = 'none';
   lensGroup = new THREE.Group();
+  /** resource-lens hex highlights (rebuilt with the buildings) and the selected city's borders */
+  resLens = new THREE.Group();
+  influence = new THREE.Group();
   clock = new THREE.Clock();
   private down = { x: 0, y: 0, b: 0 };
   private raycaster = new THREE.Raycaster();
@@ -256,7 +259,7 @@ export class Engine {
     this.composer.addPass(new OutputPass());
     this.controls = new OrbitControls(this.camera, this.renderer.domElement);
     this.controls.enableDamping = true;
-    this.scene.add(this.root, this.unitLayer, this.fx, this.overlay, this.ambient, this.lensGroup);
+    this.scene.add(this.root, this.unitLayer, this.fx, this.overlay, this.ambient, this.lensGroup, this.resLens, this.influence);
     this.scene.add(new THREE.HemisphereLight(SKY_BOUNCE, GROUND_BOUNCE, 0.75));
     this.sun = new THREE.DirectionalLight(KEY_LIGHT, 2.2);
     this.sun.shadow.bias = -0.0004; this.sun.shadow.normalBias = 0.02;
@@ -303,7 +306,7 @@ export class Engine {
     this.unitVis.clear();
     for (const f of this.flags.values()) f.remove();
     this.flags.clear();
-    this.clearGroup(this.lensGroup);
+    this.clearLens(); this.clearGroup(this.resLens); this.clearGroup(this.influence); this.influenceSig = '';
     this.pickables = []; this.tileMesh = null; this.capMesh = null; this.waterMesh = null; this.animScan = 0; this.anims = []; this.clearRoute('path'); this.clearRoute('orders'); for (const l of this.falloutLabels) l.el.remove(); this.falloutLabels = []; this.falloutSig = ''; this.reachSig = ''; this.pathSig = ''; this.ordersSig = ''; this.fogSig = ''; this.buildSig = '';
     this.setLabels([]);
     const c = this.controls;
@@ -800,7 +803,21 @@ export class Engine {
       labels.push({ text: `<div class="cbanner" style="--bc:${bc}" data-act="selst" data-id="${st.id}"><div class="p">${Math.max(1, Math.round(st.pop))}</div><div class="n">${st.id === this.s.hq ? '★ ' : ''}${st.name.replace(/</g, '')}${prod}</div></div>`,
         pos: new THREE.Vector3(p.x, tileTop(tileAt(surf, st.c, st.r).e) + 1.9, p.z), html: true });
     }
+    this.clearGroup(this.resLens);
     if (this.lens === 'resources') {
+      // every deposit hex lights up in its resource colour; the icons float above
+      const disc = new THREE.CylinderGeometry(0.86, 0.86, 0.04, 6), rim = new THREE.TorusGeometry(0.86, 0.035, 4, 6);
+      rim.rotateX(Math.PI / 2); rim.rotateY(Math.PI / 6 + Math.PI / 2);
+      surf.tiles.forEach((t, i) => {
+        if (!t.f) return;
+        const c = i % surf.w, r = Math.floor(i / surf.w);
+        if (!isExplored(s, bodyId, c, r) || s.cleared.includes(`${bodyId}:${c}:${r}`)) return;
+        const col = FEATURE_INFO[t.f].color, p = this.hexPos(bodyId, { c, r });
+        const d = new THREE.Mesh(disc, new THREE.MeshBasicMaterial({ color: col, transparent: true, opacity: 0.38, depthWrite: false, blending: THREE.AdditiveBlending }));
+        d.position.set(p.x, p.y + 0.03, p.z);
+        const o = new THREE.Mesh(rim, new THREE.MeshBasicMaterial({ color: col })); o.position.set(p.x, p.y + 0.05, p.z);
+        this.resLens.add(d, o);
+      });
       surf.tiles.forEach((t, i) => {
         if (!t.f) return;
         const c = i % surf.w, r = Math.floor(i / surf.w);
@@ -808,7 +825,7 @@ export class Engine {
         const col = FEATURE_INFO[t.f].color;
         const ic = ({ ore: 'ore', rare: 'rare', fuel: 'fuel', salvage: 'salvage', exotic: 'exotics', scrap: 'scrap', nest: 'warning', camp: 'warning', geo: 'energy', flora: 'food', aquifer: 'water' } as Record<string, string>)[t.f];
         const p = hexToWorld(c, r);
-        labels.push({ text: `<div class="lensico" style="--c:${col}" title="${FEATURE_INFO[t.f].name}">${icon(ic, '', 14)}</div>`, pos: new THREE.Vector3(p.x, tileTop(t.e) + 0.8, p.z), html: true });
+        labels.push({ text: `<div class="lensico" style="--c:${col}" title="${FEATURE_INFO[t.f].name}">${icon(ic, '', 22)}</div>`, pos: new THREE.Vector3(p.x, tileTop(t.e) + 0.9, p.z), html: true });
       });
     }
     this.setLabels(labels);
@@ -925,7 +942,7 @@ export class Engine {
         const catIcon = ({ infantry: 'infantry', land: 'vehicle', water: 'boat', space: 'space', ftl: 'ftl' } as Record<string, string>)[d.cat];
         const roleIcon = d.role === 'transport' ? 'transport' : d.role === 'colony' ? 'colony' : d.role === 'scout' ? 'scout' : catIcon;
         const hpc = u.hp > 6 ? '#8fd16a' : u.hp > 3 ? '#ffc04d' : '#ff6b5e';
-        const html = `<div class="sh" style="--bc:${OWNER_COLOR(u.owner)}">${icon(roleIcon, '', 14)}</div><div class="hb"><div style="width:${u.hp * 10}%;background:${hpc}"></div></div>${u.count > 1 ? `<span class="cnt">×${u.count}</span>` : ''}`;
+        const html = `<div class="sh" style="--bc:${OWNER_COLOR(u.owner)}">${icon(roleIcon, '', 14)}</div><div class="hb"><div style="width:${u.hp * 10}%;background:${hpc}"></div></div>${u.count > 1 ? `<span class="cnt">×${u.count}</span>` : ''}${d.troops ? (() => { const n = s.units.filter(x => x.loc.k === 'aboard' && x.loc.carrier === u.id).length; return n ? `<span class="cnt" title="Troops aboard">+${n}</span>` : ''; })() : ''}`;
         if (f.dataset.h !== html) { f.innerHTML = html; f.dataset.h = html; }
         f.style.setProperty('--bc', OWNER_COLOR(u.owner));
         f.classList.toggle('sel', this.selectedUnit === u.id);
@@ -1191,7 +1208,7 @@ export class Engine {
   }
 
   // ---- movement path indicators: a glowing ribbon with travelling chevrons, turn numbers and a beacon at the goal
-  private pathAnims: { curve: THREE.CatmullRomCurve3; chevrons: THREE.Object3D[]; tag: 'path' | 'orders' }[] = [];
+  private pathAnims: { curve: THREE.CatmullRomCurve3; chevrons: THREE.Object3D[]; tag: 'path' | 'orders' | 'lens' }[] = [];
   private pathLabels: { el: HTMLElement; pos: THREE.Vector3; tag: string }[] = [];
   private ordersSig = '';
   private drawRoute(path: Hex[], body: string, marks: { i: number; turn: number }[], tag: 'path' | 'orders', stops: number[] = []) {
@@ -1319,6 +1336,14 @@ export class Engine {
           tr.scale.y = 1 + Math.sin(q * 1.9) * 0.008 * (1 - mv);     // breathing at rest
           const B = tr.userData.bones as Record<string, THREE.Bone> | undefined;
           if (!B) continue;
+          if (tr.userData.trooper.pose === 'kneel') {
+            // crew-served weapon: kneel on the left knee, right foot planted, keep still apart from breathing
+            tr.position.y = -0.105; tr.rotation.z = 0;
+            B.thighL.rotation.z = -0.15; B.shinL.rotation.z = -1.45; B.footL.rotation.z = 1.6;
+            B.thighR.rotation.z = 1.35; B.shinR.rotation.z = -1.45; B.footR.rotation.z = 0.1;
+            B.spine.rotation.z = -0.15 + Math.sin(q * 1.9) * 0.01; B.head.rotation.y = Math.sin(q * 0.43) * 0.15;
+            continue;
+          }
           // legs: thighs swing opposite each other, knees bend as the leg comes forward, feet stay level
           B.thighL.rotation.z = stride * 0.5 * mv;
           B.thighR.rotation.z = -stride * 0.5 * mv;
@@ -1363,7 +1388,7 @@ export class Engine {
           this.animNodes.push(o);
         }
       });
-      scan(this.root); scan(this.unitLayer);
+      scan(this.root); scan(this.unitLayer); scan(this.lensGroup);
     }
     // fallout: puffs roll and swell slowly, the ground glow breathes
     for (const o of this.falloutGroup.children) {
@@ -1539,16 +1564,24 @@ export class Engine {
   }
 
   setLens(l: Engine['lens']) {
-    this.lens = l; this.buildSig = ''; this.clearGroup(this.lensGroup);
+    this.lens = l; this.buildSig = ''; this.clearLens();
     if (this.s) this.sync(this.s);
   }
+  private lensLabels: { el: HTMLElement; pos: THREE.Vector3 }[] = [];
+  private clearLens() {
+    this.clearGroup(this.lensGroup); this.routeSig = '';
+    this.pathAnims = this.pathAnims.filter(p => p.tag !== 'lens');
+    for (const l of this.lensLabels) { l.el.remove(); this.labels = this.labels.filter(x => x !== l); }
+    this.lensLabels = [];
+  }
   private routeSig = '';
+  /** Routes lens: each supply route drawn like a move order, a glowing ribbon with chevrons running toward the destination. */
   private drawRouteLens() {
     if (this.view.kind !== 'surface') return;
     const s = this.s, body = this.view.id;
-    const sig = s.routes.map(r => r.id + ':' + r.kind).join(',') + body;
+    const sig = s.routes.map(r => r.id + ':' + r.kind + ':' + (r.stats.stolen > 0) + ':' + r.active).join(',') + body;
     if (sig === this.routeSig && this.lensGroup.children.length) return;
-    this.routeSig = sig; this.clearGroup(this.lensGroup);
+    this.clearLens(); this.routeSig = sig;
     const b = this.U.bodies[body];
     for (const r of s.routes) {
       const a = settlementById(s, r.from), z = settlementById(s, r.to);
@@ -1559,9 +1592,67 @@ export class Engine {
         return r.kind === 'water' ? (T.water ? 1 : 3) : T.water || !isFinite(T.cost) ? Infinity : T.cost;
       });
       if (!path) continue;
-      const pts = path.map(h => this.hexPos(body, h).add(new THREE.Vector3(0, 0.18, 0)));
-      const col = r.stats.stolen > 0 ? '#ff8a5e' : '#5fd3e6';
-      this.lensGroup.add(new THREE.Line(new THREE.BufferGeometry().setFromPoints(pts), new THREE.LineDashedMaterial({ color: col, dashSize: 0.35, gapSize: 0.2 })).computeLineDistances());
+      const lift = new THREE.Vector3(0, 0.2, 0);
+      const pts = path.map(h => this.hexPos(body, h).add(lift));
+      const col = !r.active ? '#8a96a3' : r.stats.stolen > 0 ? '#ff8a5e' : '#5fd3e6';
+      const curve = new THREE.CatmullRomCurve3(pts, false, 'catmullrom', 0.3);
+      const segs = Math.max(8, pts.length * 10);
+      const g = new THREE.Group();
+      const under = new THREE.Mesh(new THREE.TubeGeometry(curve, segs, 0.13, 6, false), new THREE.MeshBasicMaterial({ color: '#000000', transparent: true, opacity: 0.35, depthWrite: false }));
+      under.position.y = -0.05;
+      g.add(under, new THREE.Mesh(new THREE.TubeGeometry(curve, segs, 0.06, 6, false), mat(col, { emissive: col, glow: 1.6, opacity: 0.95 })));
+      const chevGeo = new THREE.ConeGeometry(0.13, 0.3, 3); chevGeo.rotateZ(-Math.PI / 2);
+      const chevrons: THREE.Object3D[] = [];
+      const n = Math.max(2, Math.round(curve.getLength() * 1.2));
+      for (let i = 0; i < n; i++) { const c = new THREE.Mesh(chevGeo, mat('#ffffff', { emissive: col, glow: 2.4 })); c.userData.k = i / n; g.add(c); chevrons.push(c); }
+      // end rings at both settlements
+      for (const e of [pts[0], pts[pts.length - 1]]) {
+        const ring = new THREE.Mesh(new THREE.TorusGeometry(0.6, 0.05, 6, 32), mat(col, { emissive: col, glow: 2 }));
+        ring.rotation.x = Math.PI / 2; ring.position.copy(e).add(new THREE.Vector3(0, -0.1, 0)); ring.userData.pulse = { speed: 1.2 };
+        g.add(ring);
+      }
+      this.lensGroup.add(g);
+      this.pathAnims.push({ curve, chevrons, tag: 'lens' });
+      // a big route marker at the middle of the road
+      const el = document.createElement('div');
+      el.className = 'lbl routemark';
+      el.style.setProperty('--c', col);
+      el.innerHTML = `${icon(r.kind === 'water' ? 'boat' : 'route', '', 20)}<span>${r.name.replace(/</g, '')}</span>`;
+      this.labelsEl.appendChild(el);
+      const entry = { el, pos: curve.getPointAt(0.5).add(new THREE.Vector3(0, 0.55, 0)) };
+      this.lensLabels.push(entry); this.labels.push(entry as any);
+    }
+    this.animScan = 0;
+  }
+
+  // ---- the selected settlement's borders: where its improvements and special buildings can go
+  private influenceSig = '';
+  showInfluence(hexes: Hex[] | null, body: string, color: string) {
+    const sig = hexes && this.view.kind === 'surface' && this.view.id === body ? body + color + hexes.map(h => h.c + ',' + h.r).join(';') : '';
+    if (sig === this.influenceSig) return;
+    this.influenceSig = sig; this.clearGroup(this.influence);
+    if (!sig || !hexes) return;
+    const key = (x: number, z: number) => `${Math.round(x * 4)},${Math.round(z * 4)}`;
+    const inside = new Set(hexes.map(h => { const p = hexToWorld(h.c, h.r); return key(p.x, p.z); }));
+    const fill = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.14, depthWrite: false });
+    const edgeMat = mat(color, { emissive: color, glow: 1.8 });
+    const wallMat = new THREE.MeshBasicMaterial({ color, transparent: true, opacity: 0.22, depthWrite: false, side: THREE.DoubleSide, blending: THREE.AdditiveBlending });
+    const discGeo = new THREE.CylinderGeometry(0.97, 0.97, 0.02, 6);
+    const R = HEX_SIZE * 0.985, S3 = Math.sqrt(3);
+    for (const h of hexes) {
+      const p = this.hexPos(body, h);
+      const d = new THREE.Mesh(discGeo, fill); d.position.set(p.x, p.y + 0.02, p.z); this.influence.add(d);
+      for (let k = 0; k < 6; k++) {
+        const a0 = k * Math.PI / 3, a1 = (k + 1) * Math.PI / 3, am = (k + 0.5) * Math.PI / 3;
+        const w = hexToWorld(h.c, h.r);
+        if (inside.has(key(w.x + S3 * Math.sin(am), w.z + S3 * Math.cos(am)))) continue;   // shared with another inside hex
+        const c0 = new THREE.Vector3(p.x + R * Math.sin(a0), p.y + 0.05, p.z + R * Math.cos(a0));
+        const c1 = new THREE.Vector3(p.x + R * Math.sin(a1), p.y + 0.05, p.z + R * Math.cos(a1));
+        const len = c0.distanceTo(c1), mid = c0.clone().add(c1).multiplyScalar(0.5), yaw = Math.atan2(c1.x - c0.x, c1.z - c0.z);
+        const bar = new THREE.Mesh(new THREE.BoxGeometry(0.07, 0.05, len), edgeMat); bar.position.copy(mid); bar.rotation.y = yaw;
+        const wall = new THREE.Mesh(new THREE.PlaneGeometry(len, 0.32), wallMat); wall.position.copy(mid).add(new THREE.Vector3(0, 0.16, 0)); wall.rotation.y = yaw + Math.PI / 2;
+        this.influence.add(bar, wall);
+      }
     }
   }
 

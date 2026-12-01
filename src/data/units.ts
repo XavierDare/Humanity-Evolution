@@ -38,6 +38,8 @@ export interface UnitDef {
   robot?: boolean;
   /** immune to radioactive fallout */
   radProof?: boolean;
+  /** troop carrier: how many infantry squads ride inside */
+  troops?: number;
 }
 
 export const UNITS: UnitDef[] = [
@@ -73,8 +75,8 @@ export const UNITS: UnitDef[] = [
   { id: 'tank', name: 'Railgun Tank', cat: 'land', role: 'combat', desc: 'Main battle tank with a railgun. Slow and devastating.',
     cost: { alloys: 60, components: 15 }, turns: 3, facility: 'vehiclebay', tech: 'w_md2', mp: 3, sight: 2, atk: 12, nrg: 3, def: 10, shield: 0.1, model: 'tank', human: true, upkeep: { scrap: 0.4, fuel: 0.3 }, radProof: true },
 
-  { id: 'apc', name: 'Armored Personnel Carrier', cat: 'land', role: 'combat', desc: 'Eight-wheeled, NBC-sealed troop carrier with an autocannon. Fast and hard to kill; safe in fallout.',
-    cost: { scrap: 30, alloys: 25 }, turns: 2, facility: 'vehiclebay', mp: 4, sight: 2, atk: 4, nrg: 0, def: 8, shield: 0, model: 'apc', human: true, radProof: true, upkeep: { scrap: 0.3 } },
+  { id: 'apc', name: 'Armored Personnel Carrier', cat: 'land', role: 'combat', desc: 'Eight-wheeled, NBC-sealed troop carrier with an autocannon. Carries two infantry squads, safe from fallout and fire until it is knocked out.',
+    cost: { scrap: 30, alloys: 25 }, turns: 2, facility: 'vehiclebay', mp: 4, sight: 2, atk: 4, nrg: 0, def: 8, shield: 0, model: 'apc', human: true, radProof: true, troops: 2, upkeep: { scrap: 0.3 } },
   { id: 'howitzer', name: 'Self-Propelled Howitzer', cat: 'land', role: 'combat', desc: 'Tracked 155 mm gun. Devastating firepower, thin armor: keep it behind the line.',
     cost: { alloys: 40, scrap: 20 }, turns: 3, facility: 'vehiclebay', tech: 'm_artillery', mp: 2, sight: 2, atk: 11, nrg: 0, def: 3, shield: 0, model: 'howitzer', human: true, upkeep: { scrap: 0.4 } },
   { id: 'heli', name: 'Attack Helicopter', cat: 'land', role: 'combat', desc: 'Rebuilt gunship rotorcraft. Very fast, flies over water and mountains, stays above the fallout. Burns fuel.',
