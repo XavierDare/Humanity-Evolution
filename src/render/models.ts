@@ -19,6 +19,7 @@ import { CHAR_HAZMAT_F } from './assets/char_hazmat_f';
 import { VEHICLES } from './assets/vehicles';
 import { PROPS } from './assets/props';
 import { SKETCHFAB } from './assets/sketchfab';
+import { WORLD } from './assets/world';
 
 // ------------------------------------------------------------ materials
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -626,8 +627,64 @@ function crane(h = 0.8, arm = 0.45) {
     P(rbox(0.1), M.gun(), [-0.1, h, 0], [0.12, 0.08, 0.08]), P(cyl(4), M.steel(), [arm - 0.08, h - 0.15, 0], [0.008, 0.3, 0.008]), P(rbox(0.1), M.gun(), [arm - 0.08, h - 0.3, 0], [0.06, 0.04, 0.06]));
 }
 
+// ------------------------------------------------------------ buildings and scenery from Sketchfab (CC BY, docs/CREDITS.md)
+const tintMat = new Map<string, THREE.Material>();
+/** A world-asset model, optionally tinted (multiplies the baked colours) to fit the wasteland palette. */
+export function worldModel(key: string, tint = '#ffffff', bright = 1.35, emissive?: string) {
+  const mk = key + tint + bright + (emissive ?? '');
+  let m = tintMat.get(mk);
+  if (!m) {
+    m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.8, metalness: 0.15, side: THREE.DoubleSide,
+      color: new THREE.Color(tint).multiplyScalar(bright), emissive: emissive ? new THREE.Color(emissive) : undefined, emissiveIntensity: emissive ? 0.6 : 0 });
+    tintMat.set(mk, m);
+  }
+  const g = new THREE.Group();
+  for (const geo of staticGeometries(WORLD, key)) { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh); }
+  return g;
+}
+export const worldGeometries = (key: string) => staticGeometries(WORLD, key);
+const at3 = <T extends THREE.Object3D>(o: T, x: number, y: number, z: number, ry = 0, sc = 1) => { o.position.set(x, y, z); o.rotation.y = ry; o.scale.multiplyScalar(sc); return o; };
+const ROCK_TINT = '#b59a80';
+const WORLD_BUILDINGS: Record<string, string> = {
+  bunker: 'bunker', hub: 'hub', hab: 'hab', reclaimer: 'reclaimer', recycler: 'recycler', smelter: 'smelter', fabricator: 'fabricator',
+  refinery: 'refinery', warehouse: 'warehouse', depot: 'depot', distcenter: 'distcenter', barracks: 'barracks', vehiclebay: 'vehiclebay',
+  lab: 'lab', observatory: 'observatory', reactor: 'reactor', derrick: 'derrick', geothermal: 'geothermal',
+  scavyard: 'scavyard', salvageyard: 'salvageyard', sensor: 'sensor', launch: 'launch', monument: 'monument',
+};
+function worldBuilding(key: string): THREE.Group | null {
+  const k = WORLD_BUILDINGS[key];
+  if (k) return G(worldModel(k, key === 'salvageyard' ? '#8a96a0' : '#ffffff'));
+  switch (key) {
+    // rows of salvaged panels: a small array for the city, a whole field on its own hex
+    case 'solar': return G(...[[-0.3, -0.3], [0.3, -0.3], [-0.3, 0.3], [0.3, 0.3]].map(([x, z]) => { const p = worldModel('solarpanel', '#ffffff', 1.6); p.rotation.z = 0.35; return at3(p, x, 0.08, z, 0, 2.2); }));
+    case 'solarfield': return G(...[-0.36, 0, 0.36].flatMap(x => [-0.3, 0, 0.3].map(z => { const p = worldModel('solarpanel', '#ffffff', 1.6); p.rotation.z = 0.35; return at3(p, x, 0.05, z); })));
+    // an open-cast pit: a gantry over heaps of ore
+    case 'mine': return G(at3(worldModel('mine'), 0, 0, 0, 0.4), at3(worldModel('rock1', '#9a7a5a'), 0.25, 0, 0.2, 1.2, 0.8), at3(worldModel('rock0', '#8a6a4a'), -0.25, 0, -0.2, 2.1, 0.7));
+    // concrete barriers along the hex edges
+    case 'fence': return G(...[0, 1, 2, 3, 4, 5].map(i => { const a = (i + 0.5) * Math.PI / 3, b = worldModel('barrier', '#c8c0b0'); return at3(b, Math.sin(a) * 0.74, 0, Math.cos(a) * 0.74, a + Math.PI / 2, 0.6); }));
+  }
+  return null;
+}
+/** Deposit markers, raider camps, nests and wrecks on the map (features of a hex). */
+export function featureProp(f: string): THREE.Group | null {
+  switch (f) {
+    case 'ore': return G(at3(worldModel('rock0', '#b0703c'), -0.08, 0, 0, 0.3), at3(worldModel('rock2', '#9a5a30'), 0.14, 0, 0.1, 1.7));
+    case 'rare': return G(at3(worldModel('crystal', '#b89cff', 1.4, '#3a1a6a'), 0, 0, 0, 0.2), at3(worldModel('crystal', '#b89cff', 1.4, '#3a1a6a'), 0.14, 0, 0.08, 1.9, 0.6));
+    case 'exotic': { const c = worldModel('crystal', '#ff8ae0', 1.6, '#ff5fd2'); c.scale.multiplyScalar(1.5); return G(c, at3(worldModel('crystal', '#ff8ae0', 1.6, '#ff5fd2'), 0.16, 0, 0.1, 2.2, 0.8)); }
+    case 'salvage': return G(at3(worldModel('wreck', '#7a8690', 1.1), 0, 0.02, 0, 0.6));
+    case 'scrap': return G(worldModel('junkpile', '#c8b8a0'));
+    case 'fuel': return G(...[[0, 0], [0.09, 0.05], [0.03, 0.11], [-0.07, 0.08]].map(([x, z], i) => at3(worldModel(i % 2 ? 'barrelr' : 'barrel'), x, 0, z, i)));
+    case 'nest': return G(...[[0, 0, 1], [0.12, 0.06, 0.8], [-0.08, 0.12, 0.7], [0.05, -0.12, 0.9]].map(([x, z, sc], i) => at3(worldModel('egg', '#9a4a3a', 1.2, '#3a0a04'), x, 0, z, i, sc)));
+    case 'camp': return G(at3(worldModel('tent', '#8a7a5a'), 0, 0, 0, 0.5), at3(worldModel('tent', '#7a6a4a'), 0.2, 0, -0.18, 2.2, 0.8),
+      at3(worldModel('barrel'), -0.18, 0, 0.12), at3(worldModel('barrelr'), -0.12, 0, 0.18, 1), at3(worldModel('junkpile', '#a89880'), 0.16, 0, 0.2, 0.7, 0.45));
+  }
+  return null;
+}
+
 export function buildingModel(key: string, accent: string): THREE.Group {
   const A = accent;
+  const wb = worldBuilding(key);
+  if (wb) return wb;
   switch (key) {
     case 'bunker': {
       const g = G(P(dome(), mat('#7d8a8f', { rough: 0.85 }), [0, 0, 0], [1.3, 0.55, 1.3]), P(cyl(16), mat('#5d6a6f', { rough: 0.9 }), [0, 0.02, 0], [1.4, 0.06, 1.4]),

@@ -18,7 +18,7 @@ import { mulberry, hashStr } from '../world/rng';
 import { uni, type GameState, type Unit } from '../sim/state';
 import { EVENTS, type SimEvent } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { buildingModel, civilianModel, deadTree, forkliftModel, mat, ruinGeometries, unitModel } from './models';
+import { buildingModel, civilianModel, deadTree, featureProp, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
 import { findPath, neighbors } from '../world/hex';
@@ -610,7 +610,7 @@ export class Engine {
     const r = mulberry(hashStr(bodyId + 'tint'));
     this.root.remove(this.decorations);
     this.decorations = new THREE.Group();
-    const trees: THREE.Vector3[] = [], peaks: [THREE.Vector3, number][] = [], ruins: THREE.Vector3[] = [];
+    const trees: THREE.Vector3[] = [], peaks: [THREE.Vector3, number][] = [], hills: [THREE.Vector3, number][] = [], stones: [THREE.Vector3, number][] = [], ruins: THREE.Vector3[] = [];
     for (let i = 0; i < surf.tiles.length; i++) {
       const c = i % surf.w, rr = Math.floor(i / surf.w);
       const t = surf.tiles[i];
@@ -633,8 +633,10 @@ export class Engine {
       const y = top;
       if (t.t === 'forest' || t.t === 'jungle') for (let k = 0; k < 4; k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
       else if ((t.t === 'ash' || t.t === 'plains' || t.t === 'tundra') && r() < 0.3) for (let k = 0; k < 1 + Math.floor(r() * 2); k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));   // lone dead trees
-      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.3, y, p.z + (r() - 0.5) * 0.3), 0.55 + r() * 0.3]);
-      if (t.t === 'hills') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z), 0.25]);
+      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.2, y, p.z + (r() - 0.5) * 0.2), 0.62 + r() * 0.22]);
+      if (t.t === 'hills') hills.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z + (r() - 0.5) * 0.3), 0.45 + r() * 0.25]);
+      // loose boulders on rocky and sandy ground
+      if ((t.t === 'rock' || t.t === 'desert' || t.t === 'crater' || t.t === 'tundra') && r() < 0.35) for (let k = 0; k < 1 + Math.floor(r() * 2); k++) stones.push([new THREE.Vector3(p.x + (r() - 0.5) * 1.2, y, p.z + (r() - 0.5) * 1.2), 0.35 + r() * 0.5]);
       if (t.t === 'ruins') { ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 0.3, y, p.z + (r() - 0.5) * 0.3)); if (r() < 0.4) ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 0.9, y, p.z + (r() - 0.5) * 0.9)); }
       if (t.f && !s.cleared.includes(`${bodyId}:${c}:${rr}`) && !s.settlements.some(st => st.body === bodyId && st.buildings.some(bl => bl.c === c && bl.r === rr && bl.type !== 'road' && bkind(bl.type) !== 'city'))) {
         const fm = this.featureModel(t.f);
@@ -666,8 +668,22 @@ export class Engine {
         x.castShadow = true; this.decorations.add(x);
       }
     }
-    const pg = new THREE.ConeGeometry(0.75, 1, 5); pg.translate(0, 0.5, 0);
-    inst(pg, mat(U.bodies[bodyId].kind === 'ice' ? '#e8f0f4' : '#8c8a88'), peaks.map(p => p[0]), i => new THREE.Vector3(peaks[i][1], peaks[i][1] * 0.9, peaks[i][1]));
+    // mountains, hills and boulders from the Sketchfab packs (docs/CREDITS.md), randomly turned and sized
+    const kind = U.bodies[bodyId].kind;
+    const rockTint = kind === 'ice' ? '#e8f0f4' : kind === 'lava' ? '#5a4a44' : '#b59a80';
+    const scatter = (key: string, list: [THREE.Vector3, number][], tint: string, squash = 1) => {
+      if (!list.length) return;
+      const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, side: THREE.DoubleSide, color: new THREE.Color(tint).multiplyScalar(1.2) });
+      for (const geo of worldGeometries(key)) {
+        const x = new THREE.InstancedMesh(geo, material, list.length);
+        const mm = new THREE.Matrix4(), q = new THREE.Quaternion();
+        list.forEach(([p, sc], i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (p.x * 5.1 + p.z * 2.3) % 6.28); mm.compose(p, q, new THREE.Vector3(sc, sc * squash, sc)); x.setMatrixAt(i, mm); });
+        x.castShadow = true; x.receiveShadow = true; this.decorations.add(x);
+      }
+    };
+    scatter('mountain', peaks, kind === 'ice' ? '#ffffff' : '#c8b8a8', 1.25);
+    scatter('hillrock', hills, rockTint);
+    for (let v = 0; v < 3; v++) scatter('rock' + v, stones.filter((_, i) => i % 3 === v), rockTint);
     // the owner's ruined buildings: mostly the concrete block, the (heavier) wooden shack on one ruin in five
     const ruinMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, side: THREE.DoubleSide, color: new THREE.Color(1.3, 1.25, 1.2) });
     const hash = (p: THREE.Vector3) => ((p.x * 12.9898 + p.z * 78.233) % 1 + 1) % 1;
@@ -708,6 +724,8 @@ export class Engine {
   }
 
   private featureModel(f: string): THREE.Group {
+    const prop = featureProp(f);
+    if (prop) { prop.traverse(o => { o.castShadow = true; }); return prop; }
     const G = new THREE.Group();
     const c = FEATURE_INFO[f as keyof typeof FEATURE_INFO]?.color ?? '#fff';
     const add = (o: THREE.Mesh) => { o.castShadow = true; G.add(o); };

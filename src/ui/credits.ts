@@ -77,5 +77,119 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "title": "Low Poly Spaceship",
   "url": "https://sketchfab.com/3d-models/low-poly-spaceship-ca443d633f294c79b54e0032b3bc5bdd",
   "author": "Felipe Vera"
+ },
+ {
+  "use": "Capital bunker",
+  "title": "Moon Base",
+  "url": "https://sketchfab.com/3d-models/moon-base-0d070d695f7e47fba317e03a13a7d8fd",
+  "author": "Spranky"
+ },
+ {
+  "use": "Hab block, recycler, smelter, fabricator, refinery, warehouses, vehicle bay, reactor, strip mine, geothermal plant",
+  "title": "Industrial Buildings Set - Low poly models",
+  "url": "https://sketchfab.com/3d-models/industrial-buildings-set-low-poly-models-e0b0d0342be24e6c923319991a2a4d3d",
+  "author": "Daniel Zhabotinsky"
+ },
+ {
+  "use": "Barracks, sensor tower",
+  "title": "modular militry base low poly game ready",
+  "url": "https://sketchfab.com/3d-models/modular-militry-base-low-poly-game-ready-cc96aa9f48b547df8844074bf14e63fe",
+  "author": "Salah3D"
+ },
+ {
+  "use": "Water reclaimer",
+  "title": "water tower",
+  "url": "https://sketchfab.com/3d-models/water-tower-1c2f86dc8f794c85a91706d401d104db",
+  "author": "Lora"
+ },
+ {
+  "use": "Research lab",
+  "title": "Sci-Fi Tower",
+  "url": "https://sketchfab.com/3d-models/sci-fi-tower-61ec1fa948e04e2eaf87b44e03ff7da2",
+  "author": "vabart"
+ },
+ {
+  "use": "Observatory",
+  "title": "Low-Poly Radar Dish",
+  "url": "https://sketchfab.com/3d-models/low-poly-radar-dish-ed6850e61792430581c8f9851fb7b4c5",
+  "author": "joe_carrot"
+ },
+ {
+  "use": "Fuel derrick",
+  "title": "Oil Pump Jack",
+  "url": "https://sketchfab.com/3d-models/oil-pump-jack-08f0fc1d37d74831912c7b9c59c84d5a",
+  "author": "_._bespalov_._"
+ },
+ {
+  "use": "Scavenger yard, scrap deposits, raider camps",
+  "title": "Junk And Scraps Package",
+  "url": "https://sketchfab.com/3d-models/junk-and-scraps-package-c4615266a450432b899ace6230c0ce95",
+  "author": "EldersCrawler"
+ },
+ {
+  "use": "Salvage yard, alien wrecks",
+  "title": "Low Poly Spider Spaceship with Crashed Version",
+  "url": "https://sketchfab.com/3d-models/low-poly-spider-spaceship-with-crashed-version-65122ba15ab54ec6adb829f5626b2717",
+  "author": "TetsuoTetsuo"
+ },
+ {
+  "use": "Solar arrays and fields",
+  "title": "Solar Panel low poly",
+  "url": "https://sketchfab.com/3d-models/solar-panel-low-poly-be81ba18edb04e03a68954d1ae680a6d",
+  "author": "adventurer"
+ },
+ {
+  "use": "Perimeter fence",
+  "title": "Concrete Barriers",
+  "url": "https://sketchfab.com/3d-models/concrete-barriers-96f1e7a248a44137b5943c0fb57c36a8",
+  "author": "Arsen Ismailov"
+ },
+ {
+  "use": "Launch complex",
+  "title": "Low Poly Space Launch Station",
+  "url": "https://sketchfab.com/3d-models/low-poly-space-launch-station-cbe59336373c40f98fb1695359928395",
+  "author": "Ana\u00efs3Dcraft"
+ },
+ {
+  "use": "Memorial monument",
+  "title": "Angel (old marble version)",
+  "url": "https://sketchfab.com/3d-models/angel-old-marble-version-2c879fc654b44f5e8d12527948535b51",
+  "author": "SebastianSosnowski"
+ },
+ {
+  "use": "Hills, boulders, ore deposits",
+  "title": "Free Pack - Rocks Stylized",
+  "url": "https://sketchfab.com/3d-models/free-pack-rocks-stylized-7c60b4d1b8ab4187965f30c5e0212fc0",
+  "author": "PolyOne Studio"
+ },
+ {
+  "use": "Rare-earth and exotic deposits",
+  "title": "Crystals",
+  "url": "https://sketchfab.com/3d-models/crystals-0499073f160248adb451bf4135e5f50a",
+  "author": "PolyToots"
+ },
+ {
+  "use": "Fuel deposits, raider camps",
+  "title": "Barrel Pack - Low Poly Props",
+  "url": "https://sketchfab.com/3d-models/barrel-pack-low-poly-props-99483dc2d26548e1955898b063ad87cb",
+  "author": "Vlaxled"
+ },
+ {
+  "use": "Creature nests",
+  "title": "Grobbo Alien Egg",
+  "url": "https://sketchfab.com/3d-models/grobbo-alien-egg-9380040594d646d781675ae664673db7",
+  "author": "Daniel Hudson"
+ },
+ {
+  "use": "Raider camps",
+  "title": "Low-poly Survival Tent",
+  "url": "https://sketchfab.com/3d-models/low-poly-survival-tent-f3f5283fa07a47e798017bc3c055fe88",
+  "author": "simonaskLDE"
+ },
+ {
+  "use": "Mountains",
+  "title": "Mountain low poly",
+  "url": "https://sketchfab.com/3d-models/mountain-low-poly-cf8c27b8cc8344a78755505ee42e5a18",
+  "author": "adventurer"
  }
 ];
