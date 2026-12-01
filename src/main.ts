@@ -23,6 +23,7 @@ import {
 import { icon } from './ui/icons';
 import { setPedia } from './ui/pedia';
 import { advanceTutorial, tutorialCard } from './ui/tutorial';
+import { buildReport, reportHtml, type Report } from './ui/summary';
 import { menuHtml, type MenuPage, type MenuState, type SaveInfo } from './ui/menu';
 import { EVENT_MAP, PATHS, PERKS, type EventEffect } from './data/progression';
 import { bombard } from './sim/spacewar';
@@ -74,6 +75,9 @@ let satPlacing: number | null = null;
 /** warship choosing a hex to bombard */
 let bombing: number | null = null;
 const collapsed = new Set<string>(['cv']);
+/** the last turn's report (ui/summary.ts) and whether its card is open */
+let report: Report | null = null;
+let reportOpen = false;
 const popups: PopupData[] = [];
 let logCursor = s.turn === 1 ? 0 : s.log.length;
 
@@ -134,7 +138,7 @@ function renderMenu() {
 }
 function openMenu(page: MenuPage = 'main') { menu = { page, difficulty: s.options?.difficulty ?? 'normal', pace: s.options?.pace ?? 'standard', seed: '', save: saveSummary(), slots: slotInfos(), tutorial: false, inGame: true, leader: { ...DEFAULT_LEADER, traits: [...DEFAULT_LEADER.traits] } }; renderMenu(); }
 function beginGame(g: GameState, fresh: boolean) {
-  s = g; sel = null; cityId = null; screen = null; placing = null; landing = null; popups.length = 0;
+  s = g; sel = null; cityId = null; screen = null; placing = null; landing = null; popups.length = 0; report = null;
   logCursor = fresh ? 0 : s.log.length;
   menu = null; renderMenu(); goHome(); refresh();
 }
@@ -199,7 +203,7 @@ appRoot.innerHTML = `
   <div id="endturn"></div>
   <div id="phase"></div><div id="modebar"></div>
   <div id="screen"><div class="frame" id="scrframe"></div></div>
-  <div id="notes"></div><div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div><div id="menu"></div>
+  <div id="report"></div><div id="notes"></div><div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div><div id="menu"></div>
   <div id="rotate"><div class="ph"></div><p>Turn your phone sideways</p><span>Humanity Evolution plays in landscape on phones.</span><button class="btn sm" data-act="rotateok">Play upright anyway</button></div>`;
 const $ = (id: string) => document.getElementById(id)!;
 const engine = new Engine($('viewport'), $('labels'));
@@ -729,6 +733,9 @@ document.addEventListener('click', e => {
     case 'endturn': doEndTurn(); return;
     case 'pedia': setPedia(id); screen = 'help'; break;
     case 'tutskip': s.tutorial = undefined; break;
+    case 'reportopen': reportOpen = true; break;
+    case 'reportclose': reportOpen = false; break;
+    case 'nextunit': screen = null; nextUnit(); break;
     case 'tutsel': { const cv = s.units.find(u => u.owner === 'player' && u.type === id); if (cv) { screen = null; selectUnit(cv.id); } return; }
     case 'tutcity': { const x = s.settlements.find(t => t.owner === 'player'); if (x) { screen = null; return openCity(x.id); } toast('Found your capital first.', false); break; }
     case 'mode': { const [k, v] = arg.split('|'); setView(k === 'galaxy' ? { kind: 'galaxy', id: '' } : { kind: k as any, id: v }); return; }
@@ -775,7 +782,10 @@ function doEndTurn() {
   if (engine.busy || s.victory || s.defeat || popups.length) return;
   placing = null; landing = null;
   audio.play('endturn'); turnPending = true;
+  const logFrom = s.log.length;
   endTurn(s);
+  report = buildReport(s, logFrom, s.log.length, idleUnits().length);
+  reportOpen = report.important;
   if (s.turn % 5 === 0) save(true, SLOTS.filter(x => x.auto)[(s.turn / 5) % 3].key);   // three rotating autosaves
   refresh();
 }
@@ -839,6 +849,7 @@ function refresh() {
   if (s.tutorial && screen === 'help') s.tutorial.pedia = true;
   advanceTutorial(s, { pediaSeen: !!s.tutorial?.pedia, tutorialTurns: s.turn - (s.tutorial?.t0 ?? s.turn) });
   put('tutorial', tutorialCard(s));
+  put('report', menu ? '' : reportHtml(report, reportOpen));
   put('objective', objectiveCard(s));
   const city = cityId != null ? settlementById(s, cityId) : undefined;
   if (cityId != null && !city) cityId = null;

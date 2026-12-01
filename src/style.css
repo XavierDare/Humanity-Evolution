@@ -493,3 +493,22 @@ body.phone .pd-art { gap: 12px; }
 .tut-btns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
 body.phone #leftcol { left: 46px; top: 40px; width: 250px; }
 body.phone #tutorial .body { font-size: 12px; }
+
+/* ---- turn report */
+#report { position: absolute; top: 50px; left: 360px; z-index: 25; }
+#report:empty { display: none; }
+.rep { width: min(440px, calc(100vw - 690px)); min-width: 300px; max-height: 58vh; display: flex; flex-direction: column; }
+.rep-body { overflow-y: auto; padding: 6px 10px 10px; display: flex; flex-direction: column; gap: 8px; }
+.rep-t { color: var(--gold-hi); font: 700 12px var(--f-ui); letter-spacing: .08em; text-transform: uppercase; display: flex; align-items: center; gap: 5px; margin-bottom: 2px; }
+.rep-attention .rep-t { color: var(--teal); }
+.rep-threat .rep-t { color: #ff8a7a; }
+.rep-diplomacy .rep-t { color: #c8a8ff; }
+.rep-progress .rep-t { color: #8fd16a; }
+.rep-l { font-size: 13px; color: #d8e0e8; padding: 2px 4px 2px 18px; line-height: 1.35; }
+.rep-l.link { cursor: pointer; }
+.rep-l.link:hover { background: rgba(255,255,255,.06); color: #fff; }
+.rep-n { color: var(--mute); font-size: 11px; }
+.rep-pill { background: rgba(10,16,22,.9); border: 1px solid var(--edge); color: var(--gold-hi); font: 600 13px var(--f-ui); padding: 4px 12px; cursor: pointer; display: flex; gap: 6px; align-items: center; }
+.rep-pill b { background: var(--gold); color: #111; border-radius: 8px; padding: 0 6px; font-size: 11px; }
+body.phone #report { top: 38px; left: 300px; }
+body.phone .rep { width: min(360px, 60vw); max-height: 70vh; }
