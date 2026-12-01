@@ -10,7 +10,7 @@ import { canAfford, getMods, hasTech, paceOf, paceTurns, pathLevel, rankOf, RANK
 import { buildingUpkeep, canFoundStation, canImprove, canPlace, canTrain, cityCap, cityUsed, engineerBusy, footprint, improvementOwner, improvementSpots, maxModules, STATION_COST } from '../sim/economy';
 import { canFoundAt, colonyTechFor, ftlLegTurns, unitLabel } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { allianceError, envoyCost, peaceCost, peaceError, submissionError } from '../sim/diplomacy';
+import { TREATY_INFO, allianceError, envoyCost, hasTreaty, peaceCost, peaceError, submissionError, treatyError } from '../sim/diplomacy';
 import { OBJECTIVES, OWNER_NAME, hqOf, researchRate, researchable, totalPop } from '../sim/turn';
 import { docksUsed } from '../sim/logistics';
 import { OWNER_COLOR } from '../render/engine';
@@ -21,6 +21,7 @@ import { REFIT_COST, refitError, lairFor, razeError, boardError, carriersFor, pa
 import { buildingPortrait, unitPortrait } from './portraits';
 import { BACKGROUNDS, DOCTRINES, LEADER_XP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
 import { doctrineError, excavateError, siteAt } from '../sim/progression';
+import { bombardError } from '../sim/spacewar';
 import { REPOSITION_FUEL, SAT_INFO, debrisAt, deployError, maxFuel, salvageError } from '../sim/satellites';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -220,6 +221,7 @@ function unitPanel(s: GameState, u: Unit) {
     } else if (l.k === 'orbit') {
       const b = U.bodies[l.body], sys = U.systems[b.system];
       hint = `In orbit of ${esc(b.name)}.${d.survey && b.w ? (s.surveyed.includes(b.id) ? ' This world is mapped.' : ' Stay one turn to map it from orbit.') : ''}`;
+      if (d.bombard && b.w) actions += act('bombmode', 'attack', 'Bombard the surface: choose a hostile hex below', 'B', { id: u.id, cls: 'red', dis: bombardError(s, u) });
       if (d.sat && b.w) {
         const info = SAT_INFO[d.sat], o = u.orbitSat;
         hint = o ? `Parked over hex ${o.c},${o.r} of ${esc(b.name)}: ${esc(info.short)} (radius ${info.radius}). <b class="${o.fuel <= 3 ? 'bad' : ''}">${o.fuel} turns of fuel left</b>, then it falls on that hex.`
@@ -582,7 +584,8 @@ function diplomacy(s: GameState) {
       ${fs.status === 'alliance' ? '<div class="small good" style="margin-top:4px">Allied: joins our wars, shares scouting and +5% research, sends aid every 12 turns, lends auxiliaries</div>' : ''}
       <div class="small" style="margin:6px 0">Technology: <b>${esc(f.tech.name)}</b> ${hasTech(s, f.tech.id) ? '<span class="good">✓ acquired</span>' : `<span class="dim">— ${esc(f.tech.desc)}</span>`}</div>
       <div class="small">Wants ${f.wants.map(r => resIco(r, 14)).join('')} &nbsp; Sells ${f.offers.map(r => resIco(r, 14)).join('')}</div>
-      <div class="actions" style="padding:8px 0 0">${btn('envoy', `Envoy ${envoyCost(f.id)}₡`, { id: f.id, cls: 'sm', dis: envErr })}${btn('accord', f.starfaring ? 'Accord' : 'Uplift pact', { id: f.id, cls: 'sm gold', dis: ['accord', 'alliance', 'occupied', 'vassal'].includes(fs.status) ? 'Already ours' : fs.relation < 60 ? 'Needs 60 relations' : null })}${cap ? btn('newroute', 'Trade route', { arg: String(cap.id), cls: 'sm', dis: fs.status === 'war' || fs.relation < -20 ? 'They refuse to trade' : null }) : ''}${cap ? btn('selst', 'Capital', { id: cap.id, cls: 'sm' }) : ''}${fs.status === 'war' ? btn('submit', 'Demand submission', { id: f.id, cls: 'sm gold', dis: submissionError(s, f.id) }) + btn('peace', `Make peace ${peaceCost(s, f.id)}₡`, { id: f.id, cls: 'sm', dis: peaceError(s, f.id) }) : ''}${fs.status === 'accord' ? btn('alliance', 'Form alliance 100₡', { id: f.id, cls: 'sm gold', dis: allianceError(s, f.id) }) : ''}${fs.status === 'alliance' ? btn('leavealliance', 'Leave alliance', { id: f.id, cls: 'sm' }) : ''}${btn('war', 'Declare war', { id: f.id, cls: 'sm red', dis: fs.status === 'war' || fs.status === 'occupied' || fs.status === 'vassal' ? 'Not now' : null })}</div></div>`;
+      <div class="actions" style="padding:8px 0 0">${btn('envoy', `Envoy ${envoyCost(f.id)}₡`, { id: f.id, cls: 'sm', dis: envErr })}${btn('accord', f.starfaring ? 'Accord' : 'Uplift pact', { id: f.id, cls: 'sm gold', dis: ['accord', 'alliance', 'occupied', 'vassal'].includes(fs.status) ? 'Already ours' : fs.relation < 60 ? 'Needs 60 relations' : null })}${cap ? btn('newroute', 'Trade route', { arg: String(cap.id), cls: 'sm', dis: fs.status === 'war' || fs.relation < -20 ? 'They refuse to trade' : null }) : ''}${cap ? btn('selst', 'Capital', { id: cap.id, cls: 'sm' }) : ''}${fs.status === 'war' ? btn('submit', 'Demand submission', { id: f.id, cls: 'sm gold', dis: submissionError(s, f.id) }) + btn('peace', `Make peace ${peaceCost(s, f.id)}₡`, { id: f.id, cls: 'sm', dis: peaceError(s, f.id) }) : ''}${fs.status === 'accord' ? btn('alliance', 'Form alliance 100₡', { id: f.id, cls: 'sm gold', dis: allianceError(s, f.id) }) : ''}${fs.status === 'alliance' ? btn('leavealliance', 'Leave alliance', { id: f.id, cls: 'sm' }) : ''}</div>
+      <div class="actions" style="padding:4px 0 0">${(['trade', 'research', 'nap'] as const).map(k => btn('treaty', hasTreaty(s, f.id, k) ? `${TREATY_INFO[k].name} ✓ ${(fs.treaties![k] ?? 0) - s.turn}t` : `${TREATY_INFO[k].name}${TREATY_INFO[k].cost ? ` ${TREATY_INFO[k].cost}₡` : ''}`, { id: f.id, arg: k, cls: 'sm' + (hasTreaty(s, f.id, k) ? ' on' : ''), dis: treatyError(s, f.id, k) })).join('')}${btn('war', 'Declare war', { id: f.id, cls: 'sm red', dis: fs.status === 'war' || fs.status === 'occupied' || fs.status === 'vassal' ? 'Not now' : null })}</div></div>`;
   }).join('')}</div>`;
 }
 
@@ -615,7 +618,7 @@ export function soundPanel() {
 }
 
 // ------------------------------------------------------------ popups
-export interface PopupData { title: string; text: string; kind: 'contact' | 'objective' | 'raid' | 'tech' | 'victory' | 'defeat' | 'intro' | 'event' | 'perk' | 'expedition' | 'path'; faction?: string;
+export interface PopupData { title: string; text: string; kind: 'contact' | 'objective' | 'raid' | 'tech' | 'victory' | 'defeat' | 'intro' | 'event' | 'perk' | 'expedition' | 'path' | 'proposal'; faction?: string;
   /** decision cards: each button runs an action instead of Continue */
   choices?: { label: string; sub?: string; act: string; id: string; dis?: string | null }[]; art?: string; color?: string }
 export function popupHtml(p: PopupData) {

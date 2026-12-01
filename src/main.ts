@@ -12,7 +12,7 @@ import { boardCarrier, razeLair, unloadCarrier, refitUnit, attackHex, autoExplor
 import { findPath } from './world/hex';
 import { autoImprove, footprint, poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
-import { declareWar, demandSubmission, formAlliance, leaveAlliance, makePeace, sendEnvoy, signAccord } from './sim/diplomacy';
+import { answerProposal, declareWar, demandSubmission, formAlliance, leaveAlliance, makePeace, proposalAcceptError, proposalText, proposalTitle, sendEnvoy, signAccord, signTreaty } from './sim/diplomacy';
 import { isExplored, tileVisible, unitVisible } from './sim/fog';
 import { Engine, OWNER_COLOR, type Pick, type ViewRef } from './render/engine';
 import {
@@ -23,6 +23,7 @@ import {
 import { icon } from './ui/icons';
 import { menuHtml, type MenuPage, type MenuState } from './ui/menu';
 import { EVENT_MAP, PATHS, PERKS, type EventEffect } from './data/progression';
+import { bombard } from './sim/spacewar';
 import { SAT_INFO, coverage, debrisAt, deploySatellite, salvageWreck } from './sim/satellites';
 import { DEFAULT_LEADER, eventChoiceError, resolveEvent, choosePerk, enactDoctrine, ensureProgression, excavate, excavateError } from './sim/progression';
 import { RouteDialog } from './ui/routeDialog';
@@ -43,6 +44,8 @@ let placing: { st: number; b: string } | null = null;
 let landing: number | null = null;
 /** satellite being positioned: the next hex clicked on its world parks it there */
 let satPlacing: number | null = null;
+/** warship choosing a hex to bombard */
+let bombing: number | null = null;
 const collapsed = new Set<string>(['cv']);
 const popups: PopupData[] = [];
 let logCursor = s.turn === 1 ? 0 : s.log.length;
@@ -170,7 +173,7 @@ function askConfirm(text: string, okLabel: string, onOk: () => void) {
 }
 
 // ------------------------------------------------------------ views
-function setView(v: ViewRef) { engine.setView(s, v); placing = null; landing = null; if (satPlacing != null && (v.kind !== 'surface' || v.id !== (unitById(s, satPlacing)?.loc as any)?.body)) satPlacing = null; audio.setEnvironment(envFor(v)); refresh(); }
+function setView(v: ViewRef) { engine.setView(s, v); placing = null; landing = null; if (bombing != null && (v.kind !== 'surface' || v.id !== (unitById(s, bombing)?.loc as any)?.body)) bombing = null; if (satPlacing != null && (v.kind !== 'surface' || v.id !== (unitById(s, satPlacing)?.loc as any)?.body)) satPlacing = null; audio.setEnvironment(envFor(v)); refresh(); }
 
 // ------------------------------------------------------------ sound
 function envFor(v: ViewRef): Env {
@@ -373,6 +376,12 @@ engine.onPick = (p: Pick | null, button: number, shift = false) => {
     else placing = null;
     return refresh();
   }
+  if (bombing != null) {
+    const h = hexOf(p), u = unitById(s, bombing);
+    if (h && u) { if (engine.fighting) return; const err = bombard(s, u, h); if (err) toast(err, false); else audio.play('explosion'); }
+    bombing = null;
+    return refresh();
+  }
   if (satPlacing != null) {
     const h = hexOf(p), u = unitById(s, satPlacing);
     if (h && u) { const err = deploySatellite(s, u, h); if (err) toast(err, false); else { toast(`${UNIT_MAP[u.type].name} parked over ${h.c},${h.r}.`); audio.play('launch'); sel = { kind: 'unit', id: u.id }; } }
@@ -552,6 +561,11 @@ function scanLog() {
     const e = EVENT_MAP[s.pendingEvent];
     if (e) popups.push({ kind: 'event', art: e.art, title: e.title, text: esc(e.text), choices: e.choices.map((c, i) => ({ label: c.label, sub: effectText(c.effect), act: 'evchoice', id: String(i), dis: eventChoiceError(s, i) })) });
   }
+  if (s.proposal && !popups.some(p => p.kind === 'proposal')) {
+    const f = FACTIONS.find(x => x.id === s.proposal!.fid)!;
+    popups.push({ kind: 'proposal', faction: f.id, art: s.proposal.kind === 'help' || s.proposal.kind === 'tribute' ? 'raid' : 'contact', title: `${f.name}: ${proposalTitle(s.proposal.kind)}`, text: esc(proposalText(s)),
+      choices: [{ label: s.proposal.kind === 'tribute' ? 'Pay the tribute' : s.proposal.kind === 'help' ? 'Join the war' : 'Accept', act: 'propyes', id: '', dis: proposalAcceptError(s) }, { label: s.proposal.kind === 'tribute' ? 'Refuse' : 'Decline', sub: s.proposal.kind === 'help' || s.proposal.kind === 'tribute' ? 'They will take it badly' : '', act: 'propno', id: '' }] });
+  }
   if (s.leader?.offer?.length && !popups.some(p => p.kind === 'perk')) {
     popups.push({ kind: 'perk', art: 'objective', title: `${s.leader.name}: level ${s.leader.level}`, text: 'Experience has taught your leader something new. Choose a perk.',
       choices: s.leader.offer.map(id => { const p = PERKS.find(x => x.id === id)!; return { label: p.name, sub: esc(p.desc), act: 'perkpop', id }; }) });
@@ -619,6 +633,7 @@ document.addEventListener('click', e => {
     case 'improve': res(startImprovement(s, un(), arg), `${BUILDING_MAP[arg].name}: the crew starts work.`); break;
     case 'findconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { screen = null; gotoUnit(r.convoy); } break; }
     case 'disband': { const u = un(); askConfirm(`Disband ${UNIT_MAP[u.type].name}?`, 'Disband', () => { killUnit(s, u); sel = null; }); return; }
+    case 'bombmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); bombing = u.id; sel = { kind: 'unit', id: u.id }; toast('Click a hostile hex to bombard.'); } break; }
     case 'satmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); satPlacing = u.id; sel = { kind: 'unit', id: u.id }; toast('Click the hex to park the satellite over.'); } break; }
     case 'salvage': res(salvageWreck(s, un())); break;
     case 'satover': { const u = un(), st = settlementById(s, Number(arg)); if (st) res(deploySatellite(s, u, st), `${UNIT_MAP[u.type].name} parked over ${st.name}.`); break; }
@@ -648,6 +663,8 @@ document.addEventListener('click', e => {
     case 'envoy': res(sendEnvoy(s, id), 'Envoy dispatched.'); break;
     case 'accord': res(signAccord(s, id)); break;
     case 'peace': res(makePeace(s, id)); break;
+    case 'treaty': res(signTreaty(s, id, arg as any)); break;
+    case 'propyes': case 'propno': { const err = answerProposal(s, a === 'propyes'); if (err) { toast(err, false); break; } popups.shift(); popupShown = null; break; }
     case 'alliance': res(formAlliance(s, id)); break;
     case 'leavealliance': askConfirm(`Leave the alliance with the ${FACTION_MAP[id].name}? The accord stays, but relations drop.`, 'Leave alliance', () => leaveAlliance(s, id)); return;
     case 'submit': res(demandSubmission(s, id), `The ${FACTION_MAP[id].name} are now our vassals.`); break;
@@ -718,7 +735,7 @@ window.addEventListener('keydown', e => {
     else { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); }
   } else if (e.key === 'Escape' && menu) { if (menu.page !== 'main') menu.page = 'main'; else if (menu.inGame) menu = null; renderMenu(); return;
   } else if (menu) { return;
-  } else if (e.key === 'Escape') { if (popups.length) { popups.shift(); popupShown = null; } else if (screen) screen = null; else if (placing || landing != null || satPlacing != null) { placing = null; landing = null; satPlacing = null; } else if (cityId != null) cityId = null; else sel = null; dialog.close(); }
+  } else if (e.key === 'Escape') { if (popups.length) { popups.shift(); popupShown = null; } else if (screen) screen = null; else if (placing || landing != null || satPlacing != null || bombing != null) { placing = null; landing = null; satPlacing = null; bombing = null; } else if (cityId != null) cityId = null; else sel = null; dialog.close(); }
   else if (e.key === ' ' && engine.busy) { engine.skipAnimations(); e.preventDefault(); }
   else if (k === 't') screen = screen === 'tech' ? null : 'tech';
   else if (k === 'l') { if (u && UNIT_MAP[u.type].role === 'colony' && u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; } else screen = screen === 'logistics' ? null : 'logistics'; }
@@ -765,7 +782,7 @@ function refresh() {
   put('modes', modesHtml());
   put('lenses', lensesHtml());
   put('endturn', endTurnCluster(endTurnPrompt(s, engine.busy, idleUnits()), engine.busy));
-  const mode = placing ? `Placing ${BUILDING_MAP[placing.b].name}: click a green hex inside the footprint · Esc cancels` : landing != null ? 'Choose a landing site: click a green hex · Esc cancels' : satPlacing != null ? 'Click the hex to park the satellite over · Esc cancels' : '';
+  const mode = placing ? `Placing ${BUILDING_MAP[placing.b].name}: click a green hex inside the footprint · Esc cancels` : landing != null ? 'Choose a landing site: click a green hex · Esc cancels' : satPlacing != null ? 'Click the hex to park the satellite over · Esc cancels' : bombing != null ? 'Click a hostile hex to bombard from orbit · Esc cancels' : '';
   $('modebar').textContent = mode; $('modebar').style.display = mode ? 'block' : 'none';
   $('screen').classList.toggle('show', !!screen);
   audio.setTension(tension());

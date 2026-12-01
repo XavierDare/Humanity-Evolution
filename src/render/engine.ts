@@ -20,7 +20,7 @@ import { EVENTS, type SimEvent } from '../sim/units';
 import { pathStyle } from '../sim/progression';
 import { SAT_INFO, satKind, satellitesOver } from '../sim/satellites';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { satWreck, sandbagRing, applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
+import { satWreck, sandbagRing, tintModel, applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
 import { findPath, neighbors } from '../world/hex';
@@ -968,7 +968,8 @@ export class Engine {
       if (uv && uv.key !== key) { this.unitLayer.remove(uv.obj); uv = undefined; this.unitVis.delete(u.id); }
       if (!uv) {
         const obj = new THREE.Group();
-        const model = applyUnitLook(unitModel(d.model + (u.refit === 'energy' ? '_e' : ''), OWNER_COLOR(u.owner)), look, d.cat === 'infantry' && !d.robot);
+        let model = applyUnitLook(unitModel(d.model + (u.refit === 'energy' ? '_e' : ''), OWNER_COLOR(u.owner)), look, d.cat === 'infantry' && !d.robot);
+        if (d.faction) model = tintModel(model, FACTION_MAP[d.faction].color);   // lent alien troops wear their people's colour
         const copies = Math.min(3, u.count);
         const models: THREE.Object3D[] = [];
         for (let i = 0; i < copies; i++) {

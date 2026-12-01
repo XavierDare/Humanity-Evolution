@@ -97,7 +97,8 @@ export function demandSubmission(s: GameState, fid: string): string | null {
 
 export function declareWar(s: GameState, fid: string) {
   const f = s.factions[fid];
-  const betrayal = f.status === 'alliance' || f.status === 'accord';
+  const betrayal = f.status === 'alliance' || f.status === 'accord' || hasTreaty(s, fid, 'nap');
+  if (f.treaties) f.treaties = {};   // war tears up every treaty
   f.status = 'war'; f.relation = Math.min(f.relation, betrayal ? -100 : -60);
   log(s, `⚔ We are at war with the ${FACTION_MAP[fid].name}.`, 'bad');
   if (betrayal) {
@@ -199,8 +200,106 @@ export function tickDiplomacy(s: GameState) {
     // studying them only prepares the ground: their technology must be traded for (accord), taken by
     // conquest, or surrendered by a vassal
     if (d.temperament === 'aggressive') {
-      if (f.status === 'contact' && f.relation <= -50) { declareWar(s, d.id); log(s, `The ${d.name} have declared war on us!`, 'bad'); }
+      if (f.status === 'contact' && f.relation <= -50 && !hasTreaty(s, d.id, 'nap')) { declareWar(s, d.id); log(s, `The ${d.name} have declared war on us!`, 'bad'); }
       else if (f.status === 'war' && f.relation > -30) { f.status = 'contact'; log(s, `The ${d.name} agree to a ceasefire.`, 'good'); }
     }
+  }
+}
+
+// ------------------------------------------------------------ treaties
+export const TREATY_INFO = {
+  research: { name: 'Research Agreement', turns: 20, cost: 80, minRel: 20, desc: '+8% research for 20 turns' },
+  trade: { name: 'Trade Agreement', turns: 30, cost: 0, minRel: 30, desc: '+3 credits a turn and warming relations for 30 turns' },
+  nap: { name: 'Non-Aggression Pact', turns: 30, cost: 0, minRel: -10, desc: 'neither side may declare war for 30 turns' },
+} as const;
+export type TreatyKind = keyof typeof TREATY_INFO;
+export const hasTreaty = (s: GameState, fid: string, k: TreatyKind) => (s.factions[fid].treaties?.[k] ?? 0) > s.turn;
+export function treatyError(s: GameState, fid: string, k: TreatyKind): string | null {
+  const f = s.factions[fid], t = TREATY_INFO[k];
+  if (!f.contacted || f.status === 'war' || f.status === 'occupied') return 'Not possible now';
+  if (hasTreaty(s, fid, k)) return `Active for ${(f.treaties![k] ?? 0) - s.turn} more turns`;
+  if (f.relation < t.minRel) return `Relations must reach ${t.minRel}`;
+  if (s.credits < t.cost) return `Need ${t.cost} credits`;
+  return null;
+}
+export function signTreaty(s: GameState, fid: string, k: TreatyKind, free = false): string | null {
+  const err = free ? null : treatyError(s, fid, k); if (err) return err;
+  const f = s.factions[fid], t = TREATY_INFO[k];
+  if (!free) s.credits -= t.cost;
+  (f.treaties ??= {})[k] = s.turn + t.turns; f.relation += 5;
+  log(s, `📜 ${t.name} signed with the ${FACTION_MAP[fid].name}: ${t.desc}.`, 'good');
+  return null;
+}
+/** Per turn: trade agreements pay and warm relations. */
+export function tickTreaties(s: GameState) {
+  for (const d of FACTIONS) {
+    const f = s.factions[d.id];
+    if (hasTreaty(s, d.id, 'trade')) { s.credits += 3; f.relation = Math.min(100, f.relation + 0.5); }
+    for (const k of Object.keys(f.treaties ?? {}) as TreatyKind[]) if (f.treaties![k] === s.turn) log(s, `The ${TREATY_INFO[k].name} with the ${d.name} has expired.`, 'info');
+  }
+}
+
+// ------------------------------------------------------------ proposals from the aliens
+const PROPOSAL_TEXT = (s: GameState, p: NonNullable<GameState['proposal']>) => {
+  const d = FACTION_MAP[p.fid], t = p.target ? FACTION_MAP[p.target].name : '';
+  return {
+    accord: `The ${d.name} propose a formal Accord. They will share their technology, ${d.tech.name}, as a token of trust.`,
+    alliance: `The ${d.name} propose a full military alliance: shared wars, shared science, mutual aid.`,
+    peace: `The ${d.name} are tired of this war and offer peace, with no reparations asked.`,
+    help: `Our allies the ${d.name} are at war with the ${t} and ask us to join the fight. Refusing will strain the alliance.`,
+    research: `The ${d.name} offer a Research Agreement: both sides fund joint projects (${TREATY_INFO.research.cost} credits) for +8% research over 20 turns.`,
+    trade: `The ${d.name} propose a Trade Agreement: +3 credits a turn and warmer relations for 30 turns.`,
+    nap: `The ${d.name} propose a Non-Aggression Pact for 30 turns.`,
+    tribute: `The ${d.name} demand tribute: 60 credits, or they will remember the insult.`,
+  }[p.kind];
+};
+export function proposalText(s: GameState) { return s.proposal ? PROPOSAL_TEXT(s, s.proposal) : ''; }
+export const proposalTitle = (k: string) => ({ accord: 'Accord Proposed', alliance: 'Alliance Proposed', peace: 'Peace Offer', help: 'Call to Arms', research: 'Research Agreement', trade: 'Trade Agreement', nap: 'Non-Aggression Pact', tribute: 'Tribute Demanded' } as Record<string, string>)[k];
+
+/** Every few turns one civilization may approach us with a proposal (answered on a decision card). */
+export function tickProposals(s: GameState) {
+  if (s.proposal || s.turn < (s.nextProposal ?? 8)) return;
+  const known = FACTIONS.filter(d => s.factions[d.id].contacted && !['occupied', 'vassal'].includes(s.factions[d.id].status));
+  for (let i = known.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [known[i], known[j]] = [known[j], known[i]]; }
+  for (const d of known) {
+    const f = s.factions[d.id];
+    let p: GameState['proposal'] = null;
+    const allyWar = f.status === 'alliance' ? (s.factionWars ?? []).map(w => w.split('|')).find(w => w.includes(d.id) && s.factions[w.find(x => x !== d.id)!].status !== 'war' && s.factions[w.find(x => x !== d.id)!].contacted) : undefined;
+    if (f.status === 'war' && d.id !== 'vharr' && f.relation > -75 && (d.temperament !== 'aggressive' || f.relation > -55)) p = { fid: d.id, kind: 'peace' };
+    else if (allyWar) p = { fid: d.id, kind: 'help', target: allyWar.find(x => x !== d.id) };
+    else if (f.status === 'accord' && f.relation >= 80) p = { fid: d.id, kind: 'alliance' };
+    else if (f.status === 'contact' && f.relation >= 60) p = { fid: d.id, kind: 'accord' };
+    else if (f.status !== 'war' && f.relation >= 30 && !hasTreaty(s, d.id, 'trade')) p = { fid: d.id, kind: 'trade' };
+    else if (['accord', 'alliance'].includes(f.status) && !hasTreaty(s, d.id, 'research') && s.credits >= TREATY_INFO.research.cost) p = { fid: d.id, kind: 'research' };
+    else if (d.temperament === 'aggressive' && f.status === 'contact' && f.relation < -15 && f.relation > -50) p = { fid: d.id, kind: Math.random() < 0.5 ? 'tribute' : 'nap' };
+    else if (f.status === 'contact' && f.relation >= -10 && f.relation < 30 && !hasTreaty(s, d.id, 'nap') && d.temperament !== 'peaceful') p = { fid: d.id, kind: 'nap' };
+    if (p) { s.proposal = p; break; }
+  }
+  s.nextProposal = s.turn + 5 + Math.floor(Math.random() * 5);
+}
+export function proposalAcceptError(s: GameState): string | null {
+  const p = s.proposal; if (!p) return 'Nothing to answer';
+  if (p.kind === 'research' && s.credits < TREATY_INFO.research.cost) return `Need ${TREATY_INFO.research.cost} credits`;
+  if (p.kind === 'tribute' && s.credits < 60) return 'Need 60 credits';
+  return null;
+}
+export function answerProposal(s: GameState, accept: boolean): string | null {
+  const p = s.proposal; if (!p) return 'Nothing to answer';
+  if (accept) { const err = proposalAcceptError(s); if (err) return err; }
+  const f = s.factions[p.fid], d = FACTION_MAP[p.fid];
+  s.proposal = null;
+  if (!accept) {
+    f.relation -= p.kind === 'help' ? 15 : p.kind === 'tribute' ? 20 : 4;
+    log(s, `We declined the ${d.name}'s proposal.`, p.kind === 'help' || p.kind === 'tribute' ? 'bad' : 'info');
+    if (p.kind === 'tribute' && d.temperament === 'aggressive' && f.relation <= -50) declareWar(s, p.fid);
+    return null;
+  }
+  switch (p.kind) {
+    case 'accord': f.relation = Math.max(f.relation, 60); return signAccord(s, p.fid);
+    case 'alliance': f.relation = Math.max(f.relation, 80); s.credits += 100; return formAlliance(s, p.fid);
+    case 'peace': f.status = 'contact'; f.relation = Math.max(f.relation, -30) + 10; log(s, `☮ Peace with the ${d.name}.`, 'good'); return null;
+    case 'help': f.relation = Math.min(100, f.relation + 15); declareWar(s, p.target!); return null;
+    case 'tribute': s.credits -= 60; f.relation += 10; log(s, `We paid the ${d.name} their tribute.`, 'info'); return null;
+    default: return signTreaty(s, p.fid, p.kind, p.kind !== 'research') ?? (p.kind === 'research' ? null : null);
   }
 }

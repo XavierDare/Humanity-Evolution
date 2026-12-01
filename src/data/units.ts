@@ -45,6 +45,10 @@ export interface UnitDef {
   medic?: number;
   /** needs an alliance or vassal among the alien civilizations */
   needsAlly?: boolean;
+  /** unique troops of one civilization: recruitable once it is our ally, vassal or conquered */
+  faction?: string;
+  /** warship that can bombard the surface of the world it orbits */
+  bombard?: boolean;
   /** satellite: parked over a hex, it affects the area beneath it until its fuel runs out */
   sat?: SatKind;
   /** aircraft: flies over water, mountains and everything else at cost 1 */
@@ -149,7 +153,7 @@ export const UNITS: UnitDef[] = [
   { id: 'freighter', name: 'Bulk Freighter', cat: 'space', role: 'transport', desc: 'In-system bulk hauler. Docks at stations only.',
     cost: { alloys: 80, components: 20, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'l_bulk', mp: 12, sight: 1, atk: 0, nrg: 0, def: 4, shield: 0.1, cargo: 120, model: 'freighter', human: true, routeOnly: true },
   { id: 'gunship', name: 'Torch Gunship', cat: 'space', role: 'combat', desc: 'Heavily armed in-system warship.',
-    cost: { alloys: 90, components: 30, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'p_torch', mp: 16, sight: 2, atk: 16, nrg: 8, def: 16, shield: 0.2, model: 'gunship', human: true, upkeep: { fuel: 0.6 } },
+    cost: { alloys: 90, components: 30, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'p_torch', mp: 16, sight: 2, atk: 16, nrg: 8, def: 16, shield: 0.2, bombard: true, model: 'gunship', human: true, upkeep: { fuel: 0.6 } },
 
   // ---------------- FTL spacecraft
   { id: 'foldscout', name: 'Fold Scout', cat: 'ftl', role: 'probe', desc: 'FTL survey craft. Discovers star systems and makes first contact.',
@@ -159,9 +163,9 @@ export const UNITS: UnitDef[] = [
   { id: 'colonyship', name: 'Fold Colony Ship', cat: 'ftl', role: 'colony', desc: 'Carries settlers to another star and lands them.',
     cost: { alloys: 150, components: 60, exotics: 5, food: 50 }, turns: 4, facility: 'foldyard', tech: 'c_exo', mp: 6, sight: 1, atk: 0, nrg: 0, def: 4, shield: 0.1, lands: true, model: 'colonyship', human: true },
   { id: 'frigate', name: 'Fold Frigate', cat: 'ftl', role: 'combat', desc: 'FTL warship: twin railguns, energy hardpoints.',
-    cost: { alloys: 140, components: 50, exotics: 4 }, turns: 4, facility: 'foldyard', tech: 'p_ftl', mp: 6, sight: 2, atk: 18, nrg: 14, def: 24, shield: 0.2, model: 'frigate', human: true, upkeep: { fuel: 0.6, components: 0.1 } },
+    cost: { alloys: 140, components: 50, exotics: 4 }, turns: 4, facility: 'foldyard', tech: 'p_ftl', mp: 6, sight: 2, atk: 18, nrg: 14, def: 24, shield: 0.2, bombard: true, model: 'frigate', human: true, upkeep: { fuel: 0.6, components: 0.1 } },
   { id: 'dreadnought', name: 'Dreadnought', cat: 'ftl', role: 'combat', desc: 'Spinal-mount mass driver capital ship.',
-    cost: { alloys: 500, components: 200, exotics: 20, rare: 50 }, turns: 8, facility: 'foldyard', tech: 'w_md3', mp: 5, sight: 3, atk: 80, nrg: 50, def: 120, shield: 0.3, model: 'dreadnought', human: true, upkeep: { fuel: 1.5, components: 0.4 } },
+    cost: { alloys: 500, components: 200, exotics: 20, rare: 50 }, turns: 8, facility: 'foldyard', tech: 'w_md3', mp: 5, sight: 3, atk: 80, nrg: 50, def: 120, shield: 0.3, bombard: true, model: 'dreadnought', human: true, upkeep: { fuel: 1.5, components: 0.4 } },
 
   // ---------------- Hostiles: raiders, wildlife, xeno forces (not buildable)
   { id: 'raiders', name: 'Scavenger Band', cat: 'land', role: 'combat', desc: 'Wasteland raiders. They hunt convoys and steal cargo.',
@@ -190,6 +194,37 @@ export const UNITS: UnitDef[] = [
     cost: {}, turns: 0, facility: 'none', mp: 6, sight: 1, atk: 0, nrg: 0, def: 8, shield: 0.4, cargo: 100, model: 'xtrader' },
 ];
 
+// ---- each alien civilization's own troops, lent to us as an ally, vassal or conquered people
+const UNIQUE: [string, string, string, UnitCat, Facility, Partial<UnitDef>][] = [
+  ['vharr', 'Vharr Lancer Pack', 'Armored theropod shock troops with graviton lances. Devastating, and they know it.', 'infantry', 'barracks', { mp: 3, atk: 14, nrg: 6, def: 11, shield: 0.2, model: 'beast' }],
+  ['ossuan', 'Choir Resonators', 'Crystal singers whose harmonics shatter armor and calm wounds (heal 1 nearby).', 'infantry', 'barracks', { mp: 2, atk: 3, nrg: 9, def: 8, shield: 0.4, medic: 1, model: 'walker' }],
+  ['talkesh', "Guild Blockade Runner", 'A fast armed merchantman: in-system warship with a deep cargo hold.', 'space', 'launch', { mp: 14, atk: 9, nrg: 3, def: 10, shield: 0.15, cargo: 60, model: 'xcruiser' }],
+  ['drenn', 'Drenn Swarm', 'A chittering tide of brood warriors: very fast, very many.', 'infantry', 'barracks', { mp: 4, atk: 10, nrg: 0, def: 6, model: 'beast' }],
+  ['aelith', 'Aelith Wraiths', 'Energy-beings in borrowed shells: nearly immune to kinetic fire.', 'infantry', 'barracks', { mp: 3, atk: 0, nrg: 10, def: 7, shield: 0.6, model: 'xinfantry' }],
+  ['korrgan', 'Korrgan Grav-Hook Raider', 'A void-reaver warship that drags its prey close. Can bombard worlds.', 'space', 'launch', { mp: 12, atk: 15, nrg: 2, def: 14, shield: 0.1, bombard: true, model: 'xcruiser' }],
+  ['synthari', 'Synthari Drone Host', 'A machine-mind swarm of combat drones: tireless and fallout-proof.', 'land', 'vehiclebay', { mp: 5, atk: 9, nrg: 4, def: 8, robot: true, model: 'quadbots' }],
+  ['myrrhani', "Myrrh'ani Thornwalkers", 'Walking groves that heal everything around them (heal 2) and hold ground.', 'infantry', 'barracks', { mp: 1, atk: 5, nrg: 0, def: 12, medic: 2, model: 'walker' }],
+  ['ghultar', "Ghul'tar Tunnelers", 'Lithovores that burrow under any terrain at full speed.', 'infantry', 'barracks', { mp: 2, atk: 9, nrg: 0, def: 13, model: 'beast' }],
+  ['pelagi', 'Pelagi Tide Riders', 'Cephalopod raiders equally at home in the sea and on the shore.', 'infantry', 'barracks', { mp: 3, atk: 8, nrg: 0, def: 7, amphib: true, model: 'xboat' }],
+  ['quorr', 'Quorr Storm Callers', 'Silicon storm-dwellers who throw lightning 2 hexes.', 'infantry', 'barracks', { mp: 2, atk: 0, nrg: 9, def: 5, range: 2, model: 'xinfantry' }],
+  ['veyru', "Vey'ru Slug Throwers", 'Nomad hypervelocity guns: shell targets 3 hexes away.', 'land', 'vehiclebay', { mp: 2, atk: 12, nrg: 0, def: 5, range: 3, model: 'howitzer' }],
+  ['lumen', 'Lumen Mote Cloud', 'A drifting cloud of thinking light: flies, sees very far, barely fights.', 'land', 'vehiclebay', { mp: 7, atk: 1, nrg: 2, def: 4, sight: 6, air: true, amphib: true, model: 'quadbots' }],
+  ['hruun', 'Hruun Titan', 'A high-gravity giant: slow, and almost impossible to stop.', 'infantry', 'barracks', { mp: 1, atk: 15, nrg: 0, def: 22, model: 'mech' }],
+  ['sere', 'Sere Archive Sentinel', 'Precursor guardian constructs that see far and never tire.', 'land', 'vehiclebay', { mp: 2, atk: 8, nrg: 6, def: 14, shield: 0.3, sight: 4, robot: true, model: 'walker' }],
+];
+for (const [fid, name, desc, cat, facility, st] of UNIQUE) UNITS.push({
+  id: 'u_' + fid, name, cat, role: 'combat', desc: desc + ' Unique: recruitable while this civilization is our ally, vassal or conquered.', cost: cat === 'space' ? { alloys: 70, components: 20, fuel: 10 } : { alloys: 35, food: 20, salvage: 5 },
+  turns: cat === 'space' ? 3 : 2, facility, faction: fid, mp: 2, sight: 2, atk: 6, nrg: 0, def: 6, shield: 0, model: 'xinfantry', human: true, radProof: true, ...st,
+});
+// ---- late-game warships
+UNITS.push(
+  { id: 'defplatform', name: 'Orbital Defense Platform', cat: 'space', role: 'combat', desc: 'A heavily armored gun platform parked in orbit: it cannot move, but it guards the orbit and shells hostile landings.',
+    cost: { alloys: 80, components: 25 }, turns: 3, facility: 'launch', tech: 'p_orbital', mp: 0, sight: 2, atk: 12, nrg: 2, def: 22, shield: 0.2, model: 'defplatform', human: true, bombard: true, upkeep: { components: 0.1 } },
+  { id: 'missilecruiser', name: 'Missile Cruiser', cat: 'space', role: 'combat', desc: 'Launches salvos of torpedoes: the strongest in-system warship, and it can bombard the surface below.',
+    cost: { alloys: 110, components: 35, fuel: 20 }, turns: 4, facility: 'orbitalyard', tech: 'p_torch', mp: 12, sight: 3, atk: 20, nrg: 4, def: 16, shield: 0.15, model: 'missilecruiser', human: true, bombard: true, upkeep: { fuel: 0.5 } },
+  { id: 'carrier', name: 'Fold Carrier', cat: 'ftl', role: 'combat', desc: 'A fold-capable carrier whose fighter wings strike first (+30% attack in space battles). Can bombard worlds.',
+    cost: { alloys: 200, components: 70, exotics: 4 }, turns: 5, facility: 'foldyard', tech: 'w_md2', mp: 6, sight: 3, atk: 24, nrg: 10, def: 26, shield: 0.25, model: 'carrier', human: true, bombard: true, upkeep: { fuel: 0.8, components: 0.2 } },
+);
 for (const u of UNITS) if (u.human) u.turns *= BUILD_PACE;   // slower production (data/balance.ts)
 export const UNIT_MAP: Record<string, UnitDef> = Object.fromEntries(UNITS.map(u => [u.id, u]));
 export const isSurfaceCat = (c: UnitCat) => c === 'infantry' || c === 'land' || c === 'water';

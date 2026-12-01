@@ -104,6 +104,8 @@ export interface FactionState {
   status: 'unknown' | 'contact' | 'accord' | 'alliance' | 'war' | 'occupied' | 'vassal';
   envoyCooldown: number;
   traded: number;
+  /** active treaties and the turn each ends */
+  treaties?: Partial<Record<'research' | 'trade' | 'nap', number>>;
   raidTimer: number;
 }
 
@@ -145,6 +147,9 @@ export interface GameState {
   pendingEvent?: string | null;
   nextEvent?: number;
   eventsSeen?: string[];
+  /** a proposal from an alien civilization waiting for our answer, and when the next may come */
+  proposal?: { fid: string; kind: 'accord' | 'alliance' | 'peace' | 'help' | 'research' | 'trade' | 'nap' | 'tribute'; target?: string } | null;
+  nextProposal?: number;
   /** wars between alien factions: "a|b" pairs (alphabetical) */
   factionWars?: string[];
   /** fallen satellites waiting for an engineer crew to salvage them */
@@ -205,7 +210,8 @@ let modsCache: { key: string; mods: Mods } | null = null;
 export function getMods(s: GameState): Mods {
   const L = s.leader, P = s.paths;
   const allies = Object.values(s.factions ?? {}).filter(f => f.status === 'alliance').length;
-  const key = allies + ':' + s.research.done.join(',') + '|' + (L ? L.background + L.traits.join() + L.perks.join() : '') + '|' + (P ? [pathLevel(P.purity), pathLevel(P.hybrid), pathLevel(P.xeno), P.doctrines.join()].join() : '');
+  const pacts = Object.values(s.factions ?? {}).filter(f => (f.treaties?.research ?? 0) > s.turn).length;
+  const key = allies + ':' + pacts + ':' + s.research.done.join(',') + '|' + (L ? L.background + L.traits.join() + L.perks.join() : '') + '|' + (P ? [pathLevel(P.purity), pathLevel(P.hybrid), pathLevel(P.xeno), P.doctrines.join()].join() : '');
   if (modsCache && modsCache.key === key) return modsCache.mods;
   const m: Mods = { ...BASE_MODS };
   const addMods = (mods?: Partial<Mods>, times = 1) => { if (mods) for (const [k, v] of Object.entries(mods)) (m as any)[k] += (v as number) * times; };
@@ -219,7 +225,7 @@ export function getMods(s: GameState): Mods {
     for (const id of ['purity', 'hybrid', 'xeno'] as const) addMods(PATHS[id].perLevel, pathLevel(P[id]));
     for (const d of P.doctrines) addMods(DOCTRINE_MAP[d]?.mods);
   }
-  m.researchMult += 0.05 * allies;   // allied scientists share their work
+  m.researchMult += 0.05 * allies + 0.08 * pacts;   // allied scientists and research agreements share their work
   modsCache = { key, mods: m };
   return m;
 }

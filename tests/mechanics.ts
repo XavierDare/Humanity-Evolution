@@ -16,7 +16,8 @@ import { autoImprove, canTrain, placeBuilding, validHexes, foundStation, enqueue
 import { deleteRoute } from '../src/sim/logistics';
 import { isExplored, refreshExplored as refreshExploredT } from '../src/sim/fog';
 import { createRoute } from '../src/sim/logistics';
-import { declareWar, formAlliance, makePeace, signAccord } from '../src/sim/diplomacy';
+import { answerProposal as answerProposalT, declareWar, formAlliance, makePeace, signAccord, signTreaty as signTreatyT, tickProposals as tickProposalsT } from '../src/sim/diplomacy';
+import { bombard as bombardT, spaceBattles as spaceBattlesT } from '../src/sim/spacewar';
 import { BUILDING_MAP } from '../src/data/buildings';
 import { UNIT_MAP } from '../src/data/units';
 import { getSurface, tileAt } from '../src/world/gen';
@@ -510,6 +511,44 @@ ok('accord signed, Fold-Pocket Cargo Holds acquired');
   if (other) assert.ok(s.factions[other].relation < before - 20, 'betrayal angers others');
   s.factions.talkesh.status = 'accord'; s.factions.talkesh.relation = 70;
   ok(`alliance with the Tal'Kesh: +research, joined war on ${enemy}, peace made, betrayal punished`);
+}
+
+// 7d. treaties, AI proposals, unique units, space battles and bombardment
+{
+  const g = newGame(99), cap3 = hqOf(g);
+  const fid = 'pelagi'; g.factions[fid].contacted = true; g.factions[fid].status = 'contact'; g.factions[fid].relation = 40; g.credits = 500;
+  assert.equal(signTreatyT(g, fid, 'trade'), null);
+  const c0 = g.credits; endTurn(g);
+  assert.ok(g.credits >= c0 + 2.9, 'trade agreement pays');
+  // proposals: an alien at 65 relations proposes an accord; accepting signs it
+  g.factions[fid].relation = 65; g.proposal = null; g.nextProposal = 0;
+  for (const f of Object.keys(g.factions)) if (f !== fid) g.factions[f].contacted = false;
+  tickProposalsT(g);
+  assert.equal((g.proposal as any)?.kind, 'accord', 'accord proposed');
+  assert.equal(answerProposalT(g, true), null);
+  assert.equal(g.factions[fid].status, 'accord');
+  // unique units: available once allied
+  assert.ok(canTrain(g, cap3, 'u_pelagi'), 'unique unit locked before alliance');
+  g.factions[fid].relation = 85; assert.equal(formAlliance(g, fid), null);
+  assert.equal(canTrain(g, cap3, 'u_pelagi'), null, 'unique unit unlocked by alliance');
+  // help request: an ally at war asks us to join
+  const foe = 'quorr'; g.factions[foe].contacted = true; g.factions[foe].status = 'contact'; g.factions[foe].relation = -40; g.factionWars = [[fid, foe].sort().join('|')];
+  g.proposal = null; g.nextProposal = 0; tickProposalsT(g);
+  assert.equal((g.proposal as any)?.kind, 'help', 'ally asks for help');
+  assert.equal(answerProposalT(g, true), null);
+  assert.equal(g.factions[foe].status, 'war', 'we joined the war');
+  // space battle: our missile cruiser and an enemy cruiser in Terra orbit fight on their own
+  const ours = spawnUnit(g, 'missilecruiser', 'player', { k: 'orbit', body: 'sol:terra' }, { mp: 12, acted: false });
+  const theirs = spawnUnit(g, 'x_cruiser', foe, { k: 'orbit', body: 'sol:terra' }, { mp: 6, acted: false });
+  spaceBattlesT(g);
+  assert.ok(theirs.hp < 10 || !g.units.includes(theirs) || ours.hp < 10, 'fleets engaged');
+  // bombardment: hit a hostile on the surface from orbit
+  ours.acted = false;
+  const gt = getSurface(uni(g), 'sol:terra'), tgt = hexesInRange(cap3, 4, gt.w, gt.h).find(h => !TERRAIN[tileAt(gt, h.c, h.r).t].water && !unitsAt(g, 'sol:terra', h.c, h.r).length && hexDist2(h, cap3) >= 2)!;
+  const raider = spawnUnit(g, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', c: tgt.c, r: tgt.r });
+  assert.equal(bombardT(g, ours, tgt), null);
+  assert.ok(raider.hp < 10 || !g.units.includes(raider), 'bombardment hit');
+  ok('trade pays, accord proposed and accepted, unique unit unlocked, call to arms, space battle, bombardment');
 }
 
 // 7c. medic heals neighbours, mortar fires at range 2, veterans get stronger

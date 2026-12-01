@@ -369,6 +369,8 @@ function sfUnit(key: string, c: string): THREE.Group | null {
     case 'corvette': return G(sf('fighter2'));
     case 'gunship': return G(sf('fighter'));
     case 'freighter': return G(sf('freighter'));
+    case 'missilecruiser': { const g = G(sf('fighter', 1.25)); g.children[0].traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.material = (m.material as THREE.MeshStandardMaterial).clone(); }); return g; }
+    case 'carrier': { const hull = sf('freighter', 1.6, 1.0); const wing = (x: number, z: number) => at3(sf('fighter2', 0.35), x, 0.15, z, 0); return G(hull, bob(wing(0.5, 0.35), 0.04, 1.6), bob(wing(0.6, -0.3), 0.04, 1.9), bob(wing(0.35, 0.05), 0.04, 1.3)); }
     case 'foldfreighter': return G(sf('freighter', 1.15));
   }
   void c;
@@ -409,6 +411,7 @@ function importedUnit(key: string, c: string): THREE.Group | null {
     case 'apc': { const m = vehicle('apc', c); m.rotation.y = Math.PI; return G(m); }   // the BTR was baked nose-back
     case 'mech': { const g = vehicle('mech', c); g.userData.trooper = { phase: 0 }; return g; }
     // satellites (Sketchfab models, docs/CREDITS.md), each type with its own look
+    case 'defplatform': return G(at3(worldModel('missile', '#b8c0c8', 1.3), 0, -0.15, 0, 0, 0.8), at3(worldModel('sat1', '#9098a8', 1.2), 0, 0.12, 0, 0, 1.3));
     case 'sat_solar': return G(worldModel('sat1', '#a8c8ff', 1.5));
     case 'sat_comms': return G(worldModel('sat2', '#ffffff', 1.4));
     case 'sat_weather': return G(worldModel('sat2', '#c8f0c0', 1.4));
@@ -1040,4 +1043,11 @@ export function satWreck(): THREE.Group {
   const smoke = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshBasicMaterial({ color: '#4a4440', transparent: true, opacity: 0.45, depthWrite: false }));
   smoke.position.y = 0.4; smoke.userData.pulse = { speed: 0.7 };
   return G(crater, craft, at3(worldModel('junkpile', '#5a5048'), 0.22, 0, 0.12, 1, 0.35), smoke);
+}
+
+/** Tint a model toward a colour (each alien civilization's own troops wear its colour). */
+export function tintModel<T extends THREE.Object3D>(model: T, color: string, amount = 0.45): T {
+  const c = new THREE.Color(color);
+  model.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return; const mat2 = (m.material as THREE.MeshStandardMaterial).clone(); mat2.color = mat2.color.clone().lerp(c, amount); if (mat2.emissive) { mat2.emissive = c.clone().multiplyScalar(0.15); } m.material = mat2; });
+  return model;
 }

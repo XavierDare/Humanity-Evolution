@@ -12,6 +12,7 @@ import {
   emit, killUnit, unitLabel,
 } from './units';
 import { BUILDING_MAP } from '../data/buildings';
+import { aiBombard } from './spacewar';
 import { unitVisible } from './fog';
 import { cargoTotal } from './logistics';
 
@@ -108,6 +109,7 @@ function spaceAI(s: GameState, u: Unit) {
     if (foes.length) { battle(s, u, foes.filter(f => f.owner === foes[0].owner)); return; }
     const st = s.settlements.find(x => x.orbital && x.body === l.body && isHostile(s, u.owner, x.owner));
     if (st) { assaultSettlement(s, u, st); return; }
+    if (aiBombard(s, u)) return;
   }
   const U = uni(s);
   const sys = U.bodies[l.body].system;

@@ -111,6 +111,7 @@ export function moveCost(s: GameState, u: Unit, body: string, c: number, r: numb
   const T = TERRAIN[tile.t];
   let cost: number;
   if (d.air) cost = 1;   // aircraft fly over everything
+  else if (u.type === 'u_ghultar') cost = T.water || !isFinite(T.cost) && tile.t !== 'mountains' ? Infinity : 1;   // tunnel under any ground
   else if (d.cat === 'water') cost = T.water ? 1 : Infinity;
   else if (d.amphib) cost = T.water ? 1 : T.cost;
   else if (T.water) cost = Infinity;
@@ -293,7 +294,8 @@ export function attackPower(s: GameState, u: Unit, enemyShield: number) {
   const kin = d.atk * (human ? m.ballisticMult : 1) * (1 - enemyShield * 0.6 * (1 - pierce));
   const nrgOn = !human || m.energyWeapons > 0;
   const nrg = nrgOn ? d.nrg * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield) : 0;
-  return (kin + nrg) * (d.robot && human ? m.robotMult : 1) * (human ? m.attackMult : 1) * (1 + 0.1 * rankOf(u));
+  const wings = d.id === 'carrier' && u.loc.k === 'orbit' ? 1.3 : 1;   // fighter wings strike first
+  return (kin + nrg) * (d.robot && human ? m.robotMult : 1) * (human ? m.attackMult : 1) * (1 + 0.1 * rankOf(u)) * wings;
 }
 
 export function defensePower(s: GameState, u: Unit) {
@@ -533,6 +535,7 @@ function settlementFalls(s: GameState, st: Settlement, by: Owner) {
 export function orderTransit(s: GameState, u: Unit, toBody: string): string | null {
   if (u.loc.k !== 'orbit') return 'Ship must be in orbit';
   if (UNIT_MAP[u.type].sat) return 'Satellites stay in orbit of the world they were launched from';
+  if (UNIT_MAP[u.type].mp <= 0) return 'This platform cannot move';
   const from = u.loc.body;
   const U = uni(s);
   if (U.bodies[from].system !== U.bodies[toBody].system) return 'Different system';
