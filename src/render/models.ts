@@ -16,11 +16,7 @@ import { CHAR_MARINE_R2 } from './assets/char_marine_r2';
 import { CHAR_HEAVY_LMG } from './assets/char_heavy_lmg';
 import { CHAR_RECON_C } from './assets/char_recon_c';
 import { CHAR_HAZMAT_F } from './assets/char_hazmat_f';
-import { VEHICLES } from './assets/vehicles';
-import { PROPS } from './assets/props';
-import { SKETCHFAB } from './assets/sketchfab';
-import { WORLD } from './assets/world';
-import { ALIENS } from './assets/aliens';
+import { ALIENS, PROPS, SKETCHFAB, VEHICLES, WORLD } from './assets/registry';   // loaded before the game starts (boot.ts)
 import { UNIT_MAP } from '../data/units';
 import { FACTION_MAP } from '../data/factions';
 
