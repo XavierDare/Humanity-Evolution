@@ -293,7 +293,7 @@ function generateSurface(seed: number, b: BodyDef): Surface {
   // Resource features scaled by body kind
   const count = Math.round(allLand.length / 14);
   const weights: [Feature, number][] =
-    b.kind === 'ruined' ? [['scrap', 4], ['ore', 3], ['rare', 1], ['fuel', 2], ['aquifer', 2], ['flora', 1], ['geo', 1]] :
+    b.kind === 'ruined' ? [['scrap', 4], ['ore', 3], ['rare', 2], ['fuel', 2], ['aquifer', 2], ['flora', 1], ['geo', 1]] :
     b.kind === 'gas' ? [] :
     b.kind === 'asteroid' ? [['ore', 5], ['rare', 3], ['exotic', 1]] :
     b.kind === 'ice' || b.kind === 'tundra' ? [['aquifer', 4], ['fuel', 2], ['ore', 2], ['rare', 1]] :

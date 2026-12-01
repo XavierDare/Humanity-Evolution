@@ -59,10 +59,10 @@ export interface BuildingDef {
 
 export const BUILDINGS: BuildingDef[] = [
   // --------------- centers
-  { id: 'bunker', name: 'Command Bunker', desc: 'Hardened mountain command complex. Geothermal power, deep storage.',
-    cost: {}, turns: 0, where: 'surface', workers: 0, energy: 10, housing: 16, storage: 500, docks: 2, research: 3, facility: 'hq', sight: 3, buildable: false, model: 'bunker' },
+  { id: 'bunker', name: 'Command Bunker', desc: 'Hardened mountain command complex. Geothermal power, deep storage; salvage teams bring in a little scrap.',
+    cost: {}, turns: 0, where: 'surface', workers: 0, energy: 10, housing: 16, storage: 500, docks: 2, research: 3, outputs: { scrap: 3 }, facility: 'hq', sight: 3, buildable: false, model: 'bunker' },   // a scrap trickle: the capital can never be left without the material that builds everything else
   { id: 'hub', name: 'Outpost Hub', desc: 'Prefab shelter, survival greenhouse, water still, landing pad.',
-    cost: {}, turns: 0, where: 'surface', workers: 0, energy: 4, housing: 6, storage: 250, docks: 2, outputs: { food: 5, water: 5 }, sight: 2, buildable: false, model: 'hub' },
+    cost: {}, turns: 0, where: 'surface', workers: 0, energy: 4, housing: 6, storage: 250, docks: 2, outputs: { food: 5, water: 5, scrap: 1 }, sight: 2, buildable: false, model: 'hub' },
   { id: 'station_core', name: 'Station Core', desc: 'Pressurized core module, reactor and command deck.',
     cost: {}, turns: 0, where: 'orbital', workers: 0, energy: 12, housing: 12, storage: 800, docks: 4, research: 4, facility: 'hq', buildable: false, model: 'stationcore' },
   { id: 'xeno_capital', name: 'Xeno Capital', desc: 'An alien capital city.',

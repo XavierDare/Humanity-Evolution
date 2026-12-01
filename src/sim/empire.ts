@@ -6,7 +6,7 @@ import { FACTIONS, FACTION_HOME, FACTION_MAP } from '../data/factions';
 import { TERRAIN } from '../world/terrain';
 import { getSurface, tileAt } from '../world/gen';
 import { hexDist, hexesInRange } from '../world/hex';
-import { diffOf, log, rand, uni, type GameState, type Unit } from './state';
+import { diffOf, hasTech, log, rand, uni, type GameState, type Unit } from './state';
 import { attackPower, killUnit, spawnUnit } from './units';
 import { newSettlement } from './economy';
 import { freeHexNear } from './ai';
@@ -30,7 +30,10 @@ export function empireTurn(s: GameState, fid: string) {
   const tick = (every: number) => (s.turn + idx(fid) * 3) % every === 0;
   if (tick(5)) growArmies(s, fid, sp);
   if (s.turn >= 40 && tick(40)) expand(s, fid);
-  if (f.starfaring && fs.status === 'war' && s.turn >= 30 && tick(18)) launchStrike(s, fid);
+  // war fleets only once humanity has a foothold in orbit (they have nothing to strike before), and the Vharr, whose
+  // raids already harry Sol, only send invasion fleets once humanity can fold space
+  const humanityInSpace = hasTech(s, 'p_orbital') && s.turn >= 80 && (fid !== 'vharr' || hasTech(s, 'p_ftl'));
+  if (f.starfaring && fs.status === 'war' && humanityInSpace && tick(30)) launchStrike(s, fid);
 }
 
 /** Garrisons and fleets grow with the years (and with difficulty); civilizations field their own unique units. */
