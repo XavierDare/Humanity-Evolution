@@ -16,7 +16,7 @@ import { falloutHexes, radProtection } from './fallout';
 export type SimEvent =
   | { k: 'phase'; owner: Owner }
   | { k: 'move'; unit: number; body: string; path: Hex[] }
-  | { k: 'battle'; body: string | null; c: number; r: number; orbit: string | null; attacker: number; defender: number | null; dmgA: number; dmgD: number; killed: number[]; attType?: string; defType?: string; defOwner?: string }
+  | { k: 'battle'; body: string | null; c: number; r: number; orbit: string | null; attacker: number; defender: number | null; dmgA: number; dmgD: number; killed: number[]; attType?: string; defType?: string; defOwner?: string; attEnergy?: boolean; defEnergy?: boolean }
   | { k: 'spawn'; unit: number }
   | { k: 'shot'; body: string; from: Hex; to: Hex; target: number; dmg: number; killed: boolean; heavy: boolean };
 export const EVENTS: SimEvent[] = [];
@@ -219,6 +219,10 @@ export function attackPower(s: GameState, u: Unit, enemyShield: number) {
   const human = u.owner === 'player';
   const m = getMods(s);
   const pierce = human ? Math.min(0.9, m.shieldPierce) : 0;
+  if (u.refit === 'energy') {
+    // M13 Gauss rifles: the squad's whole firepower is now energy, strong against shields
+    return (d.atk + d.nrg) * 1.15 * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield);
+  }
   const kin = d.atk * (human ? m.ballisticMult : 1) * (1 - enemyShield * 0.6 * (1 - pierce));
   const nrgOn = !human || m.energyWeapons > 0;
   const nrg = nrgOn ? d.nrg * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield) : 0;
@@ -274,7 +278,7 @@ export function battle(s: GameState, att: Unit, defenders: Unit[]): { dmgA: numb
   if (UNIT_MAP[def.type].role === 'transport' && dmgD > 0) stealCargo(s, att, def, Math.min(1, dmgD / 10 + (def.hp <= 0 ? 1 : 0)));
   for (const u of [def, att]) if (u.hp <= 0) { killed.push(u.id); killUnit(s, u); }
   emit({ k: 'battle', body: where.k === 'surf' ? where.body : null, c: where.k === 'surf' ? where.c : 0, r: where.k === 'surf' ? where.r : 0,
-    orbit: where.k === 'orbit' ? where.body : null, attacker: att.id, defender: def.id, dmgA, dmgD, killed, attType: att.type, defType: def.type, defOwner: def.owner });
+    orbit: where.k === 'orbit' ? where.body : null, attacker: att.id, defender: def.id, dmgA, dmgD, killed, attType: att.type, defType: def.type, defOwner: def.owner, attEnergy: usesEnergy(att), defEnergy: usesEnergy(def) });
   const an = unitLabel(s, att), dn = unitLabel(s, def);
   if (att.owner === 'player' || def.owner === 'player') {
     const at = where.k === 'surf' ? { body: where.body, c: where.c, r: where.r } : undefined;
@@ -299,10 +303,35 @@ function stealCargo(s: GameState, thief: Unit, victim: Unit, frac: number) {
   if (total > 0 && victim.owner === 'player') log(s, `☠ Raiders stole ${total} cargo from ${unitLabel(s, victim)}.`, 'bad');
 }
 
+export const usesEnergy = (u: Unit) => u.refit === 'energy' || UNIT_MAP[u.type].nrg > UNIT_MAP[u.type].atk;
+
+export const REFIT_COST: Partial<Record<Res, number>> = { alloys: 15, components: 10, salvage: 5 };
+/** Re-arm a Marine Squad with M13 Gauss rifles (after Pulse Lasers), inside one of our settlements. */
+export function refitError(s: GameState, u: Unit): string | null {
+  if (u.type !== 'marines') return 'Only Marine Squads can be refit';
+  if (u.refit === 'energy') return 'Already carrying Gauss rifles';
+  if (!hasTech(s, 'w_laser')) return 'Requires Pulse Lasers';
+  if (u.loc.k !== 'surf') return 'Must be on a planet surface';
+  const l = u.loc;
+  const st = s.settlements.find(x => x.owner === 'player' && !x.orbital && x.body === l.body && x.c === l.c && x.r === l.r);
+  if (!st) return 'Move the squad into one of our settlements to refit';
+  for (const [r, v] of Object.entries(REFIT_COST) as [Res, number][]) if ((st.stock[r] ?? 0) < v) return `${st.name} lacks the materials`;
+  return null;
+}
+export function refitUnit(s: GameState, u: Unit): string | null {
+  const err = refitError(s, u); if (err) return err;
+  const l = u.loc as Extract<Unit['loc'], { k: 'surf' }>;
+  const st = s.settlements.find(x => x.owner === 'player' && !x.orbital && x.body === l.body && x.c === l.c && x.r === l.r)!;
+  for (const [r, v] of Object.entries(REFIT_COST) as [Res, number][]) st.stock[r] = (st.stock[r] ?? 0) - v;
+  u.refit = 'energy'; u.mp = 0;
+  log(s, `${st.name}: a Marine Squad is now armed with M13 Gauss rifles (energy weapons).`, 'good', { body: l.body, c: l.c, r: l.r });
+  return null;
+}
+
 export function unitLabel(s: GameState, u: Unit) {
   const d = UNIT_MAP[u.type];
   const who = u.owner === 'player' ? '' : u.owner === 'raiders' ? 'Raider ' : u.owner === 'wild' ? '' : (s.factions[u.owner] ? u.owner[0].toUpperCase() + u.owner.slice(1) + ' ' : '');
-  return `${who}${d.name}${u.count > 1 ? ` ×${u.count}` : ''}`;
+  return `${who}${d.name}${u.refit === 'energy' ? ' (Gauss)' : ''}${u.count > 1 ? ` ×${u.count}` : ''}`;
 }
 
 /** Player/AI attack on a surface hex: units first, then the settlement itself. */

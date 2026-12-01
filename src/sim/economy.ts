@@ -344,6 +344,13 @@ function tickQueue(s: GameState, st: Settlement) {
 
 export function deployUnit(s: GameState, st: Settlement, unitId: string) {
   const def = UNIT_MAP[unitId];
+  if (unitId === 'marines' && st.owner === 'player' && hasTech(s, 'w_laser')) {   // new squads come with Gauss rifles
+    const u = deployUnitRaw(s, st, unitId); u.refit = 'energy'; return u;
+  }
+  return deployUnitRaw(s, st, unitId);
+}
+function deployUnitRaw(s: GameState, st: Settlement, unitId: string) {
+  const def = UNIT_MAP[unitId];
   if (def.cat === 'space' || def.cat === 'ftl') {
     return spawnUnit(s, unitId, st.owner, { k: 'orbit', body: st.body }, { mp: 0 });
   }

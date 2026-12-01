@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { newGame, endTurn, hqOf } from '../src/sim/turn';
 import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
-import { foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
+import { refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
 import { placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
 import { deleteRoute } from '../src/sim/logistics';
 import { isExplored } from '../src/sim/fog';
@@ -150,6 +150,22 @@ ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stat
   assert.ok(f.log.some(l => l.text.includes('Radioactive fallout')), 'fallout reported');
   void food0;
   ok(`fallout: marines down to ${grunt.hp}/10, hazmat squad untouched`);
+}
+
+// 2h. Marine Squads refit with Gauss rifles after Pulse Lasers: firepower turns to energy
+{
+  const g = newGame(41);
+  const hq2 = hqOf(g);
+  const mar = g.units.find(u => u.type === 'marines')!;
+  mar.loc = { k: 'surf', body: hq2.body, c: hq2.c, r: hq2.r };
+  assert.ok(refitError(g, mar), 'refit needs Pulse Lasers first');
+  g.research.done.push('w_laser');
+  Object.assign(hq2.stock, { alloys: 100, components: 50, salvage: 50 });
+  const kin = attackPower(g, mar, 0.6);
+  assert.equal(refitUnit(g, mar), null);
+  assert.equal(mar.refit, 'energy');
+  assert.ok(attackPower(g, mar, 0.6) > kin, 'Gauss squad hits shielded targets harder');
+  ok(`Gauss refit: attack vs shields ${kin.toFixed(1)} -> ${attackPower(g, mar, 0.6).toFixed(1)}`);
 }
 
 // 3. combat: marines attack an adjacent raider

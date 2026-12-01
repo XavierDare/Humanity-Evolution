@@ -32,6 +32,7 @@ export interface Unit {
   dest?: Hex;          // multi-turn surface move order
   waypoints?: Hex[];   // queued move orders after dest
   auto?: 'explore';    // automated behaviour
+  refit?: 'energy';    // re-armed with energy weapons (Marine Squads after Pulse Lasers)
   surveyed?: string;   // body surveyed last turn
   fortified?: boolean; // player sentry: don't ask for orders
   name?: string;

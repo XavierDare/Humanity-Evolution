@@ -8,7 +8,7 @@ import { getSurface, tileAt } from './world/gen';
 import { TERRAIN, FEATURE_INFO } from './world/terrain';
 import { type LogEntry, isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
 import { newGame, endTurn, startResearch, researchable, hqOf, OWNER_NAME, OBJECTIVES } from './sim/turn';
-import { attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
+import { refitUnit, attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
 import { findPath } from './world/hex';
 import { poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
@@ -427,6 +427,7 @@ document.addEventListener('click', e => {
     case 'skip': { const u = un(); u.mp = 0; clearOrders(u); nextUnit(); return; }
     case 'cancelmove': clearOrders(un()); break;
     case 'explore': toggleExplore(un()); break;
+    case 'refit': res(refitUnit(s, un()), 'Squad refit with M13 Gauss rifles.'); break;
     case 'improve': res(startImprovement(s, un(), arg), `${BUILDING_MAP[arg].name}: the crew starts work.`); break;
     case 'findconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { screen = null; gotoUnit(r.convoy); } break; }
     case 'disband': { const u = un(); askConfirm(`Disband ${UNIT_MAP[u.type].name}?`, 'Disband', () => { killUnit(s, u); sel = null; }); return; }

@@ -6,6 +6,7 @@ import { UnrealBloomPass } from 'three/examples/jsm/postprocessing/UnrealBloomPa
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { KEY_LIGHT, SKY_BOUNCE, GROUND_BOUNCE } from './palette';
+import { GROUND } from './assets/ground';
 import { audio, type SfxName } from '../audio/audio';
 import { UNIT_MAP } from '../data/units';
 import { BUILDING_MAP, bkind } from '../data/buildings';
@@ -17,7 +18,7 @@ import { mulberry, hashStr } from '../world/rng';
 import { uni, type GameState, type Unit } from '../sim/state';
 import { EVENTS, type SimEvent } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { buildingModel, mat, unitModel } from './models';
+import { buildingModel, deadTree, mat, unitModel } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
 import { findPath, neighbors } from '../world/hex';
@@ -57,14 +58,37 @@ const TERRAIN_KIND: Partial<Record<string, number>> = {
  * Hex tiles with procedural surface detail computed in world space, so no textures are shipped: wind-rippled dunes,
  * sun-cracked flats, ash streaks, city-block rubble, rock strata, scrub, glassed craters with glowing veins...
  */
+let groundTex: Record<string, THREE.Texture> | null = null;
+function groundTextures() {
+  if (groundTex) return groundTex;
+  const loader = new THREE.TextureLoader();
+  groundTex = {};
+  for (const [k, g] of Object.entries(GROUND)) {
+    const t = loader.load(g.url);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    groundTex[k] = t;
+  }
+  return groundTex;
+}
 function terrainMaterial() {
   const m = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.92, metalness: 0.04 });
+  const T = groundTextures();
+  const avg = (k: string) => new THREE.Vector3(...GROUND[k].avg.map(v => Math.pow(v, 2.2)));   // texture average in linear space
   m.onBeforeCompile = sh => {
+    for (const [k, i] of [['cracked', 0], ['rocky', 1], ['gravel', 2], ['rubble', 3], ['mossy', 4]] as [string, number][]) {
+      sh.uniforms[`tGround${i}`] = { value: T[k] }; sh.uniforms[`gAvg${i}`] = { value: avg(k) };
+    }
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aKind; varying float vKind; varying vec3 vTW;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvKind = aKind; vTW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
       varying float vKind; varying vec3 vTW;
-      float tdM = 1.0; float tdR = -1.0; vec3 tdE = vec3(0.0);
+      uniform sampler2D tGround0, tGround1, tGround2, tGround3, tGround4;
+      uniform vec3 gAvg0, gAvg1, gAvg2, gAvg3, gAvg4;
+      float tdM = 1.0; float tdR = -1.0; vec3 tdE = vec3(0.0); vec3 tdTex = vec3(1.0);
+      // the owner's ground textures: detail relative to the texture's average, so each hex keeps its terrain colour
+      vec3 groundDetail(sampler2D t, vec3 avg, vec2 uv, float strength) {
+        vec3 c = texture2D(t, uv).rgb; return mix(vec3(1.0), c / max(avg, vec3(0.01)), strength);
+      }
       float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
       float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
         return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
@@ -75,6 +99,12 @@ function terrainMaterial() {
         return vec3(d1, d2, id); }
       void terrainDetail() {
         int k = int(vKind + 0.5); vec2 p = vTW.xz;
+        vec2 uv = p * 0.3 + vec2(fbm(p * 0.2), fbm(p * 0.2 + 7.0)) * 0.15;   // slight warp hides the repeat
+        if (k == 1 || k == 2) tdTex = groundDetail(tGround0, gAvg0, uv, 0.85);
+        else if (k == 5) tdTex = groundDetail(tGround1, gAvg1, uv, 0.75);
+        else if (k == 3) tdTex = groundDetail(tGround2, gAvg2, uv, 0.8);
+        else if (k == 4) tdTex = groundDetail(tGround3, gAvg3, uv * 0.8, 0.75);
+        else if (k == 6) tdTex = groundDetail(tGround4, gAvg4, uv, 0.7);
         if (k == 1) {            // dunes: long wind ripples over big soft swells, fine grain
           float rip = sin(dot(p, vec2(0.8, 0.6)) * 13.0 + fbm(p * 1.3) * 7.0);
           tdM = 0.86 + 0.1 * rip + 0.18 * (fbm(p * 0.45) - 0.5) + (vn(p * 55.0) - 0.5) * 0.08;
@@ -103,7 +133,7 @@ function terrainMaterial() {
           vec3 v = vor(p * 1.5); float seam = 1.0 - smoothstep(0.0, 0.09, v.y - v.x); tdM = 0.45 + 0.2 * fbm(p * 3.0); tdE = vec3(1.0, 0.35, 0.05) * seam * 1.5;
         }
       }`)
-      .replace('#include <color_fragment>', '#include <color_fragment>\nterrainDetail(); diffuseColor.rgb *= tdM;')
+      .replace('#include <color_fragment>', '#include <color_fragment>\nterrainDetail(); diffuseColor.rgb *= mix(1.0, tdM, 0.55) * tdTex;')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (tdR >= 0.0) roughnessFactor = tdR;')
       .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += tdE;');
   };
@@ -597,6 +627,7 @@ export class Engine {
       if (!exp) continue;
       const y = top;
       if (t.t === 'forest' || t.t === 'jungle') for (let k = 0; k < 4; k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
+      else if ((t.t === 'ash' || t.t === 'plains' || t.t === 'tundra') && r() < 0.3) for (let k = 0; k < 1 + Math.floor(r() * 2); k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));   // lone dead trees
       if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.3, y, p.z + (r() - 0.5) * 0.3), 0.55 + r() * 0.3]);
       if (t.t === 'hills') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z), 0.25]);
       if (t.t === 'ruins') for (let k = 0; k < 3; k++) ruins.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
@@ -618,8 +649,18 @@ export class Engine {
       list.forEach((p, i) => { mm.compose(p, new THREE.Quaternion(), scale(i)); x.setMatrixAt(i, mm); });
       x.castShadow = true; this.decorations.add(x);
     };
-    const tg = new THREE.ConeGeometry(0.16, 0.5, 6); tg.translate(0, 0.25, 0);
-    inst(tg, mat(U.bodies[bodyId].kind === 'jungle' || U.bodies[bodyId].kind === 'ocean' ? '#2f8a6a' : '#2f5a32'), trees, () => new THREE.Vector3(1, 0.8 + Math.random() * 0.6, 1));
+    // the owner's dead-tree pack: three variants, randomly turned and sized
+    const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, color: new THREE.Color(1.3, 1.25, 1.2) });
+    for (let v = 0; v < 3; v++) {
+      const list = trees.filter((_, i) => i % 3 === v);
+      if (!list.length) continue;
+      for (const geo of deadTree(v)) {
+        const x = new THREE.InstancedMesh(geo, treeMat, list.length);
+        const mm = new THREE.Matrix4(), q = new THREE.Quaternion();
+        list.forEach((p, i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (p.x * 7.3 + p.z * 3.1) % 6.28); const sc = 0.75 + ((p.x * 13 + p.z * 7) % 1 + 1) % 1 * 0.6; mm.compose(p, q, new THREE.Vector3(sc, sc, sc)); x.setMatrixAt(i, mm); });
+        x.castShadow = true; this.decorations.add(x);
+      }
+    }
     const pg = new THREE.ConeGeometry(0.75, 1, 5); pg.translate(0, 0.5, 0);
     inst(pg, mat(U.bodies[bodyId].kind === 'ice' ? '#e8f0f4' : '#8c8a88'), peaks.map(p => p[0]), i => new THREE.Vector3(peaks[i][1], peaks[i][1] * 0.9, peaks[i][1]));
     const rg = new THREE.BoxGeometry(0.22, 0.4, 0.22); rg.translate(0, 0.2, 0);
@@ -836,12 +877,12 @@ export class Engine {
       if (!pos) continue;
       seen.add(u.id);
       const d = UNIT_MAP[u.type];
-      const key = `${u.type}|${u.owner}|${u.count}|${this.view.kind}`;
+      const key = `${u.type}|${u.owner}|${u.count}|${this.view.kind}|${u.refit ?? ''}`;
       let uv = this.unitVis.get(u.id);
       if (uv && uv.key !== key) { this.unitLayer.remove(uv.obj); uv = undefined; this.unitVis.delete(u.id); }
       if (!uv) {
         const obj = new THREE.Group();
-        const model = unitModel(d.model, OWNER_COLOR(u.owner));
+        const model = unitModel(d.model + (u.refit === 'energy' ? '_e' : ''), OWNER_COLOR(u.owner));
         const copies = Math.min(3, u.count);
         const models: THREE.Object3D[] = [];
         for (let i = 0; i < copies; i++) {
@@ -1024,7 +1065,7 @@ export class Engine {
       const atk = this.s.units.find(u => u.id === e.attacker);
       const ad = e.attType ? UNIT_MAP[e.attType] : atk ? UNIT_MAP[atk.type] : null;
       const melee = !!ad && ad.model === 'beast' || ad?.model === 'leviathan';
-      const energy = !!ad && ad.nrg > ad.atk;
+      const energy = e.attEnergy ?? (!!ad && ad.nrg > ad.atk);
       const dir = D.clone().sub(A).setY(0);
       if (auv) { auv.lunge = { dir: dir.clone().normalize(), t: 0, dist: melee ? Math.min(0.75, dir.length() * 0.6) : 0.18 }; auv.yaw = Math.atan2(-dir.z, dir.x); }
       const duv = e.defender != null ? this.unitVis.get(e.defender) : undefined;
@@ -1054,7 +1095,7 @@ export class Engine {
         const shoots = e.defender == null || (!!dd && dd.atk + dd.nrg > 0);
         const attackerDies = e.killed.includes(e.attacker);
         setTimeout(() => {
-          if (shoots) this.returnFire(D, A, e.defender, dd ? dd.nrg > dd.atk : false, e.defOwner === 'wild' && e.defType !== 'drone', attackerDies);
+          if (shoots) this.returnFire(D, A, e.defender, e.defEnergy ?? (dd ? dd.nrg > dd.atk : false), e.defOwner === 'wild' && e.defType !== 'drone', attackerDies);
           if (auv) setTimeout(() => { auv.shake = 0.3; this.damageLabel(A, attackerDies ? 'DESTROYED' : `-${e.dmgA}`, attackerDies ? 'kill' : 'back'); }, shoots ? 260 : 0);
         }, melee ? 380 : 480);
       }

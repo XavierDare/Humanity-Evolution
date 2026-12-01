@@ -6,6 +6,13 @@ import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeom
 import { PAL } from './palette';
 import { TRUCK } from './assets/truck';
 import { SOLDIER } from './assets/soldier';
+import { CHAR_MARINE_E } from './assets/char_marine_e';
+import { CHAR_SNIPER } from './assets/char_sniper';
+import { CHAR_RECON } from './assets/char_recon';
+import { CHAR_HAZMAT } from './assets/char_hazmat';
+import { CHAR_ROBOT } from './assets/char_robot';
+import { VEHICLES } from './assets/vehicles';
+import { PROPS } from './assets/props';
 
 // ------------------------------------------------------------ materials
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -193,18 +200,21 @@ function supplyTruck(team: string) {
 }
 
 // ------------------------------------------------------------ imported soldier with bullpup rifle (see tools/bake_soldier.py)
-let soldierGeo: { tag: number; geo: THREE.BufferGeometry }[] | null = null;
-const soldierMats = new Map<string, THREE.Material[]>();
-function soldierGeometries() {
-  if (soldierGeo) return soldierGeo;
-  const b64 = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
-  const pos = new Int16Array(b64(SOLDIER.positions).buffer), col = b64(SOLDIER.colors), idx = new Uint16Array(b64(SOLDIER.indices).buffer);
-  const si = b64(SOLDIER.skinIndex), sw = b64(SOLDIER.skinWeight);
-  // vertex colours were sampled from sRGB textures: convert to linear for lighting
-  const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
-  soldierGeo = SOLDIER.parts.map(p => {
+type CharAsset = typeof SOLDIER;
+const CHARS: Record<string, CharAsset> = { soldier: SOLDIER, marine_e: CHAR_MARINE_E, sniper: CHAR_SNIPER, recon: CHAR_RECON, hazmat: CHAR_HAZMAT, robot: CHAR_ROBOT };
+const charGeo = new Map<string, { tag: number; geo: THREE.BufferGeometry }[]>();
+const charMats = new Map<string, THREE.Material[]>();
+const b64 = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
+// vertex colours were sampled from sRGB textures: convert to linear for lighting
+const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
+function charGeometries(key: string) {
+  const hit = charGeo.get(key); if (hit) return hit;
+  const A = CHARS[key];
+  const pos = new Int16Array(b64(A.positions).buffer), col = b64(A.colors), idx = new Uint16Array(b64(A.indices).buffer);
+  const si = b64(A.skinIndex), sw = b64(A.skinWeight);
+  const out = A.parts.map(p => {
     const f = new Float32Array(p.vn * 3), c = new Float32Array(p.vn * 3), ki = new Uint16Array(p.vn * 4), kw = new Float32Array(p.vn * 4);
-    for (let i = 0; i < p.vn * 3; i++) { f[i] = pos[p.v0 * 3 + i] * SOLDIER.scale; c[i] = lin(col[p.v0 * 3 + i]); }
+    for (let i = 0; i < p.vn * 3; i++) { f[i] = pos[p.v0 * 3 + i] * A.scale; c[i] = lin(col[p.v0 * 3 + i]); }
     for (let i = 0; i < p.vn * 4; i++) { ki[i] = si[p.v0 * 4 + i]; kw[i] = sw[p.v0 * 4 + i] / 255; }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(f, 3));
@@ -215,32 +225,35 @@ function soldierGeometries() {
     g.computeVertexNormals();
     return { tag: p.tag, geo: g };
   });
-  return soldierGeo;
+  charGeo.set(key, out);
+  return out;
 }
-/** One soldier: skinned meshes on his own 15-bone skeleton, so the engine can swing his legs and arms. */
-function trooper(team: string, x: number, z: number, yaw: number, phase: number, suit?: string) {
-  let mats = soldierMats.get(team + (suit ?? ''));
+/** One figure: skinned meshes on his own 15-bone skeleton, so the engine can swing his legs and arms. */
+function trooper(team: string, x: number, z: number, yaw: number, phase: number, suit?: string, key = 'soldier') {
+  const mk = key + team + (suit ?? '');
+  let mats = charMats.get(mk);
   if (!mats) {
     const tint = suit ? new THREE.Color(suit).multiplyScalar(1.9) : new THREE.Color(1.35, 1.35, 1.35);
     const base = { vertexColors: true, flatShading: true, roughness: 0.8, metalness: 0.05, color: tint };
     mats = [new THREE.MeshStandardMaterial(base),
-      new THREE.MeshStandardMaterial({ ...base, color: new THREE.Color('#ffffff').lerp(new THREE.Color(team), 0.55).multiplyScalar(1.35) }),   // tops in the owner's colour
-      new THREE.MeshStandardMaterial({ ...base, roughness: 0.5, metalness: 0.4 })];
-    soldierMats.set(team + (suit ?? ''), mats);
+      new THREE.MeshStandardMaterial({ ...base, color: new THREE.Color('#ffffff').lerp(new THREE.Color(team), 0.55).multiplyScalar(1.35) }),   // owner colour
+      new THREE.MeshStandardMaterial({ ...base, color: new THREE.Color(1.5, 1.5, 1.5), roughness: 0.5, metalness: 0.4 })];
+    charMats.set(mk, mats);
   }
+  const A = CHARS[key];
   const g = new THREE.Group();
-  const bones = SOLDIER.bones.map(b => { const bone = new THREE.Bone(); bone.name = b.name; return bone; });
-  SOLDIER.bones.forEach((b, i) => {
-    const pp = b.parent >= 0 ? SOLDIER.bones[b.parent].pos : [0, 0, 0];
+  const bones = A.bones.map(b => { const bone = new THREE.Bone(); bone.name = b.name; return bone; });
+  A.bones.forEach((b, i) => {
+    const pp = b.parent >= 0 ? A.bones[b.parent].pos : [0, 0, 0];
     bones[i].position.set(b.pos[0] - pp[0], b.pos[1] - pp[1], b.pos[2] - pp[2]);
     if (b.parent >= 0) bones[b.parent].add(bones[i]);
   });
   g.add(bones[0]);
   g.updateMatrixWorld(true);
   const skeleton = new THREE.Skeleton(bones);
-  for (const p of soldierGeometries()) {
+  for (const p of charGeometries(key)) {
     const m = new THREE.SkinnedMesh(p.geo, mats[p.tag]);
-    // no self-shadowing: at this size the shadow map texels are bigger than the soldier and would black him out
+    // no self-shadowing: at this size the shadow map texels are bigger than the figure and would black it out
     m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false;
     g.add(m); m.bind(skeleton);
   }
@@ -249,47 +262,89 @@ function trooper(team: string, x: number, z: number, yaw: number, phase: number,
   g.userData.bones = Object.fromEntries(bones.map(b => [b.name, b]));
   return g;
 }
-/** Smaller teams of the same soldiers. */
-function fireTeam(team: string, slots: [number, number][], suit?: string, extra?: (g: THREE.Group) => void) {
-  const g = G(...slots.map(([x, z], i) => trooper(team, x, z, (i % 2 ? 0.12 : -0.1) * (i ? 1 : 0.3), i * 1.37, suit)));
+/** A team of figures in formation. */
+function fireTeam(team: string, slots: [number, number][], key = 'soldier', extra?: (g: THREE.Group) => void, suit?: string) {
+  const g = G(...slots.map(([x, z], i) => trooper(team, x, z, (i % 2 ? 0.12 : -0.1) * (i ? 1 : 0.3), i * 1.37, suit, key)));
   extra?.(g);
   return g;
 }
-/** A squad of five in a loose wedge, point man ahead. */
-function marineSquad(team: string) {
-  const slots: [number, number][] = [[0.2, 0], [0.04, 0.19], [0.04, -0.19], [-0.15, 0.09], [-0.15, -0.11]];
-  return G(...slots.map(([x, z], i) => trooper(team, x, z, (i % 2 ? 0.12 : -0.1) * (i ? 1 : 0.3), i * 1.37)));
+const WEDGE5: [number, number][] = [[0.2, 0], [0.04, 0.19], [0.04, -0.19], [-0.15, 0.09], [-0.15, -0.11]];
+
+// ------------------------------------------------------------ imported static models (vehicles, props: tools/bake_static.py)
+type StaticAsset = { scale: number; parts: { tag: number; v0: number; vn: number }[]; positions: string; colors: string };
+const staticGeo = new Map<string, THREE.BufferGeometry[]>();
+function staticGeometries(lib: Record<string, StaticAsset>, key: string) {
+  const ck = key; const hit = staticGeo.get(ck); if (hit) return hit;
+  const A = lib[key];
+  const pos = new Int16Array(b64(A.positions).buffer), col = b64(A.colors);
+  const out = A.parts.map(p => {
+    const f = new Float32Array(p.vn * 3), c = new Float32Array(p.vn * 3);
+    for (let i = 0; i < p.vn * 3; i++) { f[i] = pos[p.v0 * 3 + i] * A.scale; c[i] = lin(col[p.v0 * 3 + i]); }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.BufferAttribute(f, 3));
+    g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    g.computeVertexNormals();
+    g.userData.tag = p.tag;
+    return g;
+  });
+  staticGeo.set(ck, out);
+  return out;
 }
+const staticMat = new Map<string, THREE.Material>();
+function staticModel(lib: Record<string, StaticAsset>, key: string, bright = 1.35) {
+  const mk = String(bright);
+  let m = staticMat.get(mk);
+  if (!m) { m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75, metalness: 0.2, color: new THREE.Color(bright, bright, bright) }); staticMat.set(mk, m); }
+  const g = new THREE.Group();
+  for (const geo of staticGeometries(lib, key)) { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh); }
+  return g;
+}
+/** Owner marking on an imported vehicle: a plate on the roof and a small beacon. */
+function ownerMark(g: THREE.Group, team: string, w = 0.16) {
+  const box = new THREE.Box3().setFromObject(g);
+  const top = box.max.y, cx = (box.min.x + box.max.x) / 2 - 0.03;
+  g.add(P(rbox(0.2), M.team(team), [cx, top + 0.004, 0], [w, 0.008, w * 0.6]));
+  return g;
+}
+const vehicle = (key: string, team: string) => ownerMark(staticModel(VEHICLES, key), team);
+export const deadTree = (i: number) => staticGeometries(PROPS, `tree${i % 3}`);
 
 // ------------------------------------------------------------ units
+/** Units built from the owner's imported models. */
+function importedUnit(key: string, c: string): THREE.Group | null {
+  switch (key) {
+    case 'recon': return fireTeam(c, [[0.08, 0.08], [-0.08, -0.08]], 'recon');
+    case 'hazmat': return fireTeam(c, [[0.16, 0], [0.02, 0.17], [0.02, -0.17], [-0.14, 0]], 'hazmat');
+    case 'robots': return fireTeam(c, [[0.14, 0.06], [-0.08, 0.15], [-0.06, -0.14]], 'robot');
+    case 'heavyteam': return fireTeam(c, [[0.04, 0.16], [0.02, -0.17], [-0.14, 0.02]], 'soldier', g => {
+      const mg = staticModel(VEHICLES, 'mgturret'); mg.scale.setScalar(0.55); mg.position.set(0.2, 0, 0); g.add(mg);   // tripod machine gun
+    });
+    case 'technical': return staticModel(VEHICLES, 'technical');   // raiders carry no owner marking
+    case 'rover': case 'guntruck': case 'settler': case 'tank': case 'hover': case 'apc': case 'howitzer': return vehicle(key, c);
+    case 'mech': { const g = vehicle('mech', c); g.userData.trooper = { phase: 0 }; return g; }
+    case 'quadbots': {
+      // a flight of three drones hovering at different heights
+      const g = G();
+      [[0.14, 0.32, 0], [-0.08, 0.4, 0.15], [-0.08, 0.36, -0.15]].forEach(([x, y, z], i) => {
+        const d = staticModel(VEHICLES, 'drone', 1.5); d.position.set(x, y, z);
+        d.add(at(beacon(c, 0.012, 1.6, i * 0.3), 0, 0.03, 0));
+        g.add(bob(d, 0.03, 1.3 + i * 0.3));
+      });
+      return g;
+    }
+  }
+  return null;
+}
+
 export function unitModel(key: string, color: string): THREE.Group {
   const c = color;
+  const imported = importedUnit(key, c);
+  if (imported) return imported;
   switch (key) {
     // ---------- infantry
-    case 'infantry': return marineSquad(c);
-    case 'sniper': return fireTeam(c, [[0.1, 0.1], [-0.06, -0.12]], undefined, g => g.add(P(rbox(0.3), M.oliveDark(), [0.02, 0.01, 0], [0.22, 0.012, 0.16])));   // ghillie mat
-    case 'heavyteam': return fireTeam(c, [[0.14, 0.12], [0.1, -0.14], [-0.12, 0]], undefined, g => {
-      // tripod machine gun and a launcher crate
-      g.add(at(G(P(cyl(6), M.gun(), [0, 0.06, 0], [0.02, 0.12, 0.02]), ...[0, 1, 2].map(i => P(cyl(4), M.gun(), [Math.cos(i * 2.1) * 0.04, 0.03, Math.sin(i * 2.1) * 0.04], [0.012, 0.08, 0.012], { r: [Math.sin(i * 2.1) * 0.5, 0, -Math.cos(i * 2.1) * 0.5] })),
-        P(rbox(0.2), M.gun(), [0.05, 0.13, 0], [0.16, 0.03, 0.03]), P(rbox(0.2), M.olive(), [-0.01, 0.13, 0.03], [0.05, 0.04, 0.03])), 0.3, 0, 0));
-      g.add(P(rbox(0.15), M.olive(), [-0.02, 0.03, 0.2], [0.12, 0.05, 0.06]));
-    });
-    case 'hazmat': return fireTeam(c, [[0.16, 0], [0.02, 0.17], [0.02, -0.17], [-0.14, 0]], '#e0b830');
-    case 'robots': {
-      const bot = (x: number, z: number, ph: number) => {
-        const metal = mat('#8a9098', { metal: 0.7, rough: 0.35 }), joint = M.gun();
-        const g = G(P(taper(0.75, 1), metal, [0, 0.27, 0], [0.11, 0.13, 0.13]), P(rbox(0.2), M.team(c), [0.056, 0.28, 0], [0.01, 0.06, 0.09]),
-          P(rbox(0.3), metal, [0.01, 0.38, 0], [0.07, 0.06, 0.07]), pulse(P(rbox(0.2), mat('#ff4a3a', { emissive: '#ff4a3a', glow: 3 }), [0.047, 0.385, 0], [0.008, 0.015, 0.05]), 2),
-          P(rbox(0.2), joint, [0, 0.19, 0], [0.08, 0.04, 0.1]),
-          ...[-1, 1].map(sd => P(capsule(), joint, [0, 0.1, sd * 0.035], [0.05, 0.19, 0.05])),
-          ...[-1, 1].map(sd => P(capsule(), metal, [0.03, 0.25, sd * 0.085], [0.04, 0.14, 0.04], { r: [0, 0, -0.9] })),
-          P(rbox(0.2), M.gun(), [0.11, 0.24, 0.07], [0.14, 0.025, 0.025]), at(antenna(0.08, true), -0.02, 0.4, 0));
-        g.position.set(x, 0, z); g.userData.trooper = { phase: ph };
-        return g;
-      };
-      return G(bot(0.14, 0.06, 0), bot(-0.08, 0.15, 1.3), bot(-0.06, -0.14, 2.6));
-    }
-    case 'recon': { const g = G(soldier(c, 0.08, 0.06, { pack: true }), soldier(c, -0.09, -0.07, { rifle: false })); g.add(at(antenna(0.22, true), -0.13, 0.25, -0.07)); return g; }
+    case 'infantry': return fireTeam(c, WEDGE5);
+    case 'infantry_e': return fireTeam(c, WEDGE5, 'marine_e');
+    case 'sniper': return fireTeam(c, [[0.1, 0.1], [-0.06, -0.12]], 'sniper');
     case 'exo': {
       const trooper = (x: number, z: number) => {
         const s = soldier(c, x, z, { bulk: 1.45 });
@@ -321,72 +376,7 @@ export function unitModel(key: string, color: string): THREE.Group {
     }
 
     // ---------- land vehicles
-    case 'rover': {
-      const g = G(
-        P(taper(0.7, 0.8), M.hull(), [0, 0.13, 0], [0.38, 0.09, 0.24]),
-        P(rbox(0.3), M.glassLit(), [0.11, 0.19, 0], [0.12, 0.05, 0.17]),
-        P(rbox(0.3), M.team(c), [-0.06, 0.18, 0], [0.16, 0.02, 0.2]),
-      );
-      for (const s of [-1, 1]) g.add(P(rbox(0.3), M.gun(), [-0.02, 0.24, s * 0.1], [0.3, 0.015, 0.015]), P(rbox(0.3), M.gun(), [0.08, 0.2, s * 0.1], [0.015, 0.08, 0.015]), P(rbox(0.3), M.gun(), [-0.12, 0.2, s * 0.1], [0.015, 0.08, 0.015])); // roll cage
-      g.add(at(dish(0.07), -0.12, 0.24, 0));
-      g.add(at(beacon(PAL.teal, 0.022, 2), 0.14, 0.17, 0.09));
-      wheels(g, 0.3, 0.27, 3, 0.055, 0.06);
-      return g;
-    }
     case 'hauler': return supplyTruck(c);
-    case 'guntruck': {
-      const g = truckBase(c, PAL.oliveLight);
-      const tur = G(P(cyl(8), M.gun(), [0, 0, 0], [0.11, 0.06, 0.11]), P(rbox(0.2), M.gun(), [0.12, 0.03, 0], [0.22, 0.03, 0.03]), P(rbox(0.2), M.steel(), [0.02, 0.06, 0], [0.06, 0.05, 0.08]));
-      g.add(at(tur, -0.1, 0.22, 0));
-      for (const s of [-1, 1]) g.add(P(rbox(0.2), M.gun(), [-0.08, 0.17, s * 0.12], [0.36, 0.06, 0.012]));       // side armour
-      return g;
-    }
-    case 'technical': {
-      const g = truckBase('#a0522d', PAL.rust);
-      g.add(at(G(P(cyl(8), M.rust(), [0, 0, 0], [0.1, 0.05, 0.1]), P(rbox(0.2), M.gun(), [0.13, 0.03, 0], [0.24, 0.03, 0.03])), -0.1, 0.21, 0));
-      for (let i = 0; i < 4; i++) g.add(P(cone(4), M.steel(), [0.28, 0.12 + (i % 2) * 0.05, -0.08 + i * 0.055], [0.025, 0.1, 0.025], { r: [0, 0, -H] }));  // spikes
-      g.add(P(rbox(0.2), M.rustDark(), [-0.16, 0.21, 0.07], [0.08, 0.08, 0.07], { r: [0, 0.4, 0.2] }));                                          // loot
-      return g;
-    }
-    case 'settler': {
-      const g = G(
-        P(taper(0.7, 0.85), M.hull(), [0.2, 0.15, 0], [0.15, 0.15, 0.2]), P(rbox(0.3), M.glassLit(), [0.27, 0.17, 0], [0.012, 0.05, 0.14]),
-        P(rbox(0.25), M.hull2(), [-0.08, 0.15, 0], [0.38, 0.14, 0.22]), P(dome(), M.glass(), [-0.08, 0.22, 0], [0.24, 0.12, 0.18]),
-        P(rbox(0.3), M.team(c), [-0.08, 0.1, 0], [0.39, 0.03, 0.225]),
-        at(G(P(rbox(0.1), mat('#1d3a6e', { metal: 0.8, rough: 0.3 }), [0, 0, 0], [0.16, 0.01, 0.1], { r: [0, 0, 0.35] })), -0.2, 0.3, 0),
-      );
-      wheels(g, 0.52, 0.24, 4, 0.055);
-      return g;
-    }
-    case 'tank': {
-      const g = G(P(taper(0.65, 0.7), M.olive(), [0, 0.13, 0], [0.5, 0.1, 0.27]), P(rbox(0.3), M.team(c), [-0.04, 0.185, 0], [0.32, 0.012, 0.2]));
-      treads(g, 0.5, 0.3, 0.09);
-      const tur = G(P(taper(0.6, 0.75), M.oliveLight(), [0, 0, 0], [0.24, 0.08, 0.18]),
-        P(cyl(8), M.gun(), [0.27, 0.01, 0], [0.035, 0.38, 0.035], { r: [0, 0, H] }),                         // railgun barrel
-        P(cyl(8), M.steel(), [0.18, 0.01, 0], [0.06, 0.03, 0.06], { r: [0, 0, H] }), P(cyl(8), M.steel(), [0.3, 0.01, 0], [0.055, 0.03, 0.055], { r: [0, 0, H] }), // coils
-        pulse(P(cyl(8), M.teamGlow(PAL.teal, 2), [0.45, 0.01, 0], [0.03, 0.02, 0.03], { r: [0, 0, H] }), 2),
-        P(cyl(6), M.gun(), [-0.06, 0.06, 0.05], [0.05, 0.04, 0.05]));
-      g.add(at(tur, -0.03, 0.23, 0));
-      g.add(at(antenna(0.18, false), -0.12, 0.27, -0.07));
-      return g;
-    }
-    case 'apc': {
-      const g = G(P(taper(0.8, 0.7), M.olive(), [0, 0.15, 0], [0.5, 0.13, 0.25]), P(rbox(0.2), M.team(c), [-0.02, 0.22, 0], [0.32, 0.012, 0.2]),
-        P(taper(0.5, 0.6), M.oliveLight(), [-0.05, 0.25, 0], [0.12, 0.06, 0.12]), P(cyl(8), M.gun(), [0.06, 0.26, 0], [0.025, 0.2, 0.025], { r: [0, 0, H] }),
-        P(rbox(0.3), M.glassLit(), [0.25, 0.19, 0.06], [0.01, 0.025, 0.05]), P(rbox(0.3), M.glassLit(), [0.25, 0.19, -0.06], [0.01, 0.025, 0.05]),
-        P(rbox(0.2), M.dark(), [-0.25, 0.15, 0], [0.01, 0.09, 0.12]), at(antenna(0.16, true), -0.18, 0.22, 0.09));
-      wheels(g, 0.42, 0.27, 4, 0.05, 0.05);
-      return g;
-    }
-    case 'howitzer': {
-      const g = G(P(taper(0.75, 0.8), M.olive(), [0, 0.12, 0], [0.48, 0.09, 0.27]), P(rbox(0.2), M.team(c), [0.08, 0.17, 0], [0.2, 0.01, 0.2]));
-      treads(g, 0.48, 0.3, 0.08);
-      const barrel = G(P(cyl(10), M.gun(), [0.21, 0, 0], [0.045, 0.42, 0.045], { r: [0, 0, H] }), P(cyl(10), M.steel(), [0.43, 0, 0], [0.065, 0.05, 0.065], { r: [0, 0, H] }),
-        P(cyl(10), M.steel(), [0.06, 0, 0], [0.07, 0.06, 0.07], { r: [0, 0, H] }));
-      barrel.position.set(0.1, 0.03, 0); barrel.rotation.z = 0.35;   // elevated gun
-      g.add(at(G(P(rbox(0.25), M.oliveLight(), [0, 0, 0], [0.24, 0.12, 0.2]), barrel, P(rbox(0.2), M.gun(), [-0.1, 0.07, 0.07], [0.05, 0.04, 0.05])), -0.04, 0.22, 0));
-      return g;
-    }
     case 'heli': {
       const body = mat('#4b5446', { metal: 0.3, rough: 0.6 });
       const g = G(P(capsule(), body, [0, 0.3, 0], [0.12, 0.38, 0.12], { r: [0, 0, H] }), P(taper(0.6, 0.5), body, [0.13, 0.3, 0], [0.1, 0.08, 0.09]),
@@ -401,39 +391,6 @@ export function unitModel(key: string, color: string): THREE.Group {
         at(beacon(PAL.red, 0.015, 1.2), -0.4, 0.41, 0));
       return bob(G(g), 0.02, 1.2);
     }
-    case 'quadbots': {
-      const bot = (x: number, z: number) => {
-        const shell = mat('#6b737d', { metal: 0.6, rough: 0.4 });
-        const g = G(P(taper(0.8, 0.8), shell, [0, 0.11, 0], [0.14, 0.05, 0.08]), P(rbox(0.2), M.team(c), [0, 0.14, 0], [0.08, 0.008, 0.05]),
-          pulse(P(sph(6, 4), mat('#3ef0c0', { emissive: '#3ef0c0', glow: 3 }), [0.075, 0.12, 0], 0.014), 2.5),
-          P(rbox(0.2), M.gun(), [0.04, 0.15, 0], [0.09, 0.015, 0.015]),
-          ...[[0.05, 0.04], [0.05, -0.04], [-0.05, 0.04], [-0.05, -0.04]].map(([lx, lz]) => P(capsule(), M.gun(), [lx * 1.2, 0.05, lz * 1.4], [0.02, 0.1, 0.02], { r: [lz * 4, 0, -lx * 4] })));
-        g.position.set(x, 0, z); g.userData.trooper = { phase: x * 7 + z * 3 };
-        return g;
-      };
-      return G(bot(0.15, 0), bot(0, 0.15), bot(0, -0.15), bot(-0.15, 0.05));
-    }
-    case 'mech': {
-      const armor = mat('#5d6650', { metal: 0.5, rough: 0.5 });
-      const leg = (sd: number) => G(P(capsule(), M.gun(), [0, 0.3, sd * 0.09], [0.07, 0.2, 0.07], { r: [0, 0, 0.3] }), P(sph(8, 6), M.dark(), [0.03, 0.2, sd * 0.09], 0.06),
-        P(capsule(), armor, [-0.01, 0.1, sd * 0.09], [0.07, 0.2, 0.07], { r: [0, 0, -0.25] }), P(taper(0.6, 1), M.gun(), [0.03, 0.015, sd * 0.09], [0.14, 0.03, 0.08]));
-      const g = G(leg(-1), leg(1), P(taper(0.7, 0.75), armor, [0, 0.47, 0], [0.24, 0.16, 0.24]), P(rbox(0.2), M.team(c), [0, 0.56, 0], [0.18, 0.012, 0.18]),
-        P(rbox(0.3), M.glassLit(), [0.12, 0.49, 0], [0.012, 0.03, 0.12]),
-        at(G(P(cyl(8), M.gun(), [0.12, 0, 0], [0.05, 0.26, 0.05], { r: [0, 0, H] }), ...[0, 1, 2, 3, 4, 5].map(i => P(cyl(4), M.steel(), [0.26, Math.cos(i) * 0.015, Math.sin(i) * 0.015], [0.008, 0.08, 0.008], { r: [0, 0, H] }))), 0, 0.42, 0.16),
-        at(G(P(rbox(0.2), armor, [0, 0, 0], [0.1, 0.1, 0.07]), ...[0, 1, 2, 3].map(i => P(cyl(6), M.red(), [0.051, -0.025 + (i >> 1) * 0.05, -0.017 + (i & 1) * 0.034], [0.012, 0.01, 0.012], { r: [0, 0, H] }))), 0, 0.57, -0.15),
-        at(antenna(0.14), -0.08, 0.55, 0.06));
-      g.userData.trooper = { phase: 0 };
-      return g;
-    }
-    case 'hover': {
-      const g = G(P(cyl(14), M.dark(), [0, 0.05, 0], [0.48, 0.06, 0.34]), P(torus(0.12, 20), M.rubber(), [0, 0.05, 0], [0.48, 0.34, 0.6], { r: [H, 0, 0] }),
-        P(taper(0.7, 0.8), M.hull(), [0.02, 0.13, 0], [0.34, 0.09, 0.22]), P(rbox(0.3), M.team(c), [0, 0.18, 0], [0.24, 0.012, 0.16]),
-        P(rbox(0.2), M.gun(), [0.15, 0.2, 0], [0.18, 0.025, 0.025]),
-        spin(at(G(P(torus(0.1), M.gun(), [0, 0, 0], [0.16, 0.16, 0.16], { r: [0, H, 0] }), P(rbox(0.1), M.steel(), [0, 0, 0], [0.01, 0.14, 0.02])), -0.18, 0.2, 0), 9, 'x'));
-      return bob(G(g), 0.015, 2);
-    }
-
-    // ---------- naval
     case 'boat': return bob(G(
       P(taper(0.9, 0.12), M.hull(), [0.02, 0.06, 0], [0.58, 0.09, 0.2]), P(rbox(0.2), M.team(c), [0, 0.035, 0], [0.5, 0.025, 0.205]),
       P(taper(0.7, 0.8), M.hull2(), [-0.07, 0.14, 0], [0.18, 0.09, 0.13]), P(rbox(0.3), M.glassLit(), [0.02, 0.155, 0], [0.012, 0.035, 0.1]),
@@ -732,9 +689,8 @@ export function buildingModel(key: string, accent: string): THREE.Group {
       P(capsule(), M.hull(), [0, 0.55, 0], [0.24, 0.62, 0.24]), P(cone(12), M.team(A), [0, 1.0, 0], [0.24, 0.26, 0.24]),
       ...[0, 1, 2].map(i => P(taper(0.2, 1), M.hull2(), [Math.cos(i * 2.1) * 0.12, 0.26, Math.sin(i * 2.1) * 0.12], [0.12, 0.18, 0.02], { r: [0, -i * 2.1, 0] })),
       at(beacon(PAL.red, 0.04, 1), 0.32, 1.22, 0), at(beacon(PAL.hazard, 0.03, 0.8, 0.3), -0.55, 0.08, 0.3), at(beacon(PAL.hazard, 0.03, 0.8, 0.6), -0.55, 0.08, -0.3));
-    case 'turret': return G(P(hex(), mat('#55595e', { rough: 0.85 }), [0, 0.1, 0], [0.56, 0.2, 0.56]),
-      spin(at(G(P(taper(0.7, 0.8), M.gun(), [0, 0, 0], [0.32, 0.16, 0.28]), P(cyl(8), M.steel(), [0.3, 0.02, 0.05], [0.04, 0.42, 0.04], { r: [0, 0, H] }), P(cyl(8), M.steel(), [0.3, 0.02, -0.05], [0.04, 0.42, 0.04], { r: [0, 0, H] }),
-        P(rbox(0.1), M.team(A), [-0.05, 0.085, 0], [0.2, 0.012, 0.2]), P(rbox(0.2), M.red(), [0.17, 0.05, 0], [0.012, 0.025, 0.06])), 0, 0.28, 0), 0.25));
+    case 'turret': { const g = G(P(hex(), mat('#55595e', { rough: 0.85 }), [0, 0.05, 0], [0.62, 0.1, 0.62]), P(rbox(0.1), M.team(A), [0, 0.105, 0], [0.3, 0.012, 0.3]));
+      const mg = staticModel(VEHICLES, 'mgturret'); mg.position.y = 0.1; mg.scale.setScalar(1.15); g.add(spin(mg, 0.25)); return g; }
     case 'sensor': return G(pad(0.3), P(cyl(6, 0.4), M.steel(), [0, 0.6, 0], [0.14, 1.2, 0.14]), at(dish(0.28), 0, 1.15, 0), at(beacon(PAL.teal, 0.04, 1.8), 0, 1.45, 0),
       P(rbox(0.1), M.team(A), [0, 0.2, 0], [0.16, 0.06, 0.16]));
     case 'terraformer': return G(pad(0.5, '#3a4a30'), P(cyl(10, 0.6), mat('#9ab0a0', { rough: 0.6 }), [0, 0.85, 0], [0.42, 1.7, 0.42]),

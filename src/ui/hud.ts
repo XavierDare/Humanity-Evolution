@@ -17,6 +17,7 @@ import { OWNER_COLOR } from '../render/engine';
 import { emblem, icon, RES_ICON } from './icons';
 import { audio } from '../audio/audio';
 import { falloutAt, radProtection } from '../sim/fallout';
+import { REFIT_COST, refitError } from '../sim/units';
 import { buildingPortrait, unitPortrait } from './portraits';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -158,8 +159,9 @@ function unitPanel(s: GameState, u: Unit) {
   const d = UNIT_MAP[u.type], own = u.owner === 'player', U = uni(s), l = u.loc;
   const m = getMods(s);
   const statsHtml = [
-    d.atk + d.nrg > 0 ? stat('attack', `${d.atk}`, '<h4>Kinetic attack</h4>Mass-driver weapons. Weaker against shields.', '#ffb070') : '',
-    d.nrg ? stat('energy', `${d.nrg}${own && !m.energyWeapons ? '*' : ''}`, `<h4>Energy attack</h4>Strong against shields.${own && !m.energyWeapons ? ' <span class="bad">Offline until Pulse Lasers.</span>' : ''}`, '#9fe0ff') : '',
+    u.refit === 'energy' ? stat('energy', `${d.atk + d.nrg}`, '<h4>Energy attack</h4>M13 Gauss rifles: all of this squad\'s firepower is energy, strong against shields.', '#9fe0ff') : '',
+    u.refit !== 'energy' && d.atk + d.nrg > 0 ? stat('attack', `${d.atk}`, '<h4>Kinetic attack</h4>Mass-driver weapons. Weaker against shields.', '#ffb070') : '',
+    u.refit !== 'energy' && d.nrg ? stat('energy', `${d.nrg}${own && !m.energyWeapons ? '*' : ''}`, `<h4>Energy attack</h4>Strong against shields.${own && !m.energyWeapons ? ' <span class="bad">Offline until Pulse Lasers.</span>' : ''}`, '#9fe0ff') : '',
     stat('defense', `${d.def}`, '<h4>Defense</h4>', '#c8d4e0'),
     d.shield ? stat('integrity', `${Math.round(d.shield * 100)}%`, '<h4>Shields</h4>Reduces kinetic damage taken.', '#5fd3e6') : '',
     stat('move', own ? `${fmt(u.mp, 1)}/${d.mp}` : `${d.mp}`, '<h4>Movement</h4>', '#8fd16a'),
@@ -180,6 +182,7 @@ function unitPanel(s: GameState, u: Unit) {
         : orders ? `Following orders: ${orders} waypoint${orders > 1 ? 's' : ''} queued. Shift+click to add more.`
         : u.mp > 0 ? 'Click a hex to move, a red hex to attack. Shift+click queues waypoints.' : 'No movement left this turn. Orders given now start next turn.');
       if (d.role === 'colony') actions += act('found', 'found', 'Found outpost here', 'F', { id: u.id, cls: 'gold', dis: canFoundAt(s, l.body, l.c, l.r) });
+      if (u.type === 'marines' && !u.refit && hasTech(s, 'w_laser')) actions += act('refit', 'energy', `Refit with M13 Gauss rifles: damage becomes energy (${Object.entries(REFIT_COST).map(([r, v]) => `${v} ${r}`).join(', ')}, inside a settlement)`, '', { id: u.id, cls: 'gold', dis: refitError(s, u) });
       if (d.role !== 'worker') actions += act('explore', 'explore', u.auto === 'explore' ? 'Auto-exploring (click to stop)' : 'Auto-explore', 'E', { id: u.id, cls: u.auto === 'explore' ? 'on' : '' });
       actions += act('fortify', 'fortify', u.fortified ? 'Fortified (click to wake)' : 'Fortify / sentry: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
       actions += act('skip', 'skip', 'Skip this turn', 'K', { id: u.id });
@@ -215,7 +218,7 @@ function unitPanel(s: GameState, u: Unit) {
     } else if (l.k === 'transit') hint = `In transit to ${esc(U.bodies[l.to].name)}: arrives in ${l.total - l.t} turn(s).`;
     else hint = `Folding to ${esc(U.systems[l.dest].name)}: ${l.legTotal - l.t} turn(s) to the next star.`;
   }
-  const img = unitPortrait(d.model, OWNER_COLOR(u.owner));
+  const img = unitPortrait(d.model + (u.refit === 'energy' ? '_e' : ''), OWNER_COLOR(u.owner));
   return `<div class="head">${icon(catIcon(u), '', 14)} ${esc(d.cat === 'ftl' ? 'FTL craft' : d.cat === 'space' ? 'Sub-light craft' : d.cat)} · ${esc(d.role)}<span class="sp"></span><span style="color:${OWNER_COLOR(u.owner)}">${esc(OWNER_NAME(s, u.owner))}</span></div>
     <div class="sel-wrap"><div class="portrait">${img ? `<img src="${img}" alt="">` : icon(catIcon(u), '', 48)}</div>
     <div class="sel-info"><div class="sel-title">${esc(unitLabel(s, u))}</div><div class="sel-sub">${esc(d.desc)}</div>
