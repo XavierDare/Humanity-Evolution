@@ -1,8 +1,8 @@
 import type { Mods, Res, Stock } from '../data/types';
 import { BUILDING_MAP, bkind, type BuildingDef } from '../data/buildings';
 import { UNIT_MAP } from '../data/units';
-import { TERRAIN } from '../world/terrain';
-import { getSurface, tileAt } from '../world/gen';
+import { TERRAIN, TILE_YIELD, yieldText, type YieldKey } from '../world/terrain';
+import { getSurface, terraformTile, tileAt } from '../world/gen';
 import { hexDist, hexesInRange, neighbors, type Hex } from '../world/hex';
 import {
   add, canAfford, emptyStats, getMods, hasTech, isHostile, log, paceTurns, pay, rand, uni, unitsAt,
@@ -256,6 +256,17 @@ export function tickSettlement(s: GameState, st: Settlement) {
     }
     eProd += p;
   }
+  // what the land itself gives: double on the city hex, full on improved hexes, a quarter elsewhere in the footprint
+  const tileYield: Partial<Record<YieldKey, number>> = {};
+  if (surf) {
+    const improved = new Set(active.filter(b => bkind(b.type) === 'improvement').map(b => `${b.c},${b.r}`));
+    for (const h of footprint(s, st)) {
+      const y = TILE_YIELD[tileAt(surf, h.c, h.r).t]; if (!y) continue;
+      const w = h.c === st.c && h.r === st.r ? 2 : improved.has(`${h.c},${h.r}`) ? 1 : 0.25;
+      for (const [k, v] of Object.entries(y) as [YieldKey, number][]) tileYield[k] = (tileYield[k] ?? 0) + v * w;
+    }
+  }
+  eProd += (tileYield.energy ?? 0);
   eProd *= mm('energyMult');
   stats.energyProd = eProd; stats.energyCons = eCons;
   stats.energyRatio = eCons > 0 ? Math.min(1, eProd / eCons) : 1;
@@ -274,8 +285,10 @@ export function tickSettlement(s: GameState, st: Settlement) {
     }
     const tile = surf ? tileAt(surf, b.c, b.r) : null;
     const bonus = tile?.f && d.featureBonus?.[tile.f] ? d.featureBonus[tile.f]! : 1;
+    const ground = tile ? TILE_YIELD[tile.t] ?? {} : {};
     if (d.outputs) for (const [r, v] of Object.entries(d.outputs) as [Res, number][]) {
-      const amt = v * eff * bonus * (RES_MULT[r] ? mm(RES_MULT[r]!) : 1);
+      // an improvement on ground that yields the same resource works 25% better
+      const amt = v * eff * bonus * (ground[r as YieldKey] ? 1.25 : 1) * (RES_MULT[r] ? mm(RES_MULT[r]!) : 1);
       add(st.stock, r, amt); add(net, r, amt);
     }
     // Salvage yards on the exotic anomaly also recover exotic matter once drive cores are understood
@@ -288,6 +301,11 @@ export function tickSettlement(s: GameState, st: Settlement) {
     if (d.research) stats.research += d.research * eff;
   }
   stats.research *= mm('researchMult');
+  for (const [k, v] of Object.entries(tileYield) as [YieldKey, number][]) {
+    if (k === 'energy' || !v) continue;
+    const amt = v * (RES_MULT[k as Res] ? mm(RES_MULT[k as Res]!) : 1);
+    add(st.stock, k as Res, amt); add(net, k as Res, amt);
+  }
 
   // population upkeep (xeno capitals are self-sufficient)
   if (st.owner === 'player') {
@@ -325,8 +343,17 @@ export function tickSettlement(s: GameState, st: Settlement) {
   for (const b of st.buildings) if (b.left > 0) {
     if (isPlayer && bkind(b.type) === 'improvement' && !engineerOn(s, st.body, b.c, b.r)) continue; // needs a crew on site
     b.left--;
-    if (!b.left && isPlayer) log(s, `${st.name}: ${BUILDING_MAP[b.type].name} completed.`, 'good', st.orbital ? undefined : { body: st.body, c: b.c, r: b.r });
+    const bd = BUILDING_MAP[b.type];
+    if (!b.left && bd.terraform && !st.orbital) {
+      // the land itself changes; the job is done and leaves nothing behind
+      terraformTile(uni(s), st.body, b.c, b.r, bd.terraform);
+      b.left = -1;
+      if (isPlayer) log(s, `${st.name}: ${bd.name} finished. The hex is now ${TERRAIN[bd.terraform].name} (${yieldText(bd.terraform) || 'no yield'}).`, 'good', { body: st.body, c: b.c, r: b.r });
+      continue;
+    }
+    if (!b.left && isPlayer) log(s, `${st.name}: ${bd.name} completed.`, 'good', st.orbital ? undefined : { body: st.body, c: b.c, r: b.r });
   }
+  st.buildings = st.buildings.filter(b => b.left >= 0);
   tickQueue(s, st);
 }
 

@@ -39,5 +39,12 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Raider camps | [Low-poly Survival Tent](https://sketchfab.com/3d-models/low-poly-survival-tent-f3f5283fa07a47e798017bc3c055fe88) | [simonaskLDE](https://sketchfab.com/simonaskLDE) |
 | Mountains | [Mountain low poly](https://sketchfab.com/3d-models/mountain-low-poly-cf8c27b8cc8344a78755505ee42e5a18) | [adventurer](https://sketchfab.com/ahmagh2e) |
 | Expedition sites | [Ancient Ruins](https://sketchfab.com/3d-models/ancient-ruins-105c85f4668245208fe71cac4861cf8c) | [Maksim Batyrev](https://sketchfab.com/c3posw01) |
+| Recon Drone | [UAV Drone](https://sketchfab.com/3d-models/uav-drone-01b83c9f40604cc19278eec23d52980e) | [STALKER](https://sketchfab.com/STALKER72) |
+| Tiltrotor Transport | [Quad Tiltrotor Aircraft](https://sketchfab.com/3d-models/quad-tiltrotor-aircraft-e9ebbcdbcd694957af117fba2a9e251a) | [AndriiChykrii](https://sketchfab.com/AndriiChykrii) |
+| Geothermal vents | [[FREE] Lowpoly Volcanic Rocks [Asset Pack]](https://sketchfab.com/3d-models/free-lowpoly-volcanic-rocks-asset-pack-4fe6a72f8afa4bafbd03cf384add10f0) | [SimplePolygon](https://sketchfab.com/SimplePolygon) |
+| Missile battery | [Missile Turret](https://sketchfab.com/3d-models/missile-turret-394cee7296e64174860865623823c787) | [AlexanderRuz](https://sketchfab.com/AlexanderRuz) |
+| Xeno flora, Xeno-Orchard | [Hollow Bloom - Alien Plant](https://sketchfab.com/3d-models/hollow-bloom-alien-plant-02f7d024ebee4bc6b690b92af6bec66a) | [Varvara](https://sketchfab.com/krauchankavarvara) |
+| Deep Well | [Well](https://sketchfab.com/3d-models/well-dfd08012affe4fcdb4300a22fed31836) | [Owlish Media](https://sketchfab.com/nataliekirk) |
+| Hydroponics Farm | [Low Poly Green House Habitat](https://sketchfab.com/3d-models/low-poly-green-house-habitat-d480e6ba2f76437297a1a80dbe086fc3) | [Jason_Phillips](https://sketchfab.com/Jason_Phillips) |
 
 Other models, music and textures were supplied by the project owner.

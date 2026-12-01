@@ -314,8 +314,10 @@ export const deadTree = (i: number) => staticGeometries(PROPS, `tree${i % 3}`);
 /** Ruined buildings from the owner's packs: 0 = wooden shack (heavy, used sparingly), 1 = shattered concrete block. */
 export const ruinGeometries = (i: number) => staticGeometries(PROPS, `ruin${i}`);
 /** Settlement life: six civilians (forward +x) and the forklift. */
-export const civilianModel = (i: number) => staticModel(PROPS, `civ${i % 6}`, 1.25);
-export const forkliftModel = () => staticModel(PROPS, 'forklift', 1.3);
+// both packs face +z: turn the mesh inside a holder so the holder's +x is the walking direction
+const facingX = (m: THREE.Group) => { m.rotation.y = Math.PI / 2; const h = new THREE.Group(); h.add(m); return h; };
+export const civilianModel = (i: number) => facingX(staticModel(PROPS, `civ${i % 6}`, 1.25));
+export const forkliftModel = () => facingX(staticModel(PROPS, 'forklift', 1.3));
 
 // ------------------------------------------------------------ Sketchfab models (CC BY, see docs/CREDITS.md)
 const sf = (key: string, scale = 1, bright = 1.35) => { const g = staticModel(SKETCHFAB, key, bright); g.scale.setScalar(scale); return g; };
@@ -394,6 +396,8 @@ function importedUnit(key: string, c: string): THREE.Group | null {
     case 'rover': case 'guntruck': case 'settler': case 'tank': case 'hover': case 'howitzer': return vehicle(key, c);
     case 'apc': { const m = vehicle('apc', c); m.rotation.y = Math.PI; return G(m); }   // the BTR was baked nose-back
     case 'mech': { const g = vehicle('mech', c); g.userData.trooper = { phase: 0 }; return g; }
+    case 'uav': { const d = worldModel('uav', '#9aa4ac', 1.5); d.position.y = 0.45; return G(bob(d, 0.03, 1.1)); }
+    case 'tiltrotor': { const d = worldModel('tiltrotor'); d.position.y = 0.35; return G(bob(d, 0.025, 1.3)); }
     case 'quadbots': {
       // a flight of three drones hovering at different heights
       const g = G();
@@ -652,6 +656,10 @@ const WORLD_BUILDINGS: Record<string, string> = {
   scavyard: 'scavyard', salvageyard: 'salvageyard', sensor: 'sensor', launch: 'launch', monument: 'monument',
 };
 function worldBuilding(key: string): THREE.Group | null {
+  if (key === 'farm' && WORLD.hydro) return G(worldModel('hydro'));
+  if (key === 'well' && WORLD.well) return G(worldModel('well'));
+  if (key === 'missile' && WORLD.missile) return G(worldModel('missile', '#c8ccd0'));
+  if (key === 'grove' && WORLD.flora) return G(...[[0, 0, 1], [0.25, 0.15, 0.7], [-0.2, 0.2, 0.8], [0.1, -0.25, 0.6]].map(([x, z, sc], i) => at3(worldModel('flora', '#ffffff', 1.5, '#5a1a6a'), x, 0, z, i, sc)));
   const k = WORLD_BUILDINGS[key];
   if (k) return G(worldModel(k, key === 'salvageyard' ? '#8a96a0' : '#ffffff'));
   switch (key) {
@@ -660,6 +668,11 @@ function worldBuilding(key: string): THREE.Group | null {
     case 'solarfield': return G(...[-0.36, 0, 0.36].flatMap(x => [-0.3, 0, 0.3].map(z => { const p = worldModel('solarpanel', '#ffffff', 1.6); p.rotation.z = 0.35; return at3(p, x, 0.05, z); })));
     // an open-cast pit: a gantry over heaps of ore
     case 'mine': return G(at3(worldModel('mine'), 0, 0, 0, 0.4), at3(worldModel('rock1', '#9a7a5a'), 0.25, 0, 0.2, 1.2, 0.8), at3(worldModel('rock0', '#8a6a4a'), -0.25, 0, -0.2, 2.1, 0.7));
+    // terraforming in progress: survey stakes and spoil heaps
+    case 'tfjob': return G(at3(worldModel('rock1', '#8a7050'), -0.2, 0, 0.1, 0.4, 0.55), at3(worldModel('rock2', '#9a8060'), 0.18, 0, -0.15, 2, 0.6), at3(worldModel('barrel'), 0.05, 0, 0.25), at3(worldModel('barrier', '#e0c060'), -0.05, 0, -0.3, 0.5, 0.7));
+    // field works dug by engineers
+    case 'entrench': { const g = G(sandbagRing(0.55), sandbagRing(0.36)); g.children[1].rotation.y = Math.PI; return g; }
+    case 'autoturret': { const t = staticModel(VEHICLES, 'mgturret'); t.scale.setScalar(0.42); return G(t, at3(worldModel('barrier', '#a09a90'), 0, 0, 0.18, 0, 0.4)); }
     // concrete barriers along the hex edges
     case 'fence': return G(...[0, 1, 2, 3, 4, 5].map(i => { const a = (i + 0.5) * Math.PI / 3, b = worldModel('barrier', '#c8c0b0'); return at3(b, Math.sin(a) * 0.74, 0, Math.cos(a) * 0.74, a + Math.PI / 2, 0.6); }));
   }
@@ -678,6 +691,8 @@ export function featureProp(f: string): THREE.Group | null {
     case 'exotic': { const c = worldModel('crystal', '#ff8ae0', 1.6, '#ff5fd2'); c.scale.multiplyScalar(1.5); return G(c, at3(worldModel('crystal', '#ff8ae0', 1.6, '#ff5fd2'), 0.16, 0, 0.1, 2.2, 0.8)); }
     case 'salvage': return G(at3(worldModel('wreck', '#7a8690', 1.1), 0, 0.02, 0, 0.6));
     case 'scrap': return G(worldModel('junkpile', '#c8b8a0'));
+    case 'geo': if (!WORLD.geovent) return null; { const g = G(at3(worldModel('geovent', '#7a5a4a'), 0, 0, 0, 0, 1)); const steam = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.3, depthWrite: false })); steam.position.y = 0.35; steam.userData.pulse = { speed: 0.8 }; g.add(steam); return g; }
+    case 'flora': if (!WORLD.flora) return null; return G(at3(worldModel('flora', '#ffffff', 1.5, '#5a1a6a'), 0, 0, 0, 0, 0.7), at3(worldModel('flora', '#ffffff', 1.5, '#5a1a6a'), 0.15, 0, 0.12, 2, 0.45));
     case 'fuel': return G(...[[0, 0], [0.09, 0.05], [0.03, 0.11], [-0.07, 0.08]].map(([x, z], i) => at3(worldModel(i % 2 ? 'barrelr' : 'barrel'), x, 0, z, i)));
     case 'nest': return G(...[[0, 0, 1], [0.12, 0.06, 0.8], [-0.08, 0.12, 0.7], [0.05, -0.12, 0.9]].map(([x, z, sc], i) => at3(worldModel('egg', '#9a4a3a', 1.2, '#3a0a04'), x, 0, z, i, sc)));
     case 'camp': return G(at3(worldModel('tent', '#8a7a5a'), 0, 0, 0, 0.5), at3(worldModel('tent', '#7a6a4a'), 0.2, 0, -0.18, 2.2, 0.8),
@@ -978,4 +993,22 @@ export function applyBuildingLook(model: THREE.Group, look: PathLook, seed: numb
     }
   }
   return model;
+}
+
+// ------------------------------------------------------------ field fortifications
+const bagGeo = (() => { const g = new RoundedBoxGeometry(0.11, 0.045, 0.06, 2, 0.02); return g; })();
+const bagMats = [mat('#b8a47a', { rough: 0.95 }), mat('#a8946a', { rough: 0.95 }), mat('#9a8862', { rough: 0.95 })];
+/** A low ring of stacked sandbags around a fortified unit (the front left open for the guns). */
+export function sandbagRing(radius: number): THREE.Group {
+  const g = new THREE.Group(); g.name = 'sandbags';
+  const n = Math.round(radius * 34);
+  for (let layer = 0; layer < 2; layer++) for (let i = 0; i < n; i++) {
+    const a = (i + layer * 0.5) / n * Math.PI * 2;
+    if (Math.abs(Math.atan2(Math.sin(a), Math.cos(a))) < 0.5) continue;   // gap facing the front (+x)
+    const b = new THREE.Mesh(bagGeo, bagMats[(i + layer) % 3]);
+    b.position.set(Math.cos(a) * radius, 0.025 + layer * 0.042, Math.sin(a) * radius);
+    b.rotation.y = -a + Math.PI / 2 + (i % 2) * 0.12;
+    b.castShadow = true; g.add(b);
+  }
+  return g;
 }

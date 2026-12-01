@@ -197,5 +197,47 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "title": "Ancient Ruins",
   "url": "https://sketchfab.com/3d-models/ancient-ruins-105c85f4668245208fe71cac4861cf8c",
   "author": "Maksim Batyrev"
+ },
+ {
+  "use": "Recon Drone",
+  "title": "UAV Drone",
+  "url": "https://sketchfab.com/3d-models/uav-drone-01b83c9f40604cc19278eec23d52980e",
+  "author": "STALKER"
+ },
+ {
+  "use": "Tiltrotor Transport",
+  "title": "Quad Tiltrotor Aircraft",
+  "url": "https://sketchfab.com/3d-models/quad-tiltrotor-aircraft-e9ebbcdbcd694957af117fba2a9e251a",
+  "author": "AndriiChykrii"
+ },
+ {
+  "use": "Geothermal vents",
+  "title": "[FREE] Lowpoly Volcanic Rocks [Asset Pack]",
+  "url": "https://sketchfab.com/3d-models/free-lowpoly-volcanic-rocks-asset-pack-4fe6a72f8afa4bafbd03cf384add10f0",
+  "author": "SimplePolygon"
+ },
+ {
+  "use": "Missile battery",
+  "title": "Missile Turret",
+  "url": "https://sketchfab.com/3d-models/missile-turret-394cee7296e64174860865623823c787",
+  "author": "AlexanderRuz"
+ },
+ {
+  "use": "Xeno flora, Xeno-Orchard",
+  "title": "Hollow Bloom - Alien Plant",
+  "url": "https://sketchfab.com/3d-models/hollow-bloom-alien-plant-02f7d024ebee4bc6b690b92af6bec66a",
+  "author": "Varvara"
+ },
+ {
+  "use": "Deep Well",
+  "title": "Well",
+  "url": "https://sketchfab.com/3d-models/well-dfd08012affe4fcdb4300a22fed31836",
+  "author": "Owlish Media"
+ },
+ {
+  "use": "Hydroponics Farm",
+  "title": "Low Poly Green House Habitat",
+  "url": "https://sketchfab.com/3d-models/low-poly-green-house-habitat-d480e6ba2f76437297a1a80dbe086fc3",
+  "author": "Jason_Phillips"
  }
 ];

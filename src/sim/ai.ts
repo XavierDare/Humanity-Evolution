@@ -12,6 +12,7 @@ import {
   emit, killUnit, unitLabel,
 } from './units';
 import { BUILDING_MAP } from '../data/buildings';
+import { unitVisible } from './fog';
 import { cargoTotal } from './logistics';
 
 interface Brain { range: number; leash: number; aggression: number; prefersCargo: boolean }
@@ -233,6 +234,20 @@ export function turretFire(s: GameState) {
         if (st.owner === 'player') log(s, `${st.name}'s ${bd.name} destroyed ${unitLabel(s, target)}.`, 'good', { body: st.body, c: t.c, r: t.r });
       }
     }
+  }
+}
+
+/** Fortified troops keep watch: each fires once at a hostile that has come within its reach this turn. */
+export function overwatch(s: GameState) {
+  for (const u of [...s.units]) {
+    if (u.owner !== 'player' || !u.fortified || u.acted || u.loc.k !== 'surf' || !s.units.includes(u)) continue;
+    const d = UNIT_MAP[u.type]; if (d.atk + d.nrg <= 0) continue;
+    const l = u.loc, reach = d.range ?? 1;
+    const target = s.units.find(o => o.loc.k === 'surf' && o.loc.body === l.body && isHostile(s, 'player', o.owner) && hexDist(o.loc, l) <= reach && unitVisible(s, o));
+    if (!target || target.loc.k !== 'surf') continue;
+    const dist = hexDist(target.loc, l);
+    battle(s, u, s.units.filter(o => o.loc.k === 'surf' && o.loc.body === l.body && o.loc.c === (target.loc as any).c && o.loc.r === (target.loc as any).r && isHostile(s, 'player', o.owner)), dist);
+    if (s.units.includes(u)) { u.acted = false; u.mp = 0; }   // still on watch next turn
   }
 }
 

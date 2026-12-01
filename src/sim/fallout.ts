@@ -26,7 +26,7 @@ function spawnCloud(s: GameState, body: string, avoidHq = true): Cloud | null {
 
 export function initFallout(s: GameState) {
   s.fallout = [];
-  for (const b of BODIES) for (let i = 0; i < 7; i++) spawnCloud(s, b);
+  for (const b of BODIES) for (let i = 0; i < 18; i++) spawnCloud(s, b);
 }
 
 /** Fallout intensity on a hex, 0 (clean) to 1 (heart of a cloud). */
@@ -65,7 +65,7 @@ export function tickFallout(s: GameState) {
     }
     if (--cl.life <= 0 || TERRAIN[tileAt(surf, cl.c, cl.r).t].water && rand(s) < 0.3) s.fallout = s.fallout!.filter(x => x !== cl);
   }
-  for (const b of BODIES) while ((s.fallout ?? []).filter(x => x.body === b).length < 6) if (!spawnCloud(s, b)) break;
+  for (const b of BODIES) while ((s.fallout ?? []).filter(x => x.body === b).length < 16) if (!spawnCloud(s, b)) break;
   // radiation damage
   let hurt = 0, dead = 0;
   for (const u of [...s.units]) {

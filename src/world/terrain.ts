@@ -42,3 +42,16 @@ export const FEATURE_INFO: Record<Feature, { name: string; color: string; desc: 
   flora:   { name: 'Fertile Soil', color: '#8fd16a', desc: 'Farms here produce more.' },
   aquifer: { name: 'Aquifer', color: '#5fb8ff', desc: 'Clean water for reclaimers.' },
 };
+
+// ------------------------------------------------------------ what each kind of ground gives a settlement
+export type YieldKey = 'food' | 'water' | 'scrap' | 'ore' | 'rare' | 'fuel' | 'salvage' | 'energy';
+/** Per-turn yield of a hex: the city tile gives double, an improved hex gives it in full (and boosts a matching
+ * improvement), and every other hex in the footprint a quarter. Terraforming changes it. */
+export const TILE_YIELD: Partial<Record<Terrain, Partial<Record<YieldKey, number>>>> = {
+  deep: { food: 0.5, water: 1 }, shallow: { food: 1, water: 1 },
+  plains: { food: 0.5 }, grass: { food: 1.5 }, forest: { food: 0.5, scrap: 0.5 }, jungle: { food: 1 },
+  desert: { energy: 1 }, ash: { scrap: 0.3 }, glass: { salvage: 0.1, energy: 0.5 }, ruins: { scrap: 1 },
+  hills: { ore: 0.8 }, mountains: { ore: 1 }, ice: { water: 1.5 }, tundra: { water: 0.5, food: 0.3 },
+  lava: { energy: 2 }, rock: { ore: 0.5 }, crater: { ore: 0.5, rare: 0.1 }, toxic: { fuel: 0.5 }, crystal: { rare: 0.3, energy: 1 },
+};
+export const yieldText = (t: Terrain) => Object.entries(TILE_YIELD[t] ?? {}).map(([k, v]) => `+${v} ${k}`).join(', ');

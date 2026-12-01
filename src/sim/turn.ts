@@ -9,7 +9,7 @@ import {
 } from './state';
 import { getSurface } from '../world/gen';
 import { autoImprove, tickSettlement, newSettlement, footprint, improvementSpots, poolNetworks, settlePools, unitUpkeep } from './economy';
-import { aiTurn, populateWorld, turretFire } from './ai';
+import { aiTurn, overwatch, populateWorld, turretFire } from './ai';
 import { tickRoutes, continueFtlConvoys } from './logistics';
 import { advanceSpace, autoExplore, continueOrders, emit, moveCost, spawnUnit } from './units';
 import { hexesInRange } from '../world/hex';
@@ -181,6 +181,7 @@ function upkeep(s: GameState) {
   for (const st of [...s.settlements]) tickSettlement(s, st);
   settlePools(s);
   turretFire(s);
+  overwatch(s);
   tickFallout(s);
   tickResearch(s);
   // orbital surveys
@@ -188,7 +189,7 @@ function upkeep(s: GameState) {
     if (u.owner !== 'player' || u.loc.k !== 'orbit' || !UNIT_MAP[u.type].survey) continue;
     const b = uni(s).bodies[u.loc.body];
     if (!b.w || s.surveyed.includes(b.id)) continue;
-    if (u.surveyed === b.id) { s.surveyed.push(b.id); addSites(s, b.id, 3); log(s, `🛰 ${b.name} mapped from orbit. Its whole surface is now charted, with 3 expedition sites for scouts to excavate.`, 'good'); }
+    if (u.surveyed === b.id) { s.surveyed.push(b.id); addSites(s, b.id, 6); log(s, `🛰 ${b.name} mapped from orbit. Its whole surface is now charted, with 6 expedition sites for scouts to excavate.`, 'good'); }
     else u.surveyed = b.id;
   }
   for (const u of s.units) if (u.owner === 'player' && (u.loc.k === 'orbit' || u.loc.k === 'transit')) { const sys = uni(s).bodies[u.loc.k === 'orbit' ? u.loc.body : u.loc.to].system; if (!s.exploredSystems.includes(sys)) discoverSystem(s, sys); }
@@ -203,7 +204,11 @@ function upkeep(s: GameState) {
   for (const u of s.units) {
     if (u.owner !== 'player') continue;
     const inCity = u.loc.k === 'surf' && s.settlements.some(x => x.owner === 'player' && !x.orbital && x.body === (u.loc as any).body && x.c === (u.loc as any).c && x.r === (u.loc as any).r);
-    if (!u.acted || inCity) u.hp = Math.min(10, u.hp + (inCity ? 3 : 1) + getMods(s).regen);
+    if (!u.acted || inCity) {
+      const before = u.hp;
+      u.hp = Math.min(10, u.hp + (inCity ? 3 : 1) + getMods(s).regen + (u.fortified ? 1 : 0));   // fortified troops patch up faster
+      if (u.hp > before && u.loc.k === 'surf') emit({ k: 'heal', unit: u.id, amount: Math.round((u.hp - before) * 10) / 10 });
+    }
     u.mp = UNIT_MAP[u.type].mp; u.acted = false;
     if (u.route != null) { u.mp = 0; continue; }
     if (u.loc.k !== 'surf') continue;

@@ -57,7 +57,8 @@ export interface Universe {
   homeHex: Record<string, Hex>; // faction capitals
 }
 
-const SIZE_GRID: Record<'L' | 'M' | 'S' | 'XS', [number, number]> = { L: [44, 26], M: [34, 20], S: [24, 15], XS: [16, 10] };
+// every world is twice as wide and tall as before (4x the area): room to explore, expand and fight
+const SIZE_GRID: Record<'L' | 'M' | 'S' | 'XS', [number, number]> = { L: [88, 52], M: [68, 40], S: [48, 30], XS: [32, 20] };
 
 // ------------------------------------------------------------------ universe
 export function generateUniverse(seed: number): Universe {
@@ -144,12 +145,30 @@ export const laneKey = laneId;
 // ------------------------------------------------------------------ surfaces
 const surfaceCache = new Map<string, Surface>();
 
+// ------------------------------------------------------------ terraforming overrides
+/** Hexes the player has terraformed ("body:c:r" -> terrain), owned by the current game state. */
+let overrides: Record<string, Terrain> = {};
+let overrideOwner: object | null = null;
+/** Point surfaces at a game's terraformed hexes; switching games regenerates the pristine worlds. */
+export function useTerraform(owner: object, map: Record<string, Terrain>) {
+  if (owner === overrideOwner) return;
+  overrideOwner = owner; overrides = map; surfaceCache.clear();
+}
+export function terraformTile(u: Universe, body: string, c: number, r: number, t: Terrain) {
+  overrides[`${body}:${c}:${r}`] = t;
+  const tile = tileAt(getSurface(u, body), c, r);
+  tile.t = t; tile.e = TERRAIN[t].h;
+}
 export function getSurface(u: Universe, bodyId: string): Surface {
   const key = u.seed + ':' + bodyId;
   const hit = surfaceCache.get(key);
   if (hit) return hit;
   const b = u.bodies[bodyId];
   const s = generateSurface(u.seed, b);
+  for (const [k, t] of Object.entries(overrides)) {
+    const [bd, c, r] = k.split(':').length === 4 ? [k.split(':').slice(0, 2).join(':'), +k.split(':')[2], +k.split(':')[3]] : [k, -1, -1];
+    if (bd === bodyId && c >= 0) { const tile = s.tiles[(r as number) * s.w + (c as number)]; if (tile) { tile.t = t; tile.e = TERRAIN[t].h; } }
+  }
   surfaceCache.set(key, s);
   return s;
 }
@@ -248,7 +267,18 @@ function generateSurface(seed: number, b: BodyDef): Surface {
     return cands.length ? pick(rr, cands) : null;
   };
   // Starting/capital location: a land tile with land neighbours near the middle-west
-  const isGoodHome = (x: Hex) => land(x.c, x.r) && neighbors(x.c, x.r, w, h).filter(n => land(n.c, n.r)).length >= 5 && !['mountains', 'ice', 'crystal'].includes(tiles[x.r * w + x.c].t);
+  const open = (c: number, r: number) => land(c, r) && tiles[r * w + c].t !== 'mountains';
+  /** Ground vehicles must be able to drive out: count the open land reachable within a few hexes. */
+  const roomy = (x: Hex) => {
+    const seen = new Set([x.r * w + x.c]); let frontier = [x];
+    for (let step = 0; step < 6 && frontier.length; step++) {
+      const next: Hex[] = [];
+      for (const f of frontier) for (const n of neighbors(f.c, f.r, w, h)) { const k = n.r * w + n.c; if (!seen.has(k) && open(n.c, n.r)) { seen.add(k); next.push(n); } }
+      frontier = next;
+    }
+    return seen.size >= 45;
+  };
+  const isGoodHome = (x: Hex) => open(x.c, x.r) && neighbors(x.c, x.r, w, h).filter(n => open(n.c, n.r)).length >= 5 && !['ice', 'crystal'].includes(tiles[x.r * w + x.c].t) && roomy(x);
   const needsHome = b.id === 'sol:terra' || !!b.homeworldOf;
   if (needsHome) {
     const target = { c: Math.floor(w * (b.id === 'sol:terra' ? 0.35 : 0.5)), r: Math.floor(h * 0.5) };
@@ -289,16 +319,19 @@ function generateSurface(seed: number, b: BodyDef): Surface {
     const wreck2 = placeNear(hq, 9, 14); if (wreck2) { put(wreck2, 'salvage'); tiles[wreck2.r * w + wreck2.c].t = 'glass'; }
     const mother = placeNear(hq, 15, 26); if (mother) { put(mother, 'exotic'); tiles[mother.r * w + mother.c].t = 'glass';
       for (const n of neighbors(mother.c, mother.r, w, h)) if (land(n.c, n.r) && rr() < 0.6) put(n, 'salvage'); }
-    for (let i = 0; i < 4; i++) { const x = placeNear(hq, 6 + i * 2, 12 + i * 4); if (x) put(x, 'camp'); }
-    for (let i = 0; i < 3; i++) { const x = placeNear(hq, 7, 22); if (x) put(x, 'nest'); }
+    for (let i = 0; i < 10; i++) { const x = placeNear(hq, 6 + i * 2, 12 + i * 3); if (x) put(x, 'camp'); }
+    for (let i = 0; i < 8; i++) { const x = placeNear(hq, 7, 40); if (x) put(x, 'nest'); }
+    // the wider wasteland: more wrecks and deposits further out
+    for (let i = 0; i < 5; i++) { const x = placeNear(hq, 12, 40); if (x) { put(x, 'salvage'); tiles[x.r * w + x.c].t = 'glass'; } }
+    for (let k = 0; k < 3; k++) for (const f of ['ore', 'scrap', 'fuel', 'rare', 'aquifer', 'geo', 'ore', 'scrap'] as Feature[]) { const x = placeNear(hq, 8, 40); if (x) put(x, f); }
     // ruined cities cluster
-    for (let i = 0; i < 4; i++) {
-      const x = placeNear(hq, 3, 16, t => t.t !== 'ice'); if (!x) continue;
+    for (let i = 0; i < 11; i++) {
+      const x = placeNear(hq, 3, i < 4 ? 16 : 40, t => t.t !== 'ice'); if (!x) continue;
       for (const n of [x, ...neighbors(x.c, x.r, w, h)]) if (land(n.c, n.r) && rr() < 0.7) { const t = tiles[n.r * w + n.c]; t.t = 'ruins'; t.e = 0.34; if (!t.f && rr() < 0.4) t.f = 'scrap'; }
     }
     tiles[hq.r * w + hq.c].f = 'geo';
   } else if (b.life && !b.homeworldOf) {
-    for (let i = 0; i < 3; i++) { const x = pick(rr, allLand); if (!tiles[x.r * w + x.c].f) put(x, 'nest'); }
+    for (let i = 0; i < 8; i++) { const x = pick(rr, allLand); if (!tiles[x.r * w + x.c].f) put(x, 'nest'); }
   } else if (b.homeworldOf) {
     for (let i = 0; i < 2; i++) { const x = placeNear(surf.hq!, 6, 20); if (x) put(x, 'nest'); }
     for (const f of ['ore', 'rare', 'flora'] as Feature[]) { const x = placeNear(surf.hq!, 2, 4); if (x) put(x, f); }

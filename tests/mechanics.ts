@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw, researchable as researchableT } from '../src/sim/turn';
 import { addAffinity as addAffinityT, choosePerk as choosePerkT, enactDoctrine as enactDoctrineT, excavate as excavateT, excavateError as excavateErrorT, gainXp as gainXpT, resolveEvent as resolveEventT, tickEvents as tickEventsT } from '../src/sim/progression';
 import { getMods as getModsT } from '../src/sim/state';
+import { defensePower as defensePowerT } from '../src/sim/units';
+import { overwatch as overwatchT } from '../src/sim/ai';
+import { footprint as footprintT } from '../src/sim/economy';
 import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
 import { razeError, razeLair, boardCarrier, boardError, unloadCarrier, passengers, killUnit, refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
 import { autoImprove, placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
@@ -309,6 +312,46 @@ ok(`marines hit raider (raider HP ${s.units.includes(raider) ? raider.hp : 'dead
   assert.equal(resolveEventT(g, 0), null);
   assert.equal(g.pendingEvent, null);
   ok(`leader ${g.leader!.name} lvl ${g.leader!.level}, Symbiosis chosen, expedition + artifact + event handled`);
+}
+
+// 3d. fortify, entrenchment, terraforming, aircraft, ranges
+{
+  const g = newGame(96);
+  const gt = getSurface(uni(g), 'sol:terra'), cap = hqOf(g);
+  const m = g.units.find(u => u.type === 'marines')!;
+  const d0 = defensePowerT(g, m); m.fortified = true; const d1 = defensePowerT(g, m);
+  assert.ok(d1 > d0 * 1.2, 'fortified troops get +25% defense');
+  // overwatch: a raider walks up next to a fortified squad and gets shot during the turn
+  const ml = m.loc as any;
+  const adj = hexesInRange(ml, 1, gt.w, gt.h).find(h => (h.c !== ml.c || h.r !== ml.r) && !TERRAIN[tileAt(gt, h.c, h.r).t].water && !unitsAt(g, 'sol:terra', h.c, h.r).length && !(h.c === cap.c && h.r === cap.r))!;
+  g.explored['sol:terra'] = '1'.repeat(g.explored['sol:terra'].length); refreshExploredT(g);
+  const foe = spawnUnit(g, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', c: adj.c, r: adj.r });
+  overwatchT(g);
+  assert.ok(foe.hp < 10 || !g.units.includes(foe), 'overwatch fire hit the raider');
+  // entrenchment: +50% defense on its hex
+  m.fortified = false;
+  cap.buildings.push({ type: 'entrench', c: ml.c, r: ml.r, left: 0 });
+  endTurn(g);
+  if (g.units.includes(m) && m.loc.k === 'surf') assert.ok(defensePowerT(g, m) > d0 * 1.4, 'entrenchment boosts defense');
+  // terraforming: an engineer regreens a flats hex into grassland
+  grant(g, 't_soil', 't_green');
+  const eng = g.units.find(u => u.type === 'engineer')!;
+  const flat = footprintT(g, cap).find(h => (h.c !== cap.c || h.r !== cap.r) && ['plains', 'tundra'].includes(tileAt(gt, h.c, h.r).t) && !unitsAt(g, 'sol:terra', h.c, h.r).some(u => u.owner !== 'player'));
+  if (flat) {
+    eng.loc = { k: 'surf', body: 'sol:terra', c: flat.c, r: flat.r }; eng.mp = 2;
+    cap.stock.food = 200; cap.stock.water = 200;
+    assert.equal(startImprovement(g, eng, 'tf_regreen'), null);
+    for (let i = 0; i < 8 && tileAt(gt, flat.c, flat.r).t !== 'grass'; i++) { endTurn(g); (eng.loc as any).c = flat.c; (eng.loc as any).r = flat.r; }
+    assert.equal(tileAt(getSurface(uni(g), 'sol:terra'), flat.c, flat.r).t, 'grass', 'hex regreened');
+    assert.equal(g.terraformed?.[`sol:terra:${flat.c}:${flat.r}`], 'grass', 'terraform saved with the game');
+  }
+  // aircraft cross water and mountains at cost 1; ranges as designed
+  const uav = spawnUnit(g, 'uav', 'player', { k: 'surf', body: 'sol:terra', c: cap.c, r: cap.r }, { mp: 8 });
+  const water = gt.tiles.findIndex(t => TERRAIN[t.t].water);
+  assert.equal(moveCost(g, uav, 'sol:terra', water % gt.w, Math.floor(water / gt.w)), 1, 'drones fly over water');
+  assert.equal(UNIT_MAP.howitzer.range, 4); assert.equal(UNIT_MAP.sniper.range, 2); assert.ok(!UNIT_MAP.recon.range && UNIT_MAP.recon.mp >= 4);
+  assert.ok(UNIT_MAP.rover.tech && UNIT_MAP.apc.tech && UNIT_MAP.guntruck.tech, 'vehicles need research');
+  ok(`fortify +${Math.round((d1 / d0 - 1) * 100)}% def, overwatch, entrenchment, ${flat ? 'regreening, ' : ''}aircraft over water`);
 }
 
 // 3b. ranged fire: a sniper team hits from 2 hexes and takes no return fire; a howitzer reaches 3

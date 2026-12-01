@@ -6,7 +6,7 @@ import { FACTIONS } from '../data/factions';
 import { BUILDINGS } from '../data/buildings';
 import { UNITS } from '../data/units';
 const UNITS_ROUTE_ONLY = new Set(UNITS.filter(u => u.routeOnly).map(u => u.id));
-import { generateUniverse, type Universe } from '../world/gen';
+import { generateUniverse, useTerraform, type Universe } from '../world/gen';
 import type { Hex } from '../world/hex';
 
 export type Owner = string; // 'player' | 'raiders' | 'wild' | faction id
@@ -141,6 +141,8 @@ export interface GameState {
   pendingEvent?: string | null;
   nextEvent?: number;
   eventsSeen?: string[];
+  /** terraformed hexes: "body:c:r" -> terrain */
+  terraformed?: Record<string, import('../world/terrain').Terrain>;
   /** expedition sites excavated so far */
   expeditions?: number;
   version: 3;
@@ -171,6 +173,7 @@ export interface GameState {
 let U: Universe | null = null;
 let Useed = -1;
 export function uni(s: GameState): Universe {
+  useTerraform(s, s.terraformed ??= {});
   if (!U || Useed !== s.seed) { U = generateUniverse(s.seed); Useed = s.seed; }
   return U;
 }

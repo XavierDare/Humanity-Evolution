@@ -2,7 +2,7 @@ import type { Mods, Stock } from './types';
 import { RESEARCH_PACE } from './balance';
 import { ARTIFACTS } from './progression';
 
-export type Branch = 'survival' | 'military' | 'xenotech' | 'propulsion' | 'weapons' | 'energy' | 'logistics' | 'colonization' | 'xeno' | 'artifact';
+export type Branch = 'survival' | 'military' | 'xenotech' | 'propulsion' | 'weapons' | 'energy' | 'logistics' | 'colonization' | 'xeno' | 'artifact' | 'terraform';
 
 export const BRANCH_INFO: Record<Branch, { name: string; color: string }> = {
   survival:     { name: 'Survival & Industry', color: '#8fd16a' },
@@ -15,6 +15,7 @@ export const BRANCH_INFO: Record<Branch, { name: string; color: string }> = {
   colonization: { name: 'Colonization', color: '#d58cff' },
   xeno:         { name: 'Xeno Technologies', color: '#ff5fd2' },
   artifact:     { name: 'Artifacts', color: '#f0c674' },
+  terraform:    { name: 'Terraforming', color: '#7fd4a0' },
 };
 
 export interface TechDef {
@@ -95,7 +96,11 @@ export const TECHS: TechDef[] = [
   { id: 'm_crew', name: 'Crew-Served Weapons', branch: 'military', cost: 40, prereqs: [], desc: 'Tripod machine guns and anti-armor launchers. Unlocks the Heavy Weapons Team.' },
   { id: 'm_nbc', name: 'NBC Protective Suits', branch: 'military', cost: 35, prereqs: [], desc: 'Sealed suits and filters: infantry take 70% less fallout damage.', mods: { radProtectInf: 0.7 } },
   { id: 'm_sealed', name: 'Sealed Crew Cabins', branch: 'military', cost: 50, prereqs: ['m_veh1'], desc: 'Overpressure cabins and scrubbers: vehicles are immune to fallout.', mods: { radProtectVeh: 1 } },
-  { id: 'm_artillery', name: 'Field Artillery', branch: 'military', cost: 35, prereqs: [], desc: 'Unlocks the Self-Propelled Howitzer.' },
+  { id: 'm_motor', name: 'Motor Pool', branch: 'military', cost: 20, prereqs: [], desc: 'Get the old trucks running again. Unlocks the Scout Rover and the Gun Truck.' },
+  { id: 'm_apc', name: 'Armored Transports', branch: 'military', cost: 50, prereqs: ['m_motor'], desc: 'Unlocks the Armored Personnel Carrier (carries two squads).' },
+  { id: 'm_uav', name: 'Recon Drones', branch: 'military', cost: 60, prereqs: ['m_motor'], desc: 'Unlocks the Recon Drone: a fast, far-seeing flying scout.' },
+  { id: 'm_tiltrotor', name: 'Tiltrotor Airlift', branch: 'military', cost: 110, prereqs: ['m_aviation'], desc: 'Unlocks the Tiltrotor Transport: flies two infantry squads over any terrain.' },
+  { id: 'm_artillery', name: 'Field Artillery', branch: 'military', cost: 35, prereqs: ['m_motor'], desc: 'Unlocks the Self-Propelled Howitzer.' },
   { id: 'm_aviation', name: 'Rotorcraft Restoration', branch: 'military', cost: 45, prereqs: ['m_veh1'], desc: 'Unlocks the Attack Helicopter: fast, crosses water, above the fallout.' },
   { id: 'm_armor2', name: 'Liquid Armor Weave', branch: 'military', cost: 110, resCost: { components: 15 }, prereqs: ['m_armor1', 's_fab'], desc: '+30% infantry defense.', mods: { infantryArmor: 0.3 } },
   { id: 'm_veh2', name: 'Reactive Armor', branch: 'military', cost: 120, resCost: { components: 20 }, prereqs: ['m_veh1', 's_fab'], desc: 'Explosive reactive tiles: +30% vehicle defense.', mods: { vehicleArmor: 0.3 } },
@@ -142,6 +147,14 @@ export const TECHS: TechDef[] = [
   { id: 'c_exo', name: 'Exo-Colony Protocols', branch: 'colonization', cost: 500, prereqs: ['p_ftl'], desc: 'Unlocks Fold Colony Ships to settle other star systems.' },
 ];
 
+// ---- Terraforming: engineers remake the land
+TECHS.push(
+  { id: 't_soil', name: 'Soil Reclamation', branch: 'terraform', cost: 30, prereqs: [], desc: 'Engineers can reclaim ash, sand and glass into flats, and clear ruins and craters.' },
+  { id: 't_green', name: 'Regreening', branch: 'terraform', cost: 60, prereqs: ['t_soil'], desc: 'Engineers can turn flats and tundra into grassland (+1.5 food per hex).' },
+  { id: 't_earth', name: 'Earthworks', branch: 'terraform', cost: 55, prereqs: ['t_soil'], desc: 'Engineers can level hills into flats.' },
+  { id: 't_forest', name: 'Reforestation', branch: 'terraform', cost: 100, prereqs: ['t_green'], desc: 'Engineers can plant forests on grassland.' },
+  { id: 't_climate', name: 'Climate Stabilisation', branch: 'terraform', cost: 180, prereqs: ['t_forest'], desc: 'The weather settles: +15% food and water everywhere.', mods: { foodMult: 0.15, waterMult: 0.15 } },
+);
 // artifacts recovered on expeditions become research projects of their own
 for (const a of ARTIFACTS) TECHS.push({ id: 'a_' + a.id, name: a.tech.name, branch: 'artifact', cost: a.tech.cost, prereqs: [], desc: `${a.tech.desc} (from the ${a.name})`, mods: a.tech.mods, artifact: a.id });
 for (const t of TECHS) t.cost = Math.round(t.cost * RESEARCH_PACE);   // slower research (data/balance.ts)

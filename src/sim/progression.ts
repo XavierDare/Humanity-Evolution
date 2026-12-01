@@ -29,7 +29,7 @@ export function initProgression(s: GameState, setup: LeaderSetup = DEFAULT_LEADE
   }
   s.artifacts = [];
   s.sites = [];
-  addSites(s, 'sol:terra', 7);
+  addSites(s, 'sol:terra', 22);
   s.pendingEvent = null; s.nextEvent = 6; s.eventsSeen = [];
 }
 /** Older saves get a default leader and empty paths. */

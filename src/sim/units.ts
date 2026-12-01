@@ -11,7 +11,7 @@ import {
 } from './state';
 import { isExplored, refreshExplored, tileVisible, unitVisible } from './fog';
 import { falloutHexes, radProtection } from './fallout';
-import { gainXp } from './progression';
+import { excavate, excavateError, gainXp } from './progression';
 
 // ------------------------------------------------------------ events for the renderer (not saved)
 export type SimEvent =
@@ -19,7 +19,8 @@ export type SimEvent =
   | { k: 'move'; unit: number; body: string; path: Hex[] }
   | { k: 'battle'; body: string | null; c: number; r: number; orbit: string | null; attacker: number; defender: number | null; dmgA: number; dmgD: number; killed: number[]; attType?: string; defType?: string; defOwner?: string; attEnergy?: boolean; defEnergy?: boolean }
   | { k: 'spawn'; unit: number }
-  | { k: 'shot'; body: string; from: Hex; to: Hex; target: number; dmg: number; killed: boolean; heavy: boolean };
+  | { k: 'shot'; body: string; from: Hex; to: Hex; target: number; dmg: number; killed: boolean; heavy: boolean }
+  | { k: 'heal'; unit: number; amount: number };
 export const EVENTS: SimEvent[] = [];
 export const emit = (e: SimEvent) => { EVENTS.push(e); if (EVENTS.length > 3000) EVENTS.splice(0, 1000); };
 
@@ -91,7 +92,7 @@ export function structuresAt(s: GameState, body: string, c: number, r: number) {
     for (const x of s.settlements) if (!x.orbital) for (const b of x.buildings) {
       if (b.left) continue;
       const d = BUILDING_MAP[b.type];
-      if (!d.wall && !d.moveMult) continue;
+      if (!d.wall && !d.moveMult && !d.fort) continue;
       const k = `${x.body}:${b.c}:${b.r}`;
       (map.get(k) ?? map.set(k, []).get(k)!).push({ type: b.type, owner: x.owner });
     }
@@ -108,7 +109,8 @@ export function moveCost(s: GameState, u: Unit, body: string, c: number, r: numb
   const tile = tileAt(getSurface(uni(s), body), c, r);
   const T = TERRAIN[tile.t];
   let cost: number;
-  if (d.cat === 'water') cost = T.water ? 1 : Infinity;
+  if (d.air) cost = 1;   // aircraft fly over everything
+  else if (d.cat === 'water') cost = T.water ? 1 : Infinity;
   else if (d.amphib) cost = T.water ? 1 : T.cost;
   else if (T.water) cost = Infinity;
   else if (d.cat === 'land' && tile.t === 'mountains') cost = Infinity;
@@ -227,6 +229,27 @@ export function autoExplore(s: GameState, u: Unit): boolean {
       for (const h of [{ c: o.loc.c, r: o.loc.r }, ...neighbors(o.loc.c, o.loc.r, b.w, b.h)]) danger.add(`${h.c},${h.r}`);
     if (radProtection(s, u) < 1) for (const h of falloutHexes(s, l.body)) danger.add(`${h.c},${h.r}`);   // don't wander into fallout unprotected
     const costs = reachable({ c: l.c, r: l.r }, 40, b.w, b.h, (c, r) => moveCost(s, u, l.body, c, r));
+    // scouts on automatic go for known expedition sites first, and dig in when they get there
+    if (u.owner === 'player' && UNIT_MAP[u.type].role === 'scout') {
+      const here = s.sites?.find(x => x.body === l.body && x.c === l.c && x.r === l.r);
+      if (here) { if (!excavateError(s, u)) excavate(s, u); return true; }
+      let site: Hex | null = null, sc = Infinity;
+      for (const x of s.sites ?? []) {
+        if (x.body !== l.body || !isExplored(s, l.body, x.c, x.r) || danger.has(`${x.c},${x.r}`)) continue;
+        const cost = costs.get(x.r * b.w + x.c);
+        if (cost !== undefined && cost < sc) { sc = cost; site = { c: x.c, r: x.r }; }
+      }
+      if (site) {
+        const before = u.mp;
+        u.dest = undefined; u.waypoints = undefined;
+        moveUnitTo(s, u, site);
+        u.dest = undefined;
+        const at = u.loc as Hex;
+        if (at.c === site.c && at.r === site.r && !excavateError(s, u)) { excavate(s, u); return true; }
+        if (u.mp >= before) break;
+        continue;
+      }
+    }
     let best: Hex | null = null, bestScore = Infinity;
     const sight = UNIT_MAP[u.type].sight;
     for (const [k, cost] of costs) {
@@ -281,8 +304,11 @@ export function defensePower(s: GameState, u: Unit) {
     def *= t === 'mountains' ? 1.5 : t === 'hills' ? 1.25 : t === 'forest' || t === 'jungle' || t === 'ruins' ? 1.15 : 1;
     if (settlementAt(s, u.loc.body, u.loc.c, u.loc.r)) def *= 1.25;
     if (structuresAt(s, u.loc.body, u.loc.c, u.loc.r)?.some(x => BUILDING_MAP[x.type].wall && x.owner === u.owner)) def *= 1.5;
+    const fort = structuresAt(s, u.loc.body, u.loc.c, u.loc.r)?.find(x => BUILDING_MAP[x.type].fort && x.owner === u.owner);
+    if (fort) def *= BUILDING_MAP[fort.type].fort!;
   }
   if (human && u.route != null) def *= getMods(s).escortMult; // convoy armor research
+  if (u.fortified && u.loc.k === 'surf') def *= 1.25;          // dug in behind sandbags
   if (human) { const m = getMods(s); def *= (1 + (d.cat === 'infantry' ? m.infantryArmor : d.cat === 'land' || d.cat === 'water' ? m.vehicleArmor : 0)) * m.defenseMult; }
   return def;
 }

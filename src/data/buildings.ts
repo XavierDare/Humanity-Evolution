@@ -26,6 +26,10 @@ export interface BuildingDef {
   dmg?: number;
   /** hostile ground units cannot enter this hex */
   wall?: boolean;
+  /** terraforming job: when the crew finishes, the hex becomes this terrain and the job disappears */
+  terraform?: Terrain;
+  /** our units on this hex get this defense multiplier (field entrenchments) */
+  fort?: number;
   /** movement cost multiplier on this hex */
   moveMult?: number;
   /** per-turn maintenance; defaults by kind are applied in economy.buildingUpkeep */
@@ -155,6 +159,21 @@ export const BUILDINGS: BuildingDef[] = [
     needFeature: ['flora'], tech: 's_hydro', workers: 1, energy: 0, outputs: { food: 14 }, model: 'grove' },
   { id: 'solarfield', kind: 'improvement', name: 'Solar Field', desc: 'Rows of salvaged panels across open ground. Output depends on distance from the star.', cost: { scrap: 15, alloys: 10 }, turns: 2, where: 'surface',
     needTerrain: ['plains', 'ash', 'desert', 'glass', 'rock', 'tundra', 'grass', 'crater'], tech: 'e_solar', workers: 0, energy: 7, solar: true, model: 'solarfield' },
+  // ---- terraforming jobs (engineers; the hex changes when the work is done)
+  { id: 'tf_reclaim', kind: 'improvement', name: 'Soil Reclamation', desc: 'Scrub and till poisoned ground into workable flats (+0.5 food).', cost: { scrap: 15, water: 20 }, turns: 3, where: 'surface',
+    needTerrain: ['ash', 'desert', 'glass', 'toxic'], tech: 't_soil', terraform: 'plains', workers: 0, energy: 0, model: 'tfjob' },
+  { id: 'tf_clear', kind: 'improvement', name: 'Rubble Clearing', desc: 'Clear ruins and crater debris into level flats (+0.5 food).', cost: { water: 10 }, turns: 3, where: 'surface',
+    needTerrain: ['ruins', 'crater'], tech: 't_soil', terraform: 'plains', workers: 0, energy: 0, model: 'tfjob' },
+  { id: 'tf_regreen', kind: 'improvement', name: 'Regreening', desc: 'Seed and irrigate flats into living grassland (+1.5 food).', cost: { food: 20, water: 30 }, turns: 3, where: 'surface',
+    needTerrain: ['plains', 'tundra'], tech: 't_green', terraform: 'grass', workers: 0, energy: 0, model: 'tfjob' },
+  { id: 'tf_forest', kind: 'improvement', name: 'Reforestation', desc: 'Plant a forest on grassland (+0.5 food, +0.5 timber/scrap, cover).', cost: { food: 25, water: 25 }, turns: 4, where: 'surface',
+    needTerrain: ['grass'], tech: 't_forest', terraform: 'forest', workers: 0, energy: 0, model: 'tfjob' },
+  { id: 'tf_level', kind: 'improvement', name: 'Earthworks', desc: 'Level hills into flats for building and farming.', cost: { scrap: 20 }, turns: 4, where: 'surface',
+    needTerrain: ['hills'], tech: 't_earth', terraform: 'plains', workers: 0, energy: 0, model: 'tfjob' },
+  { id: 'entrench', kind: 'improvement', anywhere: true, name: 'Entrenchment', desc: 'Sandbag walls, trenches and wire dug by an engineer crew. Our units on this hex get +50% defense.', cost: { scrap: 10 }, turns: 1, where: 'surface',
+    workers: 0, energy: 0, fort: 1.5, model: 'entrench' },
+  { id: 'autoturret', kind: 'improvement', anywhere: true, name: 'Automated Turret', desc: 'A cheap sentry gun on a tripod: weak, but it fires at any hostile that comes within 1 hex, every turn.', cost: { scrap: 15, alloys: 8 }, turns: 1, where: 'surface',
+    workers: 0, energy: 0, range: 1, dmg: 2, model: 'autoturret' },
   { id: 'road', kind: 'improvement', anywhere: true, name: 'Road', desc: 'Graded and cleared road. Halves movement cost on this hex for everyone, convoys included.', cost: { scrap: 6 }, turns: 1, where: 'surface',
     tech: 'l_convoy', workers: 0, energy: 0, moveMult: 0.5, model: 'road' },
 

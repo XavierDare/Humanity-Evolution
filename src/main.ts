@@ -5,7 +5,7 @@ import { FACTIONS, FACTION_MAP } from './data/factions';
 import { TECH_MAP } from './data/techs';
 import { hexDist, hexesInRange, neighbors, type Hex } from './world/hex';
 import { getSurface, tileAt } from './world/gen';
-import { TERRAIN, FEATURE_INFO } from './world/terrain';
+import { TERRAIN, FEATURE_INFO, yieldText } from './world/terrain';
 import { DIFFICULTY, PACE, type Difficulty, type Pace, type LogEntry, isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
 import { newGame, endTurn, startResearch, researchable, hqOf, OWNER_NAME, OBJECTIVES } from './sim/turn';
 import { boardCarrier, razeLair, unloadCarrier, refitUnit, attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
@@ -431,7 +431,8 @@ engine.onHover = p => {
       const feat = t.f && !s.cleared.includes(`${p.body}:${p.c}:${p.r}`) ? FEATURE_INFO[t.f] : null;
       const us = s.units.filter(u => u.loc.k === 'surf' && u.loc.body === p.body && u.loc.c === p.c && u.loc.r === p.r && unitVisible(s, u));
       const fo = falloutAt(s, p.body, p.c, p.r);
-      html = `<h4>${TERRAIN[t.t].name}</h4>${fo ? `<div style="color:#c6e85a">${fo >= 1 ? 'Heavy radioactive fallout' : 'Radioactive fallout'}</div>` : ''}${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
+      const yl = yieldText(t.t), site = s.sites?.some(x => x.body === p.body && x.c === p.c && x.r === p.r);
+      html = `<h4>${TERRAIN[t.t].name}</h4>${yl ? `<div class="dim small">Yield ${yl}</div>` : ''}${site ? '<div style="color:#ffd166">Expedition site: send a scout to excavate</div>' : ''}${fo ? `<div style="color:#c6e85a">${fo >= 1 ? 'Heavy radioactive fallout' : 'Radioactive fallout'}</div>` : ''}${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
     }
     const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
     if (!(u && u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === p.body && !placing && u.route == null)) engine.showPath(null, '');

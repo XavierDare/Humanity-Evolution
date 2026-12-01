@@ -19,7 +19,7 @@ import { uni, type GameState, type Unit } from '../sim/state';
 import { EVENTS, type SimEvent } from '../sim/units';
 import { pathStyle } from '../sim/progression';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
+import { sandbagRing, applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
 import { findPath, neighbors } from '../world/hex';
@@ -163,19 +163,31 @@ function falloutPuff() {
 
 /** Water surface material: standard lighting plus a moving ripple pattern in world space. */
 function waterMaterial() {
-  const m = new THREE.MeshStandardMaterial({ color: '#2a7fb0', roughness: 0.18, metalness: 0.2, transparent: true, opacity: 0.78, flatShading: false });
+  // animated water: layered wave normals catch the sun, fresnel reflects a pale sky at grazing angles, troughs darken
+  const m = new THREE.MeshStandardMaterial({ color: '#1f6f9c', roughness: 0.08, metalness: 0.35, transparent: true, opacity: 0.86, flatShading: false });
   const uTime = { value: 0 };
   m.onBeforeCompile = sh => {
     sh.uniforms.uTime = uTime;
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vWPos;')
       .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvWPos = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nuniform float uTime; varying vec3 vWPos;')
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+uniform float uTime; varying vec3 vWPos;
+float wh(vec2 p) {
+  return sin(p.x * 1.9 + uTime * 1.2) * 0.5 + sin(p.y * 2.3 - uTime * 0.9) * 0.4
+       + sin((p.x + p.y) * 4.7 + uTime * 2.1) * 0.18 + sin((p.x - p.y) * 7.3 - uTime * 2.7) * 0.09;
+}`)
+      .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        vec2 wp = vWPos.xz; float e = 0.05;
+        float h0 = wh(wp), hx = wh(wp + vec2(e, 0.0)), hz = wh(wp + vec2(0.0, e));
+        vec3 wn = normalize(vec3(-(hx - h0) / e * 0.18, 1.0, -(hz - h0) / e * 0.18));
+        normal = normalize((viewMatrix * vec4(wn, 0.0)).xyz);
+        float crest = smoothstep(0.55, 1.05, h0);
+        diffuseColor.rgb = mix(diffuseColor.rgb * 0.7, diffuseColor.rgb * 1.15 + vec3(0.02, 0.06, 0.08), h0 * 0.5 + 0.5);
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78, 0.92, 0.98), crest * 0.35);   // foam on crests`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-        float w1 = sin(vWPos.x * 2.3 + uTime * 1.1) * sin(vWPos.z * 1.7 - uTime * 0.8);
-        float w2 = sin((vWPos.x + vWPos.z) * 4.1 - uTime * 1.9);
-        float rip = smoothstep(0.55, 1.0, w1 * 0.6 + w2 * 0.4);
-        diffuseColor.rgb = mix(diffuseColor.rgb * 0.85, vec3(0.62, 0.86, 0.95), rip * 0.45);
-        totalEmissiveRadiance += vec3(0.02, 0.06, 0.09) * rip;`);
+        vec3 vdir = normalize(cameraPosition - vWPos);
+        float fres = pow(1.0 - max(dot(vdir, vec3(0.0, 1.0, 0.0)), 0.0), 3.0);
+        totalEmissiveRadiance += vec3(0.22, 0.32, 0.4) * fres * 0.6;`);
   };
   m.userData.uTime = uTime;
   return m;
@@ -634,7 +646,7 @@ export class Engine {
       const y = top;
       if (t.t === 'forest' || t.t === 'jungle') for (let k = 0; k < 4; k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
       else if ((t.t === 'ash' || t.t === 'plains' || t.t === 'tundra') && r() < 0.3) for (let k = 0; k < 1 + Math.floor(r() * 2); k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));   // lone dead trees
-      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.2, y, p.z + (r() - 0.5) * 0.2), 0.62 + r() * 0.22]);
+      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.08, y - 0.05, p.z + (r() - 0.5) * 0.08), 0.5 + r() * 0.12]);   // sized so the base stays inside its hex
       if (t.t === 'hills') hills.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z + (r() - 0.5) * 0.3), 0.45 + r() * 0.25]);
       // loose boulders on rocky and sandy ground
       if ((t.t === 'rock' || t.t === 'desert' || t.t === 'crater' || t.t === 'tundra') && r() < 0.35) for (let k = 0; k < 1 + Math.floor(r() * 2); k++) stones.push([new THREE.Vector3(p.x + (r() - 0.5) * 1.2, y, p.z + (r() - 0.5) * 1.2), 0.35 + r() * 0.5]);
@@ -682,7 +694,7 @@ export class Engine {
         x.castShadow = true; x.receiveShadow = true; this.decorations.add(x);
       }
     };
-    scatter('mountain', peaks, kind === 'ice' ? '#ffffff' : '#c8b8a8', 1.25);
+    scatter('mountain', peaks, kind === 'ice' ? '#ffffff' : '#c8b8a8', 1.9);
     scatter('hillrock', hills, rockTint);
     for (let v = 0; v < 3; v++) scatter('rock' + v, stones.filter((_, i) => i % 3 === v), rockTint);
     // expedition sites: an excavation among old ruins, marked by a golden beacon
@@ -972,6 +984,11 @@ export class Engine {
       }
       uv.pos.copy(pos);
       (uv.obj.userData as any).hp = u.hp;
+      // fortified troops sit behind a ring of sandbags; they come down when the unit moves off
+      const bags = uv.obj.getObjectByName('sandbags');
+      const wantBags = !!u.fortified && this.view.kind === 'surface' && (d.cat === 'infantry' || d.cat === 'land');
+      if (wantBags && !bags) uv.obj.add(sandbagRing(d.cat === 'land' ? 0.42 : 0.3));
+      else if (!wantBags && bags) uv.obj.remove(bags);
       if (this.view.kind === 'surface') {
         let f = this.flags.get(u.id);
         if (!f) {
@@ -1011,6 +1028,7 @@ export class Engine {
         if (uv) uv.segs.push({ phase, pts });
         else this.pendingSegs.push({ unit: e.unit, seg: { phase, pts } });
       }
+      if (e.k === 'heal') { const u = this.s.units.find(x => x.id === e.unit); if (u && unitVisible(this.s, u)) this.fxQueue.push({ phase, e }); continue; }
       if (e.k === 'battle' || e.k === 'shot') {
         this.fxQueue.push({ phase, e });
         for (const id of e.k === 'battle' ? e.killed : e.killed ? [e.target] : []) this.pendingDeath.add(id);
@@ -1020,15 +1038,17 @@ export class Engine {
     if (EVENTS.length < this.eventCursor) this.eventCursor = EVENTS.length;
   }
   private pendingSegs: { unit: number; seg: Seg }[] = [];
-  private fxQueue: { phase: number; e: Extract<SimEvent, { k: 'battle' | 'shot' }> }[] = [];
+  private fxQueue: { phase: number; e: Extract<SimEvent, { k: 'battle' | 'shot' | 'heal' }> }[] = [];
   private phaseFxAt = -1;
   /** Units the simulation already removed but whose death has not been shown yet. */
   private pendingDeath = new Set<number>();
-  private spawnFx(e: Extract<SimEvent, { k: 'battle' | 'shot' }>) {
+  private spawnFx(e: Extract<SimEvent, { k: 'battle' | 'shot' | 'heal' }>) {
+    if (e.k === 'heal') { const p = this.uvPos(e.unit); if (p) this.damageLabel(p, `+${e.amount}`, 'heal'); return; }
     this.spawnBattleFx(e);
     setTimeout(() => this.releaseDeaths(e), e.k === 'shot' && e.heavy ? 1100 : 750);
   }
-  private releaseDeaths(e: Extract<SimEvent, { k: 'battle' | 'shot' }>) {
+  private releaseDeaths(e: Extract<SimEvent, { k: 'battle' | 'shot' | 'heal' }>) {
+    if (e.k === 'heal') return;
     for (const id of e.k === 'battle' ? e.killed : e.killed ? [e.target] : []) {
       this.pendingDeath.delete(id);
       const uv = this.unitVis.get(id);
@@ -1343,8 +1363,8 @@ export class Engine {
   sync(s: GameState) {
     this.s = s;
     if (this.view.kind === 'surface') { this.refreshTiles(); this.refreshBuildings(); }
+    this.ingestEvents();   // first: units killed in these events must stay on screen until their fight has played
     this.syncUnits();
-    this.ingestEvents();
     for (const p of [...this.pendingSegs]) { const uv = this.unitVis.get(p.unit); if (uv) { uv.segs.push(p.seg); this.pendingSegs.splice(this.pendingSegs.indexOf(p), 1); } }
     if (this.pendingSegs.length > 200) this.pendingSegs = [];
   }
@@ -1558,12 +1578,18 @@ export class Engine {
     // ambient citizens
     for (const m of this.ambient.children) {
       const w = m.userData.walk; if (!w) continue;
-      w.t += dt * w.speed;
+      { const A0 = w.spots[w.a] as THREE.Vector3, B0 = w.spots[w.b] as THREE.Vector3; w.t += dt * w.speed * 0.6 / Math.max(0.15, A0.distanceTo(B0)); }   // constant walking pace
       if (w.t >= 1) { w.t = 0; w.a = w.b; const l = w.links?.[w.a] ?? []; w.b = l.length ? l[Math.floor(Math.random() * l.length)] : w.a; }
       const A = w.spots[w.a] as THREE.Vector3, B = w.spots[w.b] as THREE.Vector3;
       m.position.lerpVectors(A, B, w.t).add(w.off);
-      m.position.y = Math.min(A.y, B.y) + 0.005 + (w.cart ? 0 : Math.abs(Math.sin(w.t * 40)) * 0.008);   // models stand on their feet/wheels
-      if (Math.hypot(B.x - A.x, B.z - A.z) > 0.01) m.rotation.y = Math.atan2(-(B.z - A.z), B.x - A.x);
+      const moving = Math.hypot(B.x - A.x, B.z - A.z) > 0.01, ph = t * (w.cart ? 3 : 9) + (w.off.x * 50);
+      m.position.y = Math.min(A.y, B.y) + 0.005 + (w.cart || !moving ? 0 : Math.abs(Math.sin(ph)) * 0.01);   // step bob
+      if (moving) {
+        const want = Math.atan2(-(B.z - A.z), B.x - A.x);
+        let d = want - m.rotation.y; d = Math.atan2(Math.sin(d), Math.cos(d)); m.rotation.y += d * Math.min(1, dt * 8);   // turn smoothly
+      }
+      m.rotation.z = w.cart ? Math.sin(ph) * 0.02 : moving ? -0.06 + Math.sin(ph) * 0.05 : 0;   // lean and sway while walking
+      m.rotation.x = w.cart ? 0 : Math.sin(ph * 0.5) * (moving ? 0.06 : 0.02);
     }
     this.animate(dt, t);
     { const cur = this.anims; this.anims = []; for (const a of cur) if (a(dt)) this.anims.push(a); } // effects may start new effects (impacts) while updating

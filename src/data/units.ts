@@ -40,6 +40,8 @@ export interface UnitDef {
   radProof?: boolean;
   /** attack reach in hexes (default 1). Targets further than 1 hex cannot shoot back unless they reach as far. */
   range?: number;
+  /** aircraft: flies over water, mountains and everything else at cost 1 */
+  air?: boolean;
   /** path-exclusive unit: needs this doctrine enacted (data/progression DOCTRINES) */
   doctrine?: string;
   /** troop carrier: how many infantry squads ride inside */
@@ -51,7 +53,7 @@ export const UNITS: UnitDef[] = [
   { id: 'marines', name: 'Marine Squad', cat: 'infantry', role: 'combat', desc: 'Survivor militia with salvaged coilguns. Holds ground, clears nests and camps.',
     cost: { alloys: 15, food: 10 }, turns: 2, facility: 'barracks', mp: 2, sight: 2, atk: 4, nrg: 1, def: 4, shield: 0, model: 'infantry', human: true, upkeep: { food: 0.4, water: 0.3 } },
   { id: 'recon', name: 'Recon Team', cat: 'infantry', role: 'scout', desc: 'Light scouts with long-range optics. Fast, hard to pin down, poor in a fight.',
-    cost: { alloys: 8, food: 6 }, turns: 1, facility: 'barracks', mp: 3, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'recon', human: true, upkeep: { food: 0.2, water: 0.2 } },
+    cost: { alloys: 8, food: 6 }, turns: 1, facility: 'barracks', mp: 4, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'recon', human: true, upkeep: { food: 0.2, water: 0.2 } },
   { id: 'exo', name: 'Exo-Trooper Squad', cat: 'infantry', role: 'combat', desc: 'Powered armor built from Vharr alloys. Heavy infantry.',
     cost: { alloys: 40, components: 10 }, turns: 3, facility: 'barracks', tech: 'x_alloys', mp: 2, sight: 2, atk: 9, nrg: 4, def: 9, shield: 0.2, model: 'exo', human: true, upkeep: { food: 0.4, water: 0.3 }, power: 1 },
 
@@ -69,24 +71,29 @@ export const UNITS: UnitDef[] = [
 
   // ---------------- Land vehicles
   { id: 'rover', name: 'Scout Rover', cat: 'land', role: 'scout', desc: 'Fast six-wheeled scout. The best way to explore a planet.',
-    cost: { scrap: 15, alloys: 10 }, turns: 1, facility: 'vehiclebay', mp: 5, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'rover', human: true, upkeep: { scrap: 0.2 } },
+    cost: { scrap: 15, alloys: 10 }, turns: 1, facility: 'vehiclebay', tech: 'm_motor', mp: 6, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'rover', human: true, upkeep: { scrap: 0.2 } },
   { id: 'hauler', name: 'Armored Hauler', cat: 'land', role: 'transport', desc: 'Cargo truck for supply routes. Also rides the orbital tether.',
     cost: { scrap: 20, alloys: 10 }, turns: 1, facility: 'vehiclebay', mp: 4, sight: 1, atk: 0, nrg: 0, def: 2, shield: 0, cargo: 30, model: 'hauler', human: true, routeOnly: true },
   { id: 'settler', name: 'Settler Convoy', cat: 'land', role: 'colony', desc: 'Carries 2k colonists and a prefab hub. Founds a new outpost.',
     cost: { alloys: 30, scrap: 20, food: 20 }, turns: 2, facility: 'vehiclebay', mp: 3, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0, model: 'settler', human: true },
   { id: 'guntruck', name: 'Gun-Truck', cat: 'land', role: 'combat', desc: 'Technical with a mass-driver autocannon. Convoy escort.',
-    cost: { scrap: 15, alloys: 15 }, turns: 1, facility: 'vehiclebay', mp: 4, sight: 2, atk: 5, nrg: 1, def: 3, shield: 0, model: 'guntruck', human: true, upkeep: { scrap: 0.3 } },
+    cost: { scrap: 15, alloys: 15 }, turns: 1, facility: 'vehiclebay', tech: 'm_motor', mp: 4, sight: 2, atk: 5, nrg: 1, def: 3, shield: 0, model: 'guntruck', human: true, upkeep: { scrap: 0.3 } },
   { id: 'tank', name: 'Railgun Tank', cat: 'land', role: 'combat', desc: 'Main battle tank with a railgun. Slow and devastating.',
     cost: { alloys: 60, components: 15 }, turns: 3, facility: 'vehiclebay', tech: 'w_md2', mp: 3, sight: 2, atk: 12, nrg: 3, def: 10, shield: 0.1, model: 'tank', human: true, upkeep: { scrap: 0.4, fuel: 0.3 }, radProof: true },
 
   { id: 'apc', name: 'Armored Personnel Carrier', cat: 'land', role: 'combat', desc: 'Eight-wheeled, NBC-sealed troop carrier with an autocannon. Carries two infantry squads, safe from fallout and fire until it is knocked out.',
-    cost: { scrap: 30, alloys: 25 }, turns: 2, facility: 'vehiclebay', mp: 4, sight: 2, atk: 4, nrg: 0, def: 8, shield: 0, model: 'apc', human: true, radProof: true, troops: 2, upkeep: { scrap: 0.3 } },
-  { id: 'howitzer', name: 'Self-Propelled Howitzer', cat: 'land', role: 'combat', desc: 'Tracked 155 mm gun. Shells targets up to 3 hexes away (no return fire): devastating, but thin armor, so keep it behind the line.',
-    cost: { alloys: 40, scrap: 20 }, turns: 3, facility: 'vehiclebay', tech: 'm_artillery', mp: 2, sight: 2, atk: 11, nrg: 0, def: 3, shield: 0, range: 3, model: 'howitzer', human: true, upkeep: { scrap: 0.4 } },
+    cost: { scrap: 30, alloys: 25 }, turns: 2, facility: 'vehiclebay', tech: 'm_apc', mp: 4, sight: 2, atk: 4, nrg: 0, def: 8, shield: 0, model: 'apc', human: true, radProof: true, troops: 2, upkeep: { scrap: 0.3 } },
+  { id: 'howitzer', name: 'Self-Propelled Howitzer', cat: 'land', role: 'combat', desc: 'Tracked 155 mm gun. Shells targets up to 4 hexes away (no return fire): devastating, but thin armor, so keep it behind the line.',
+    cost: { alloys: 40, scrap: 20 }, turns: 3, facility: 'vehiclebay', tech: 'm_artillery', mp: 2, sight: 2, atk: 11, nrg: 0, def: 3, shield: 0, range: 4, model: 'howitzer', human: true, upkeep: { scrap: 0.4 } },
   { id: 'heli', name: 'Attack Helicopter', cat: 'land', role: 'combat', desc: 'Rebuilt gunship rotorcraft. Very fast, flies over water and mountains, stays above the fallout. Burns fuel.',
-    cost: { alloys: 40, components: 5, fuel: 10 }, turns: 3, facility: 'vehiclebay', tech: 'm_aviation', mp: 6, sight: 3, atk: 8, nrg: 0, def: 4, shield: 0, amphib: true, model: 'heli', human: true, radProof: true, upkeep: { fuel: 0.5 } },
+    cost: { alloys: 40, components: 5, fuel: 10 }, turns: 3, facility: 'vehiclebay', tech: 'm_aviation', mp: 6, sight: 3, atk: 8, nrg: 0, def: 4, shield: 0, amphib: true, air: true, model: 'heli', human: true, radProof: true, upkeep: { fuel: 0.5 } },
   { id: 'drones', name: 'Combat Drone Swarm', cat: 'land', role: 'combat', desc: 'A pack of armed quadruped drones. Cheap, quick, radiation-proof; runs on power.',
     cost: { alloys: 25, components: 8 }, turns: 2, facility: 'vehiclebay', tech: 'r_drones', mp: 5, sight: 3, atk: 5, nrg: 0, def: 3, shield: 0, model: 'quadbots', human: true, robot: true, radProof: true, power: 1 },
+  // ---- aircraft
+  { id: 'uav', name: 'Recon Drone', cat: 'land', role: 'scout', desc: 'A long-endurance surveillance drone: very fast, sees far, flies over anything. Barely armed.',
+    cost: { alloys: 20, components: 6 }, turns: 2, facility: 'vehiclebay', tech: 'm_uav', mp: 8, sight: 5, atk: 1, nrg: 0, def: 1, shield: 0, amphib: true, air: true, model: 'uav', human: true, robot: true, radProof: true, power: 1 },
+  { id: 'tiltrotor', name: 'Tiltrotor Transport', cat: 'land', role: 'combat', desc: 'Carries two infantry squads over water, mountains and fallout. Unarmed apart from door guns.',
+    cost: { alloys: 50, components: 12, fuel: 10 }, turns: 3, facility: 'vehiclebay', tech: 'm_tiltrotor', mp: 6, sight: 3, atk: 2, nrg: 0, def: 5, shield: 0, amphib: true, air: true, troops: 2, model: 'tiltrotor', human: true, radProof: true, upkeep: { fuel: 0.4 } },
   // ---- path-exclusive units (unlocked by a tier-2 doctrine)
   { id: 'sentinel', name: 'Ascendancy Sentinel', cat: 'land', role: 'combat', desc: 'Terran Ascendancy war walker: steel, discipline and a rotary cannon. Human-crewed, rad-sealed.',
     cost: { alloys: 90, components: 30 }, turns: 3, facility: 'vehiclebay', doctrine: 'p2', mp: 2, sight: 3, atk: 14, nrg: 0, def: 15, shield: 0.1, model: 'mech', human: true, radProof: true, upkeep: { scrap: 0.4 } },
