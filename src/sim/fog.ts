@@ -51,6 +51,8 @@ export function visibleTiles(s: GameState, body: string): Set<number> {
     for (const bl of st.buildings) if (!bl.left && BUILDING_MAP[bl.type].sight) sight = Math.max(sight, BUILDING_MAP[bl.type].sight! + (BUILDING_MAP[bl.type].facility === 'hq' ? st.radius : 0));
     addRange(st.c, st.r, sight + getMods(s).sightBonus);
   }
+  // allies share their scouting around their capitals
+  for (const st of s.settlements) if (!st.orbital && st.body === body && s.factions[st.owner]?.status === 'alliance') addRange(st.c, st.r, st.radius + 4);
   // reconnaissance satellites see everything beneath them
   for (const u of s.units) if (u.owner === 'player' && u.orbitSat && u.loc.k === 'orbit' && u.loc.body === body && UNIT_MAP[u.type].sat === 'spy') addRange(u.orbitSat.c, u.orbitSat.r, 6);
   visCache.set(body, set);
@@ -63,6 +65,7 @@ export function refreshExplored(s: GameState) {
   for (const u of s.units) if (u.owner === 'player' && u.loc.k === 'surf') bodies.add(u.loc.body);
   for (const st of s.settlements) if (st.owner === 'player' && !st.orbital) bodies.add(st.body);
   for (const u of s.units) if (u.owner === 'player' && u.orbitSat && u.loc.k === 'orbit') bodies.add(u.loc.body);
+  for (const st of s.settlements) if (!st.orbital && s.factions[st.owner]?.status === 'alliance') bodies.add(st.body);
   for (const b of bodies) markExplored(s, b, visibleTiles(s, b));
 }
 

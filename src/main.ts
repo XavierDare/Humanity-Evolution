@@ -12,7 +12,7 @@ import { boardCarrier, razeLair, unloadCarrier, refitUnit, attackHex, autoExplor
 import { findPath } from './world/hex';
 import { autoImprove, footprint, poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
-import { declareWar, demandSubmission, sendEnvoy, signAccord } from './sim/diplomacy';
+import { declareWar, demandSubmission, formAlliance, leaveAlliance, makePeace, sendEnvoy, signAccord } from './sim/diplomacy';
 import { isExplored, tileVisible, unitVisible } from './sim/fog';
 import { Engine, OWNER_COLOR, type Pick, type ViewRef } from './render/engine';
 import {
@@ -647,8 +647,11 @@ document.addEventListener('click', e => {
     case 'refill': { const r = s.routes.find(x => x.id === Number(id))!; res(reassignConvoy(s, r, r.n), 'New convoy on the road.'); break; }
     case 'envoy': res(sendEnvoy(s, id), 'Envoy dispatched.'); break;
     case 'accord': res(signAccord(s, id)); break;
+    case 'peace': res(makePeace(s, id)); break;
+    case 'alliance': res(formAlliance(s, id)); break;
+    case 'leavealliance': askConfirm(`Leave the alliance with the ${FACTION_MAP[id].name}? The accord stays, but relations drop.`, 'Leave alliance', () => leaveAlliance(s, id)); return;
     case 'submit': res(demandSubmission(s, id), `The ${FACTION_MAP[id].name} are now our vassals.`); break;
-    case 'war': askConfirm(`Declare war on the ${FACTION_MAP[id].name}? Their forces will attack our units and settlements.`, 'Declare war', () => declareWar(s, id)); return;
+    case 'war': askConfirm(`Declare war on the ${FACTION_MAP[id].name}? Their forces will attack our units and settlements.${['accord', 'alliance'].includes(s.factions[id].status) ? ' This breaks our treaty: every civilization will trust us less.' : ''}`, 'Declare war', () => declareWar(s, id)); return;
     case 'save': save(); break;
     case 'load': { const g = load(); if (g) { s = g; sel = null; cityId = null; logCursor = s.log.length; popups.length = 0; goHome(); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
     case 'newgame': openMenu('new'); return;

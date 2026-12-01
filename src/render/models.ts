@@ -392,6 +392,18 @@ function importedUnit(key: string, c: string): THREE.Group | null {
       g.add(gunner);
       return g;
     }
+    // corpsmen in white with red crosses on their packs
+    case 'medic': return fireTeam(c, [[0.08, 0.1], [-0.08, -0.1], [0.12, -0.14]], ['recon_c', 'soldier', 'soldier'], g => {
+      for (const [x, z] of [[0.08, 0.1], [-0.08, -0.1], [0.12, -0.14]]) { const cr = G(P(rbox(0.01), mat('#e04040', { emissive: '#601010' }), [0, 0, 0], [0.012, 0.05, 0.016]), P(rbox(0.01), mat('#e04040', { emissive: '#601010' }), [0, 0, 0], [0.012, 0.016, 0.05])); cr.position.set(x - 0.04, 0.27, z); g.add(cr); }
+    }, '#d8dce0');
+    // two crew kneeling by a mortar tube on a baseplate
+    case 'mortar': {
+      const g = fireTeam(c, [[-0.12, 0.12]], ['marine_r1']);
+      const tube = G(P(cyl(10), mat('#3a4038', { metal: 0.5, rough: 0.5 }), [0, 0.09, 0], [0.035, 0.2, 0.035]), P(cyl(8), mat('#2a2e28', { rough: 0.7 }), [0, 0.006, 0], [0.12, 0.012, 0.12]));
+      tube.children[0].rotation.z = -0.6; tube.position.set(0.1, 0, 0); g.add(tube);
+      for (const [x, z] of [[-0.02, 0.06], [-0.02, -0.08]]) { const k = trooper(c, x, z, 0, x * 7, undefined, 'soldier'); for (const m of [...k.children]) if (m.userData.tag === 2) k.remove(m); k.userData.trooper.pose = 'kneel'; g.add(k); }
+      return g;
+    }
     case 'technical': return staticModel(VEHICLES, 'technical');   // raiders carry no owner marking
     case 'rover': case 'guntruck': case 'settler': case 'tank': case 'hover': case 'howitzer': return vehicle(key, c);
     case 'apc': { const m = vehicle('apc', c); m.rotation.y = Math.PI; return G(m); }   // the BTR was baked nose-back

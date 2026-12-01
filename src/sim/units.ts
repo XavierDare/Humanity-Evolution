@@ -6,7 +6,7 @@ import { bodyDistance, getSurface, lanePath, systemDistance, tileAt } from '../w
 import { findPath, hexDist, neighbors, reachable, type Hex } from '../world/hex';
 export type { Hex };
 import {
-  add, diffOf, getMods, hasTech, isHostile, log, rand, settlementAt, uni, unitsAt,
+  add, diffOf, getMods, hasTech, isHostile, log, rankOf, RANK_NAME, rand, settlementAt, uni, unitsAt,
   type GameState, type Loc, type Owner, type Settlement, type Unit,
 } from './state';
 import { isExplored, refreshExplored, tileVisible, unitVisible } from './fog';
@@ -288,12 +288,12 @@ export function attackPower(s: GameState, u: Unit, enemyShield: number) {
   const pierce = human ? Math.min(0.9, m.shieldPierce) : 0;
   if (u.refit === 'energy') {
     // M13 Gauss rifles: the squad's whole firepower is now energy, strong against shields
-    return (d.atk + d.nrg) * 1.15 * (human ? m.energyWeaponMult * m.attackMult : 1) * (0.6 + 0.6 * enemyShield);
+    return (d.atk + d.nrg) * 1.15 * (human ? m.energyWeaponMult * m.attackMult : 1) * (0.6 + 0.6 * enemyShield) * (1 + 0.1 * rankOf(u));
   }
   const kin = d.atk * (human ? m.ballisticMult : 1) * (1 - enemyShield * 0.6 * (1 - pierce));
   const nrgOn = !human || m.energyWeapons > 0;
   const nrg = nrgOn ? d.nrg * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield) : 0;
-  return (kin + nrg) * (d.robot && human ? m.robotMult : 1) * (human ? m.attackMult : 1);
+  return (kin + nrg) * (d.robot && human ? m.robotMult : 1) * (human ? m.attackMult : 1) * (1 + 0.1 * rankOf(u));
 }
 
 export function defensePower(s: GameState, u: Unit) {
@@ -310,6 +310,7 @@ export function defensePower(s: GameState, u: Unit) {
   }
   if (human && u.route != null) def *= getMods(s).escortMult; // convoy armor research
   if (u.fortified && u.loc.k === 'surf') def *= 1.25;          // dug in behind sandbags
+  def *= 1 + 0.1 * rankOf(u);                                  // veterans know how to take cover
   if (human) { const m = getMods(s); def *= (1 + (d.cat === 'infantry' ? m.infantryArmor : d.cat === 'land' || d.cat === 'water' ? m.vehicleArmor : 0)) * m.defenseMult; }
   return def;
 }
@@ -350,6 +351,11 @@ export function battle(s: GameState, att: Unit, defenders: Unit[], dist = 1): { 
     if (def.owner === 'player') { s.routes.find(r => r.convoy === def.id) && (s.routes.find(r => r.convoy === def.id)!.stats.lost++); }
   }
   if (UNIT_MAP[def.type].role === 'transport' && dmgD > 0) stealCargo(s, att, def, Math.min(1, dmgD / 10 + (def.hp <= 0 ? 1 : 0)));
+  // survivors learn: +1 experience for a fight, +2 for a kill
+  for (const [u, foe] of [[att, def], [def, att]] as const) if (u.hp > 0) {
+    const before = rankOf(u); u.xp = (u.xp ?? 0) + (foe.hp <= 0 ? 2 : 1);
+    if (rankOf(u) > before && u.owner === 'player') log(s, `${unitLabel(s, u)} is now ${RANK_NAME[rankOf(u)]}: +${rankOf(u) * 10}% attack and defense.`, 'good');
+  }
   for (const u of [def, att]) if (u.hp <= 0) { killed.push(u.id); killUnit(s, u); }
   if (killed.includes(def.id) && att.owner === 'player') gainXp(s, 3);   // the leader learns from every victory
   emit({ k: 'battle', body: where.k === 'surf' ? where.body : null, c: where.k === 'surf' ? where.c : 0, r: where.k === 'surf' ? where.r : 0,

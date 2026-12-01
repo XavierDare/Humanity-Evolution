@@ -218,6 +218,7 @@ export function canTrain(s: GameState, st: Settlement, unitId: string): string |
   if (!u.human) return 'Not buildable';
   if (u.tech && !hasTech(s, u.tech)) return 'Requires research';
   if (u.doctrine && !s.paths?.doctrines.includes(u.doctrine)) return 'Requires a path doctrine';
+  if (u.needsAlly && !Object.values(s.factions).some(f => f.status === 'alliance' || f.status === 'vassal')) return 'Needs an alien ally or vassal';
   if (u.routeOnly) return 'Supply vehicles are bought by supply routes';
   if (u.facility === 'none') return st.orbital ? 'Surface settlements only' : u.sat && !hasTech(s, 'p_thrusters') ? 'Requires rockets (Sub-Light Thrusters)' : null;
   if (!hasFacility(st, u.facility)) return `Needs a ${({ barracks: 'Barracks', vehiclebay: 'Vehicle Bay', naval: 'Naval Dock', launch: 'Launch Complex', orbitalyard: 'Orbital Shipyard', foldyard: 'Fold Drive Yard' } as Record<string, string>)[u.facility] ?? u.facility}`;

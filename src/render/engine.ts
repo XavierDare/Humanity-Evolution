@@ -15,7 +15,7 @@ import { TERRAIN, FEATURE_INFO } from '../world/terrain';
 import { bodyPos, getSurface, tileAt, type Universe } from '../world/gen';
 import { HEX_SIZE, hexToWorld, hexesInRange as hexesInRangeW, type Hex } from '../world/hex';
 import { mulberry, hashStr } from '../world/rng';
-import { uni, type GameState, type Unit } from '../sim/state';
+import { RANK_NAME, rankOf, uni, type GameState, type Unit } from '../sim/state';
 import { EVENTS, type SimEvent } from '../sim/units';
 import { pathStyle } from '../sim/progression';
 import { SAT_INFO, satKind, satellitesOver } from '../sim/satellites';
@@ -380,7 +380,7 @@ export class Engine {
         const ring = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.07, 6, 32), new THREE.MeshBasicMaterial({ color: FACTION_MAP[sys.faction!].color }));
         ring.position.copy(p); ring.rotation.x = Math.PI / 2; this.root.add(ring);
       }
-      const statusTag = fac && ['war', 'accord', 'occupied', 'vassal'].includes(fac.status) ? ` (${fac.status})` : '';
+      const statusTag = fac && ['war', 'accord', 'alliance', 'occupied', 'vassal'].includes(fac.status) ? ` (${fac.status})` : '';
       labels.push({ text: explored ? `${sys.name}${statusTag}` : `${sys.name} (?)`, pos: p.clone().add(new THREE.Vector3(0, -2.4, 0)), cls: explored ? '' : 'dim' });
     }
     for (const sys of Object.values(U.systems)) for (const n of sys.lanes) {
@@ -1007,7 +1007,7 @@ export class Engine {
         const catIcon = ({ infantry: 'infantry', land: 'vehicle', water: 'boat', space: 'space', ftl: 'ftl' } as Record<string, string>)[d.cat];
         const roleIcon = d.role === 'transport' ? 'transport' : d.role === 'colony' ? 'colony' : d.role === 'scout' ? 'scout' : catIcon;
         const hpc = u.hp > 6 ? '#8fd16a' : u.hp > 3 ? '#ffc04d' : '#ff6b5e';
-        const html = `<div class="sh" style="--bc:${OWNER_COLOR(u.owner)}">${icon(roleIcon, '', 14)}</div><div class="hb"><div style="width:${u.hp * 10}%;background:${hpc}"></div></div>${u.count > 1 ? `<span class="cnt">×${u.count}</span>` : ''}${d.troops ? (() => { const n = s.units.filter(x => x.loc.k === 'aboard' && x.loc.carrier === u.id).length; return n ? `<span class="cnt" title="Troops aboard">+${n}</span>` : ''; })() : ''}`;
+        const html = `<div class="sh" style="--bc:${OWNER_COLOR(u.owner)}">${icon(roleIcon, '', 14)}</div><div class="hb"><div style="width:${u.hp * 10}%;background:${hpc}"></div></div>${u.count > 1 ? `<span class="cnt">×${u.count}</span>` : ''}${rankOf(u) ? `<span class="rank r${rankOf(u)}" title="${RANK_NAME[rankOf(u)]}">${'^'.repeat(rankOf(u))}</span>` : ''}${d.troops ? (() => { const n = s.units.filter(x => x.loc.k === 'aboard' && x.loc.carrier === u.id).length; return n ? `<span class="cnt" title="Troops aboard">+${n}</span>` : ''; })() : ''}`;
         if (f.dataset.h !== html) { f.innerHTML = html; f.dataset.h = html; }
         f.style.setProperty('--bc', OWNER_COLOR(u.owner));
         f.classList.toggle('sel', this.selectedUnit === u.id);

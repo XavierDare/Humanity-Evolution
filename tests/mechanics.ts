@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw, researchable as researchableT } from '../src/sim/turn';
 import { addAffinity as addAffinityT, choosePerk as choosePerkT, enactDoctrine as enactDoctrineT, excavate as excavateT, excavateError as excavateErrorT, gainXp as gainXpT, resolveEvent as resolveEventT, tickEvents as tickEventsT } from '../src/sim/progression';
-import { getMods as getModsT } from '../src/sim/state';
+import { getMods as getModsT, isHostile as isHostileT } from '../src/sim/state';
 import { deploySatellite as deploySatT, salvageWreck as salvageWreckT } from '../src/sim/satellites';
 import { canTrain as canTrainT, deployUnit as deployUnitT } from '../src/sim/economy';
 import { orderTransit as orderTransitT } from '../src/sim/units';
@@ -12,11 +12,11 @@ import { overwatch as overwatchT } from '../src/sim/ai';
 import { footprint as footprintT } from '../src/sim/economy';
 import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
 import { razeError, razeLair, boardCarrier, boardError, unloadCarrier, passengers, killUnit, refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
-import { autoImprove, placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
+import { autoImprove, canTrain, placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
 import { deleteRoute } from '../src/sim/logistics';
 import { isExplored, refreshExplored as refreshExploredT } from '../src/sim/fog';
 import { createRoute } from '../src/sim/logistics';
-import { signAccord } from '../src/sim/diplomacy';
+import { declareWar, formAlliance, makePeace, signAccord } from '../src/sim/diplomacy';
 import { BUILDING_MAP } from '../src/data/buildings';
 import { UNIT_MAP } from '../src/data/units';
 import { getSurface, tileAt } from '../src/world/gen';
@@ -486,6 +486,45 @@ s.factions.talkesh.relation = 70;
 assert.equal(signAccord(s, 'talkesh'), null);
 assert.ok(s.research.done.includes('f_talkesh'));
 ok('accord signed, Fold-Pocket Cargo Holds acquired');
+
+// 7b. alliance: research bonus, allies join our wars, auxiliaries, peace, betrayal
+{
+  const r0 = getModsT(s).researchMult;
+  s.factions.talkesh.relation = 85; s.credits += 500;
+  assert.equal(formAlliance(s, 'talkesh'), null);
+  assert.equal(s.factions.talkesh.status, 'alliance');
+  assert.ok(getModsT(s).researchMult > r0 + 0.04, 'allies share research');
+  assert.equal(canTrain(s, hq, 'x_aux'), null, 'auxiliaries available with an ally');
+  const enemy = Object.keys(s.factions).find(f => f !== 'talkesh' && f !== 'vharr' && s.factions[f].status !== 'occupied')!;
+  s.factions[enemy].contacted = true;
+  declareWar(s, enemy);
+  assert.ok(s.factionWars?.includes(['talkesh', enemy].sort().join('|')), 'ally joined the war');
+  assert.ok(isHostileT(s, 'talkesh', enemy), 'allied and enemy aliens now fight each other');
+  s.factions[enemy].relation = -50;
+  assert.equal(makePeace(s, enemy), null);
+  assert.equal(s.factions[enemy].status, 'contact');
+  const other = Object.keys(s.factions).find(f => f !== 'talkesh' && f !== enemy && s.factions[f].contacted && s.factions[f].status !== 'occupied');
+  const before = other ? s.factions[other].relation : 0;
+  declareWar(s, 'talkesh');
+  assert.ok(s.factions.talkesh.relation <= -100, 'betrayed ally furious');
+  if (other) assert.ok(s.factions[other].relation < before - 20, 'betrayal angers others');
+  s.factions.talkesh.status = 'accord'; s.factions.talkesh.relation = 70;
+  ok(`alliance with the Tal'Kesh: +research, joined war on ${enemy}, peace made, betrayal punished`);
+}
+
+// 7c. medic heals neighbours, mortar fires at range 2, veterans get stronger
+{
+  const g = newGame(98), cap2 = hqOf(g), gt = getSurface(uni(g), 'sol:terra');
+  const m = g.units.find(u => u.type === 'marines')!, l = m.loc as any;
+  const med = spawnUnit(g, 'medic', 'player', { k: 'surf', body: 'sol:terra', c: l.c, r: l.r }, { mp: 2 });
+  m.hp = 4; m.acted = true; endTurn(g);
+  if (g.units.includes(m)) assert.ok(m.hp >= 6, `medic healed the squad (${m.hp})`);
+  const a0 = attackPower(g, m, 0); m.xp = 6;
+  assert.ok(attackPower(g, m, 0) > a0 * 1.15, 'elite squads hit harder');
+  assert.equal(UNIT_MAP.mortar.range, 2);
+  void med; void cap2; void gt;
+  ok('medic heals neighbours, elite +20%, mortar range 2');
+}
 
 // 8. Vharr raid fleet arrives in Sol after thrusters
 s.factions.vharr.raidTimer = 1;

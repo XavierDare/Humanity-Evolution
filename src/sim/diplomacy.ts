@@ -67,7 +67,7 @@ export function sendEnvoy(s: GameState, fid: string): string | null {
 export function signAccord(s: GameState, fid: string): string | null {
   const f = s.factions[fid], d = FACTION_MAP[fid];
   if (!f.contacted || f.relation < 60) return 'Relations must reach 60';
-  if (f.status === 'accord' || f.status === 'occupied' || f.status === 'vassal') return 'Not possible now';
+  if (f.status === 'accord' || f.status === 'alliance' || f.status === 'occupied' || f.status === 'vassal') return 'Not possible now';
   f.status = 'accord'; f.knowledge = 100;
   acquireTech(s, d.tech.id, d.starfaring ? `the ${d.name} Accord` : `an Uplift Pact with the ${d.name}`);
   return null;
@@ -97,8 +97,66 @@ export function demandSubmission(s: GameState, fid: string): string | null {
 
 export function declareWar(s: GameState, fid: string) {
   const f = s.factions[fid];
-  f.status = 'war'; f.relation = Math.min(f.relation, -60);
+  const betrayal = f.status === 'alliance' || f.status === 'accord';
+  f.status = 'war'; f.relation = Math.min(f.relation, betrayal ? -100 : -60);
   log(s, `⚔ We are at war with the ${FACTION_MAP[fid].name}.`, 'bad');
+  if (betrayal) {
+    // breaking a treaty: everyone who knows us trusts us less
+    for (const o of FACTIONS) if (o.id !== fid && s.factions[o.id].contacted) s.factions[o.id].relation -= 25;
+    log(s, `Word of our betrayal of the ${FACTION_MAP[fid].name} spreads. Every civilization trusts us less.`, 'bad');
+  }
+  alliesJoin(s, fid);
+}
+/** Our allies declare war on whoever we are fighting. */
+function alliesJoin(s: GameState, enemy: string) {
+  for (const o of FACTIONS) {
+    if (o.id === enemy || s.factions[o.id].status !== 'alliance') continue;
+    const pair = [o.id, enemy].sort().join('|');
+    if ((s.factionWars ??= []).includes(pair)) continue;
+    s.factionWars.push(pair);
+    log(s, `⚔ Our allies the ${o.name} declare war on the ${FACTION_MAP[enemy].name}.`, 'story');
+  }
+}
+/** Cost in credits of making peace with an enemy. */
+export const peaceCost = (s: GameState, fid: string) => Math.round((FACTION_MAP[fid].starfaring ? 120 : 60) + Math.max(0, -s.factions[fid].relation - 60) * 2);
+export function peaceError(s: GameState, fid: string): string | null {
+  const f = s.factions[fid];
+  if (f.status !== 'war') return 'We are not at war';
+  if (fid === 'vharr') return 'The Vharr do not make peace with prey';
+  if (f.relation < -90) return 'They are too angry to talk (send envoys, win battles)';
+  if (s.credits < peaceCost(s, fid)) return `Need ${peaceCost(s, fid)} credits in reparations`;
+  return null;
+}
+export function makePeace(s: GameState, fid: string): string | null {
+  const err = peaceError(s, fid); if (err) return err;
+  const f = s.factions[fid];
+  s.credits -= peaceCost(s, fid);
+  f.status = 'contact'; f.relation = Math.max(f.relation, -30) + 10;
+  for (const o of FACTIONS) if (s.factions[o.id].status === 'alliance') s.factionWars = (s.factionWars ?? []).filter(p => p !== [o.id, fid].sort().join('|'));
+  log(s, `☮ Peace signed with the ${FACTION_MAP[fid].name}.`, 'good');
+  return null;
+}
+export function allianceError(s: GameState, fid: string): string | null {
+  const f = s.factions[fid];
+  if (f.status !== 'accord') return 'Sign an accord first';
+  if (f.relation < 80) return 'Relations must reach 80';
+  if (s.credits < 100) return 'Need 100 credits for the treaty summit';
+  return null;
+}
+/** A full military alliance: they join our wars, share scouting and science, and send aid. */
+export function formAlliance(s: GameState, fid: string): string | null {
+  const err = allianceError(s, fid); if (err) return err;
+  const f = s.factions[fid];
+  s.credits -= 100; f.status = 'alliance';
+  log(s, `🤝 Alliance formed with the ${FACTION_MAP[fid].name}! They will fight our enemies, share their research and send aid.`, 'story');
+  for (const o of FACTIONS) if (s.factions[o.id].status === 'war') alliesJoin(s, o.id);
+  return null;
+}
+export function leaveAlliance(s: GameState, fid: string): string | null {
+  const f = s.factions[fid]; if (f.status !== 'alliance') return 'Not allied';
+  f.status = 'accord'; f.relation -= 20;
+  log(s, `The alliance with the ${FACTION_MAP[fid].name} is dissolved. The accord remains.`, 'bad');
+  return null;
 }
 
 export function captureCapital(s: GameState, st: Settlement) {
@@ -126,7 +184,12 @@ export function tickDiplomacy(s: GameState) {
     const f = s.factions[d.id];
     if (f.envoyCooldown > 0) f.envoyCooldown--;
     if (!f.contacted || f.status === 'occupied' || f.status === 'vassal') continue;
-    if (f.status !== 'accord') f.relation += (d.baseRelation - f.relation) * 0.01;
+    if (f.status !== 'accord' && f.status !== 'alliance') f.relation += (d.baseRelation - f.relation) * 0.01;
+    // allies send aid every 12 turns: some of what they trade in, delivered to our capital
+    if (f.status === 'alliance' && s.turn % 12 === 0) {
+      const hq = s.settlements.find(x => x.id === s.hq);
+      if (hq) { for (const r of d.offers) hq.stock[r] = (hq.stock[r] ?? 0) + 20; log(s, `The ${d.name} send aid: ${d.offers.map(r => `20 ${r}`).join(', ')}.`, 'good'); }
+    }
     // study: observation posts in player settlements near their capital
     const cap = s.settlements.find(x => x.owner === d.id && !x.orbital);
     if (cap) {
@@ -136,7 +199,7 @@ export function tickDiplomacy(s: GameState) {
     // studying them only prepares the ground: their technology must be traded for (accord), taken by
     // conquest, or surrendered by a vassal
     if (d.temperament === 'aggressive') {
-      if (f.status === 'contact' && f.relation <= -50) declareWar(s, d.id);
+      if (f.status === 'contact' && f.relation <= -50) { declareWar(s, d.id); log(s, `The ${d.name} have declared war on us!`, 'bad'); }
       else if (f.status === 'war' && f.relation > -30) { f.status = 'contact'; log(s, `The ${d.name} agree to a ceasefire.`, 'good'); }
     }
   }

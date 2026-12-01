@@ -6,11 +6,11 @@ import { BRANCH_INFO, TECHS, TECH_MAP, type TechDef } from '../data/techs';
 import { FACTIONS, FACTION_MAP } from '../data/factions';
 import { BODY_KIND_INFO, bodyDistance, getSurface, lanePath, tileAt } from '../world/gen';
 import { TERRAIN, FEATURE_INFO } from '../world/terrain';
-import { canAfford, getMods, hasTech, paceOf, paceTurns, pathLevel, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
+import { canAfford, getMods, hasTech, paceOf, paceTurns, pathLevel, rankOf, RANK_NAME, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
 import { buildingUpkeep, canFoundStation, canImprove, canPlace, canTrain, cityCap, cityUsed, engineerBusy, footprint, improvementOwner, improvementSpots, maxModules, STATION_COST } from '../sim/economy';
 import { canFoundAt, colonyTechFor, ftlLegTurns, unitLabel } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { envoyCost, submissionError } from '../sim/diplomacy';
+import { allianceError, envoyCost, peaceCost, peaceError, submissionError } from '../sim/diplomacy';
 import { OBJECTIVES, OWNER_NAME, hqOf, researchRate, researchable, totalPop } from '../sim/turn';
 import { docksUsed } from '../sim/logistics';
 import { OWNER_COLOR } from '../render/engine';
@@ -174,6 +174,8 @@ function unitPanel(s: GameState, u: Unit) {
     d.cargo ? stat('cargo', `${d.cargo * u.count}`, '<h4>Cargo capacity</h4>', '#f4d995') : '',
     own && upkeepText(d) ? stat('workers', upkeepText(d).replace(/ (food|water|scrap|fuel|power|components)/g, (_, w) => ' ' + w.slice(0, 4)), `<h4>Upkeep per turn</h4>${esc(upkeepText(d))}, paid by the capital's network. Shortages wear the unit down.`, '#f4d995') : '',
     d.sat ? stat('fuel', u.orbitSat ? `${u.orbitSat.fuel}/${u.orbitSat.max}` : `${maxFuel(s, d.sat)}`, `<h4>Station-keeping fuel</h4>Turns until the satellite falls. ${esc(SAT_INFO[d.sat].short)}, radius ${SAT_INFO[d.sat].radius}.`, u.orbitSat && u.orbitSat.fuel <= 3 ? '#ff6b5e' : '#ffb070') : '',
+    rankOf(u) || (u.xp ?? 0) ? stat('star', RANK_NAME[rankOf(u)] || `${u.xp} xp`, `<h4>Experience</h4>${u.xp ?? 0} combat experience. Veteran at 3 (+10% attack and defense), Elite at 6 (+20%). +1 per fight survived, +2 per kill.`, rankOf(u) ? '#f4d995' : '#8fa3b6') : '',
+    d.medic ? stat('workers', `heals ${d.medic}`, '<h4>Field medic</h4>Heals friendly units on and next to this hex each turn.', '#8fff9a') : '',
     d.radProof ? stat('warning', 'rad-proof', '<h4>Radiation proof</h4>Takes no damage in fallout.', '#c6e85a') : '',
   ].join('');
   const cargo = Object.entries(u.cargo).filter(([, v]) => v).map(([k, v]) => `<span class="stat">${resIco(k as Res, 13)}${fmt(v as number)}</span>`).join('');
@@ -566,19 +568,21 @@ function logistics(s: GameState) {
 
 function diplomacy(s: GameState) {
   const accords = FACTIONS.filter(f => f.starfaring && s.factions[f.id].status === 'accord').length;
-  return `<p class="dim">A civilization's technology can only be <b>traded for</b> (envoys and trade raise relations; an Accord at 60 hands it over), <b>taken by conquest</b> (capture their capital) or <b>surrendered by a vassal</b> (beat them in war, then demand submission). Study and trade raise Knowledge, which shows how well we understand them. Star-faring accords: <b class="gold">${accords}/5</b> for the Concord victory.</p>
+  return `<p class="dim"><b>Relations:</b> envoys and trade build trust; at 60 sign an <b>Accord</b>, at 80 form an <b>Alliance</b> (they join our wars, share scouting and research, send aid, and lend auxiliary troops). Wars can end in peace (reparations) or submission. Betraying a treaty angers everyone. A civilization's technology can only be <b>traded for</b> (envoys and trade raise relations; an Accord at 60 hands it over), <b>taken by conquest</b> (capture their capital) or <b>surrendered by a vassal</b> (beat them in war, then demand submission). Study and trade raise Knowledge, which shows how well we understand them. Star-faring accords: <b class="gold">${accords}/5</b> for the Concord victory.</p>
   <div class="fgrid">${FACTIONS.map(f => {
     const fs = s.factions[f.id];
     if (!fs.contacted) return `<div class="fcard unknown" style="--fc:#556"><div class="top">${emblem(f.id, '#556', 56)}<div><h3 style="color:#778">Unknown civilization</h3><div class="small dim">Somewhere in the ${f.starfaring ? 'stars' : 'dark'}. Explore to make contact.</div></div></div></div>`;
     const cap = s.settlements.find(x => x.owner === f.id && !x.orbital);
-    const stc = fs.status === 'war' ? '#ff6b5e' : fs.status === 'accord' ? '#8fd16a' : fs.status === 'occupied' || fs.status === 'vassal' ? '#ffc04d' : '#8fa3b6';
+    const stc = fs.status === 'war' ? '#ff6b5e' : fs.status === 'alliance' ? '#5fd3e6' : fs.status === 'accord' ? '#8fd16a' : fs.status === 'occupied' || fs.status === 'vassal' ? '#ffc04d' : '#8fa3b6';
     const envErr = fs.envoyCooldown > 0 ? `Envoy returns in ${fs.envoyCooldown} turns` : s.credits < envoyCost(f.id) ? `Need ${envoyCost(f.id)} credits` : fs.status === 'occupied' ? 'Occupied' : null;
     return `<div class="fcard" style="--fc:${f.color}"><div class="top">${emblem(f.id, f.color, 56)}<div style="flex:1"><h3>${esc(f.name)}</h3><div class="small dim">${esc(f.species)} · ${f.starfaring ? 'Star-faring' : 'Pre-FTL'} · ${f.temperament}</div></div><span class="badge2" style="color:${stc}">${fs.status}</span></div>
       <div class="mrow" style="margin-top:8px"><span>Relations</span><div class="meter"><div style="width:${(fs.relation + 100) / 2}%;background:${fs.relation >= 0 ? '#8fd16a' : '#ff6b5e'}"></div><span>${fmt(fs.relation)}</span></div></div>
       <div class="mrow"><span>Knowledge</span><div class="meter"><div style="width:${fs.knowledge}%;background:#ff5fd2"></div><span>${fmt(fs.knowledge)}%</span></div></div>
+      ${(() => { const wars = (s.factionWars ?? []).filter(p => p.split('|').includes(f.id)).map(p => p.split('|').find(x => x !== f.id)!).filter(o => s.factions[o].contacted); return wars.length ? `<div class="small bad" style="margin-top:4px">At war with: ${wars.map(o => esc(FACTION_MAP[o].name)).join(', ')}</div>` : ''; })()}
+      ${fs.status === 'alliance' ? '<div class="small good" style="margin-top:4px">Allied: joins our wars, shares scouting and +5% research, sends aid every 12 turns, lends auxiliaries</div>' : ''}
       <div class="small" style="margin:6px 0">Technology: <b>${esc(f.tech.name)}</b> ${hasTech(s, f.tech.id) ? '<span class="good">✓ acquired</span>' : `<span class="dim">— ${esc(f.tech.desc)}</span>`}</div>
       <div class="small">Wants ${f.wants.map(r => resIco(r, 14)).join('')} &nbsp; Sells ${f.offers.map(r => resIco(r, 14)).join('')}</div>
-      <div class="actions" style="padding:8px 0 0">${btn('envoy', `Envoy ${envoyCost(f.id)}₡`, { id: f.id, cls: 'sm', dis: envErr })}${btn('accord', f.starfaring ? 'Accord' : 'Uplift pact', { id: f.id, cls: 'sm gold', dis: fs.status === 'accord' || fs.status === 'occupied' || fs.status === 'vassal' ? 'Already ours' : fs.relation < 60 ? 'Needs 60 relations' : null })}${cap ? btn('newroute', 'Trade route', { arg: String(cap.id), cls: 'sm', dis: fs.status === 'war' || fs.relation < -20 ? 'They refuse to trade' : null }) : ''}${cap ? btn('selst', 'Capital', { id: cap.id, cls: 'sm' }) : ''}${fs.status === 'war' ? btn('submit', 'Demand submission', { id: f.id, cls: 'sm gold', dis: submissionError(s, f.id) }) : ''}${btn('war', 'Declare war', { id: f.id, cls: 'sm red', dis: fs.status === 'war' || fs.status === 'occupied' || fs.status === 'vassal' ? 'Not now' : null })}</div></div>`;
+      <div class="actions" style="padding:8px 0 0">${btn('envoy', `Envoy ${envoyCost(f.id)}₡`, { id: f.id, cls: 'sm', dis: envErr })}${btn('accord', f.starfaring ? 'Accord' : 'Uplift pact', { id: f.id, cls: 'sm gold', dis: ['accord', 'alliance', 'occupied', 'vassal'].includes(fs.status) ? 'Already ours' : fs.relation < 60 ? 'Needs 60 relations' : null })}${cap ? btn('newroute', 'Trade route', { arg: String(cap.id), cls: 'sm', dis: fs.status === 'war' || fs.relation < -20 ? 'They refuse to trade' : null }) : ''}${cap ? btn('selst', 'Capital', { id: cap.id, cls: 'sm' }) : ''}${fs.status === 'war' ? btn('submit', 'Demand submission', { id: f.id, cls: 'sm gold', dis: submissionError(s, f.id) }) + btn('peace', `Make peace ${peaceCost(s, f.id)}₡`, { id: f.id, cls: 'sm', dis: peaceError(s, f.id) }) : ''}${fs.status === 'accord' ? btn('alliance', 'Form alliance 100₡', { id: f.id, cls: 'sm gold', dis: allianceError(s, f.id) }) : ''}${fs.status === 'alliance' ? btn('leavealliance', 'Leave alliance', { id: f.id, cls: 'sm' }) : ''}${btn('war', 'Declare war', { id: f.id, cls: 'sm red', dis: fs.status === 'war' || fs.status === 'occupied' || fs.status === 'vassal' ? 'Not now' : null })}</div></div>`;
   }).join('')}</div>`;
 }
 

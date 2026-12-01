@@ -447,3 +447,5 @@ body.phone #screen > .frame { zoom: 0.85; }
 .yields-box > summary::before { content: '\25B8'; color: var(--dim); }
 .yields-box[open] > summary::before { content: '\25BE'; }
 .yields-box .yields { border-bottom: none; }
+.uflag .rank { position: absolute; top: -9px; left: -8px; font: 900 11px var(--f-title); color: #f4d995; text-shadow: 0 0 3px #000, 0 0 2px #000; letter-spacing: -2px; transform: scaleX(1.4); }
+.uflag .rank.r2 { color: #ffb347; }

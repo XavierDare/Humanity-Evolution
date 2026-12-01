@@ -37,6 +37,8 @@ export interface Unit {
   refit?: 'energy';    // re-armed with energy weapons (Marine Squads after Pulse Lasers)
   surveyed?: string;   // body surveyed last turn
   fortified?: boolean; // player sentry: don't ask for orders
+  /** combat experience: 3 = Veteran, 6 = Elite */
+  xp?: number;
   /** a deployed satellite: the hex it is parked over and the fuel (turns) it has left */
   orbitSat?: { c: number; r: number; fuel: number; max: number };
   name?: string;
@@ -99,7 +101,7 @@ export interface FactionState {
   contacted: boolean;
   relation: number;
   knowledge: number;
-  status: 'unknown' | 'contact' | 'accord' | 'war' | 'occupied' | 'vassal';
+  status: 'unknown' | 'contact' | 'accord' | 'alliance' | 'war' | 'occupied' | 'vassal';
   envoyCooldown: number;
   traded: number;
   raidTimer: number;
@@ -143,6 +145,8 @@ export interface GameState {
   pendingEvent?: string | null;
   nextEvent?: number;
   eventsSeen?: string[];
+  /** wars between alien factions: "a|b" pairs (alphabetical) */
+  factionWars?: string[];
   /** fallen satellites waiting for an engineer crew to salvage them */
   debris?: { id: number; body: string; c: number; r: number; name: string; loot: Partial<Record<import('../data/types').Res, number>> }[];
   /** terraformed hexes: "body:c:r" -> terrain */
@@ -200,7 +204,8 @@ export const hasTech = (s: GameState, id: string) => s.research.done.includes(id
 let modsCache: { key: string; mods: Mods } | null = null;
 export function getMods(s: GameState): Mods {
   const L = s.leader, P = s.paths;
-  const key = s.research.done.join(',') + '|' + (L ? L.background + L.traits.join() + L.perks.join() : '') + '|' + (P ? [pathLevel(P.purity), pathLevel(P.hybrid), pathLevel(P.xeno), P.doctrines.join()].join() : '');
+  const allies = Object.values(s.factions ?? {}).filter(f => f.status === 'alliance').length;
+  const key = allies + ':' + s.research.done.join(',') + '|' + (L ? L.background + L.traits.join() + L.perks.join() : '') + '|' + (P ? [pathLevel(P.purity), pathLevel(P.hybrid), pathLevel(P.xeno), P.doctrines.join()].join() : '');
   if (modsCache && modsCache.key === key) return modsCache.mods;
   const m: Mods = { ...BASE_MODS };
   const addMods = (mods?: Partial<Mods>, times = 1) => { if (mods) for (const [k, v] of Object.entries(mods)) (m as any)[k] += (v as number) * times; };
@@ -214,6 +219,7 @@ export function getMods(s: GameState): Mods {
     for (const id of ['purity', 'hybrid', 'xeno'] as const) addMods(PATHS[id].perLevel, pathLevel(P[id]));
     for (const d of P.doctrines) addMods(DOCTRINE_MAP[d]?.mods);
   }
+  m.researchMult += 0.05 * allies;   // allied scientists share their work
   modsCache = { key, mods: m };
   return m;
 }
@@ -252,11 +258,14 @@ export function settlementCovering(s: GameState, body: string, c: number, r: num
   return s.settlements.find(x => !x.orbital && x.body === body && x.buildings.some(b => b.c === c && b.r === r));
 }
 
+/** 0 recruit, 1 veteran, 2 elite */
+export const rankOf = (u: { xp?: number }) => (u.xp ?? 0) >= 6 ? 2 : (u.xp ?? 0) >= 3 ? 1 : 0;
+export const RANK_NAME = ['', 'Veteran', 'Elite'];
 export const isHostile = (s: GameState, a: Owner, b: Owner) => {
   if (a === b) return false;
   if (a === 'raiders' || b === 'raiders' || a === 'wild' || b === 'wild') return true;
   const other = a === 'player' ? b : b === 'player' ? a : null;
-  if (!other) return false;
+  if (!other) return !!s.factionWars?.includes([a, b].sort().join('|'));   // aliens at war with each other
   return s.factions[other]?.status === 'war';
 };
 

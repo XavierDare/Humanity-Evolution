@@ -12,7 +12,7 @@ import { autoImprove, tickSettlement, newSettlement, footprint, improvementSpots
 import { aiTurn, overwatch, populateWorld, turretFire } from './ai';
 import { tickRoutes, continueFtlConvoys } from './logistics';
 import { advanceSpace, autoExplore, continueOrders, emit, moveCost, spawnUnit } from './units';
-import { hexesInRange } from '../world/hex';
+import { hexDist, hexesInRange } from '../world/hex';
 import { refreshExplored } from './fog';
 import { checkContacts, tickDiplomacy, discoverSystem } from './diplomacy';
 import { initFallout, tickFallout } from './fallout';
@@ -220,11 +220,19 @@ function upkeep(s: GameState) {
     else if (u.auto === 'improve') autoImprove(s, u);
     else if (u.dest || u.waypoints?.length) continueOrders(s, u);
   }
+  // field medics patch up everyone around them
+  for (const m of s.units) {
+    const heal = UNIT_MAP[m.type].medic; if (!heal || m.owner !== 'player' || m.loc.k !== 'surf') continue;
+    const l = m.loc;
+    for (const u of s.units) if (u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === l.body && hexDist(u.loc, l) <= 1 && u.hp < 10 && !UNIT_MAP[u.type].robot) {
+      const before = u.hp; u.hp = Math.min(10, u.hp + heal); emit({ k: 'heal', unit: u.id, amount: u.hp - before });
+    }
+  }
   refreshExplored(s);
   checkObjectives(s);
   tickEvents(s);
   if (pop < 0.5 && !s.settlements.some(x => x.owner === 'player' && x.pop > 0) && !s.units.some(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'colony')) { s.defeat = true; log(s, 'The last human settlement has gone silent.', 'bad'); }
-  const starAccords = FACTIONS.filter(f => f.starfaring && s.factions[f.id].status === 'accord').length;
+  const starAccords = FACTIONS.filter(f => f.starfaring && ['accord', 'alliance'].includes(s.factions[f.id].status)).length;
   if (starAccords >= 5 && !s.victory) s.victory = 'concord';
   const terraformers = s.settlements.filter(x => x.owner === 'player' && x.body === 'sol:terra').reduce((a, x) => a + x.buildings.filter(b => b.type === 'terraformer' && !b.left).length, 0);
   if (terraformers >= 5 && !s.victory) s.victory = 'restoration';

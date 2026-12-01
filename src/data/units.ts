@@ -41,6 +41,10 @@ export interface UnitDef {
   radProof?: boolean;
   /** attack reach in hexes (default 1). Targets further than 1 hex cannot shoot back unless they reach as far. */
   range?: number;
+  /** field medic: heals our units on and next to its hex at the start of each turn */
+  medic?: number;
+  /** needs an alliance or vassal among the alien civilizations */
+  needsAlly?: boolean;
   /** satellite: parked over a hex, it affects the area beneath it until its fuel runs out */
   sat?: SatKind;
   /** aircraft: flies over water, mountains and everything else at cost 1 */
@@ -92,6 +96,13 @@ export const UNITS: UnitDef[] = [
     cost: { alloys: 40, components: 5, fuel: 10 }, turns: 3, facility: 'vehiclebay', tech: 'm_aviation', mp: 6, sight: 3, atk: 8, nrg: 0, def: 4, shield: 0, amphib: true, air: true, model: 'heli', human: true, radProof: true, upkeep: { fuel: 0.5 } },
   { id: 'drones', name: 'Combat Drone Swarm', cat: 'land', role: 'combat', desc: 'A pack of armed quadruped drones. Cheap, quick, radiation-proof; runs on power.',
     cost: { alloys: 25, components: 8 }, turns: 2, facility: 'vehiclebay', tech: 'r_drones', mp: 5, sight: 3, atk: 5, nrg: 0, def: 3, shield: 0, model: 'quadbots', human: true, robot: true, radProof: true, power: 1 },
+  // ---- support and allied troops
+  { id: 'medic', name: 'Field Medic Team', cat: 'infantry', role: 'combat', desc: 'Corpsmen with trauma kits: at the start of each turn they heal 2 points on every friendly unit on or next to their hex. Lightly armed.',
+    cost: { alloys: 10, food: 10 }, turns: 1, facility: 'barracks', tech: 's_medical', mp: 2, sight: 2, atk: 1, nrg: 0, def: 3, shield: 0, medic: 2, model: 'medic', human: true, upkeep: { food: 0.2, water: 0.2 } },
+  { id: 'mortar', name: 'Mortar Team', cat: 'infantry', role: 'combat', desc: 'A light mortar crew: lobs shells 2 hexes (no return fire from beyond its reach). Cheap indirect fire long before the howitzer.',
+    cost: { alloys: 18, food: 8 }, turns: 2, facility: 'barracks', tech: 'm_crew', mp: 1, sight: 2, atk: 5, nrg: 0, def: 2, shield: 0, range: 2, model: 'mortar', human: true, upkeep: { food: 0.2, water: 0.2, scrap: 0.1 } },
+  { id: 'x_aux', name: 'Xeno Auxiliaries', cat: 'infantry', role: 'combat', desc: 'Warriors lent by an allied or vassal civilization: tough, fallout-proof, and they eat their own rations.',
+    cost: { alloys: 25, food: 20 }, turns: 2, facility: 'barracks', needsAlly: true, mp: 2, sight: 2, atk: 8, nrg: 2, def: 8, shield: 0.1, model: 'xinfantry', human: true, radProof: true },
   // ---- aircraft
   { id: 'uav', name: 'Recon Drone', cat: 'land', role: 'scout', desc: 'A long-endurance surveillance drone: very fast, sees far, flies over anything. Barely armed.',
     cost: { alloys: 20, components: 6 }, turns: 2, facility: 'vehiclebay', tech: 'm_uav', mp: 8, sight: 5, atk: 1, nrg: 0, def: 1, shield: 0, amphib: true, air: true, model: 'uav', human: true, robot: true, radProof: true, power: 1 },
