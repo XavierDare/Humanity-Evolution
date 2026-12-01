@@ -17,7 +17,8 @@ import { cargoTotal } from './logistics';
 interface Brain { range: number; leash: number; aggression: number; prefersCargo: boolean }
 function brainFor(s: GameState, u: Unit): Brain {
   if (u.type === 'drone') return { range: 2, leash: 1, aggression: 1, prefersCargo: false };
-  if (u.owner === 'raiders') return { range: 7, leash: 7, aggression: 0.8, prefersCargo: true };
+  // raiders stay close to their camps early on and roam further as the years pass
+  if (u.owner === 'raiders') return { range: 5, leash: Math.min(7, 3 + Math.floor(s.turn / 12)), aggression: s.turn < 30 ? 0.6 : 0.8, prefersCargo: true };
   if (u.owner === 'wild') return { range: 3, leash: 4, aggression: 0.7, prefersCargo: false };
   const war = s.factions[u.owner]?.status === 'war';
   return { range: war ? 6 : 0, leash: 5, aggression: war ? 0.9 : 0, prefersCargo: false };
@@ -147,9 +148,10 @@ function freeHexNear(s: GameState, type: string, owner: Owner, body: string, h: 
 function spawns(s: GameState, owner: Owner) {
   const U = uni(s);
   if (owner === 'raiders' || owner === 'wild') {
-    const every = owner === 'raiders' ? 6 : 8;
+    // lairs refill slowly; raider bands grow a little as the years pass
+    const every = owner === 'raiders' ? 10 : 14;
     if (s.turn % every) return;
-    const cap = owner === 'raiders' ? 2 + Math.floor(s.turn / 80) : 2;
+    const cap = owner === 'raiders' ? 1 + Math.floor(s.turn / 60) : 1;
     for (const bodyId of lairBodies(s)) {
       const surf = getSurface(U, bodyId);
       surf.tiles.forEach((t, i) => {
@@ -237,16 +239,21 @@ export function turretFire(s: GameState) {
 export function populateWorld(s: GameState) {
   const U = uni(s);
   const terra = getSurface(U, 'sol:terra');
+  // a sparse start: one raider per camp, a beast at some nests, drones only at the richest wreck sites,
+  // and nothing hostile right on the survivors' doorstep
+  const hq = U.terraHQ;
   terra.tiles.forEach((t, i) => {
     const h = { c: i % terra.w, r: Math.floor(i / terra.w) };
-    if (t.f === 'camp') for (let k = 0; k < 2; k++) { const at = freeHexNear(s, 'raiders', 'raiders', 'sol:terra', h); if (at) spawnUnit(s, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
-    if (t.f === 'nest') { const at = freeHexNear(s, 'stalker', 'wild', 'sol:terra', h); if (at) spawnUnit(s, 'stalker', 'wild', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
-    if (t.f === 'salvage' && hexDist(h, U.terraHQ) > 5) { const at = freeHexNear(s, 'drone', 'wild', 'sol:terra', h); if (at) spawnUnit(s, 'drone', 'wild', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
-    if (t.f === 'exotic') for (let k = 0; k < 2; k++) { const at = freeHexNear(s, 'drone', 'wild', 'sol:terra', h); if (at) spawnUnit(s, 'drone', 'wild', { k: 'surf', body: 'sol:terra', ...at }, { home: h }); }
+    const far = hexDist(h, hq);
+    const put = (type: string, owner: Owner) => { const at = freeHexNear(s, type, owner, 'sol:terra', h); if (at) spawnUnit(s, type, owner, { k: 'surf', body: 'sol:terra', ...at }, { home: h }); };
+    if (t.f === 'camp' && far > 6) put('raiders', 'raiders');
+    if (t.f === 'nest' && far > 6 && rand(s) < 0.6) put('stalker', 'wild');
+    if (t.f === 'salvage' && far > 8 && rand(s) < 0.3) put('drone', 'wild');
+    if (t.f === 'exotic') put('drone', 'wild');
   });
-  // sea monsters
+  // a sea monster in the deep
   const deep = terra.tiles.map((t, i) => ({ t, i })).filter(x => x.t.t === 'deep');
-  for (let k = 0; k < 3 && deep.length; k++) {
+  for (let k = 0; k < 1 && deep.length; k++) {
     const x = deep[Math.floor(rand(s) * deep.length)];
     const h = { c: x.i % terra.w, r: Math.floor(x.i / terra.w) };
     spawnUnit(s, 'leviathan', 'wild', { k: 'surf', body: 'sol:terra', ...h }, { home: h });

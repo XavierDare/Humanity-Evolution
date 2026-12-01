@@ -9,7 +9,7 @@ import {
   add, getMods, hasTech, isHostile, log, rand, settlementAt, uni, unitsAt,
   type GameState, type Loc, type Owner, type Settlement, type Unit,
 } from './state';
-import { isExplored, refreshExplored, unitVisible } from './fog';
+import { isExplored, refreshExplored, tileVisible, unitVisible } from './fog';
 import { falloutHexes, radProtection } from './fallout';
 
 // ------------------------------------------------------------ events for the renderer (not saved)
@@ -293,7 +293,7 @@ function strength(s: GameState, u: Unit, vsShield: number, defending: boolean) {
 }
 
 /** Resolve one attack. Returns damage dealt. */
-export function battle(s: GameState, att: Unit, defenders: Unit[]): { dmgA: number; dmgD: number; def: Unit } | null {
+export function battle(s: GameState, att: Unit, defenders: Unit[], dist = 1): { dmgA: number; dmgD: number; def: Unit } | null {
   if (!defenders.length) return null;
   const ad = UNIT_MAP[att.type];
   // best defender takes the hit; others in the stack add support
@@ -307,7 +307,9 @@ export function battle(s: GameState, att: Unit, defenders: Unit[]): { dmgA: numb
   const total = A + D || 1;
   const convoyArmor = def.owner === 'player' && def.route != null ? Math.max(0.25, getMods(s).escortLossMult) : 1;
   const dmgD = Math.min(10, Math.round(7 * (A / total) * roll() * convoyArmor));
-  const dmgA = Math.min(10, Math.round(5 * (D / total) * roll() * (ad.atk + ad.nrg > 0 ? 1 : 1.5)));
+  // fired on from beyond its own reach, the defender cannot answer
+  const answers = dist <= 1 || (UNIT_MAP[def.type].range ?? 1) >= dist;
+  const dmgA = answers ? Math.min(10, Math.round(5 * (D / total) * roll() * (ad.atk + ad.nrg > 0 ? 1 : 1.5))) : 0;
   def.hp -= dmgD; att.hp -= dmgA;
   att.acted = true; att.mp = 0;
   const killed: number[] = [];
@@ -382,18 +384,20 @@ export function attackHex(s: GameState, att: Unit, c: number, r: number): string
   const d = UNIT_MAP[att.type];
   if (d.atk + d.nrg <= 0) return 'This unit cannot attack';
   if (att.acted) return 'Already attacked this turn';
-  if (hexDist(att.loc, { c, r }) !== 1) return 'Target must be adjacent';
+  const dist = hexDist(att.loc, { c, r }), reach = d.range ?? 1;
+  if (dist < 1 || dist > reach) return reach > 1 ? `Target must be within ${reach} hexes` : 'Target must be adjacent';
+  if (dist > 1 && att.owner === 'player' && !tileVisible(s, att.loc.body, c, r)) return 'Cannot see the target';
   const body = att.loc.body;
   const enemies = unitsAt(s, body, c, r).filter(o => isHostile(s, att.owner, o.owner));
   const isWaterTarget = TERRAIN[tileAt(getSurface(uni(s), body), c, r).t].water;
   if (enemies.length) {
     if (d.cat !== 'water' && !d.amphib && isWaterTarget && d.cat !== 'land') return 'Cannot reach targets on water';
-    battle(s, att, enemies);
+    battle(s, att, enemies, dist);
     afterSurfaceAttack(s, att, body, c, r);
     return null;
   }
   const st = settlementAt(s, body, c, r);
-  if (st && isHostile(s, att.owner, st.owner)) { assaultSettlement(s, att, st); return null; }
+  if (st && isHostile(s, att.owner, st.owner)) { assaultSettlement(s, att, st, dist); return null; }
   return 'Nothing hostile there';
 }
 
@@ -419,12 +423,12 @@ export function settlementDefense(s: GameState, st: Settlement) {
   return d;
 }
 
-export function assaultSettlement(s: GameState, att: Unit, st: Settlement) {
+export function assaultSettlement(s: GameState, att: Unit, st: Settlement, dist = 1) {
   const A = strength(s, att, 0, false);
   const D = settlementDefense(s, st);
   const roll = 0.75 + rand(s) * 0.5;
   const dmg = Math.round(12 * (A / (A + D)) * roll);
-  const back = Math.round(5 * (D / (A + D)) * (0.75 + rand(s) * 0.5));
+  const back = dist > 1 ? 0 : Math.round(5 * (D / (A + D)) * (0.75 + rand(s) * 0.5));   // shelling from range: the garrison can't reply
   att.hp -= back; att.acted = true; att.mp = 0;
   st.integrity -= dmg;
   const killed: number[] = [];

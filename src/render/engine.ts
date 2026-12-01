@@ -998,6 +998,9 @@ export class Engine {
 
   /** Is the engine still playing back AI turns? */
   get busy() { return this.phase < this.maxPhase; }
+  private lastOwnFx = 0;
+  /** An attack exchange is still on screen: the next attack waits for it (one fight at a time). */
+  get fighting() { return this.fxQueue.some(f => f.phase <= this.phase) || performance.now() - this.lastOwnFx < 1100; }
 
   skipAnimations() {
     for (const uv of this.unitVis.values()) uv.segs = [];
@@ -1443,7 +1446,8 @@ export class Engine {
       if (this.phaseTimer === 0) { this.phaseFxAt = -1; if (active || fx.length) this.onPhase(this.phaseOwners[next]); }
       // each attack fires once its attacker has finished moving into range, a beat apart so every exchange reads
       const moving = (id: number) => { const uv = this.unitVis.get(id); return !!uv && uv.dying === undefined && uv.segs.some(sg => sg.phase <= next); };
-      const ready = fx.find(f => f.e.k !== 'battle' || !moving(f.e.attacker));
+      // strictly in simulation order: a later exchange never plays before an earlier one
+      const ready = fx[0] && (fx[0].e.k !== 'battle' || !moving(fx[0].e.attacker)) ? fx[0] : undefined;
       if (ready && (this.phaseFxAt < 0 || this.phaseTimer - this.phaseFxAt > 0.55)) {
         this.fxQueue = this.fxQueue.filter(f => f !== ready);
         this.spawnFx(ready.e);
@@ -1459,9 +1463,9 @@ export class Engine {
       }
       break;
     }
-    // the player's own attacks play immediately
-    const now = this.fxQueue.filter(f => f.phase <= this.phase);
-    if (now.length) { for (const f of now) this.spawnFx(f.e); this.fxQueue = this.fxQueue.filter(f => f.phase > this.phase); }
+    // the player's own attacks play as they happen, one exchange at a time
+    const now = this.fxQueue.find(f => f.phase <= this.phase);
+    if (now && performance.now() - this.lastOwnFx > 900) { this.fxQueue = this.fxQueue.filter(f => f !== now); this.spawnFx(now.e); this.lastOwnFx = performance.now(); }
     for (const [id, uv] of this.unitVis) {
       if (uv.dying !== undefined) {
         uv.segs = [];

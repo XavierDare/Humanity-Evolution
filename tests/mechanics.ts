@@ -5,7 +5,7 @@ import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
 import { boardCarrier, boardError, unloadCarrier, passengers, killUnit, refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
 import { autoImprove, placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
 import { deleteRoute } from '../src/sim/logistics';
-import { isExplored } from '../src/sim/fog';
+import { isExplored, refreshExplored as refreshExploredT } from '../src/sim/fog';
 import { createRoute } from '../src/sim/logistics';
 import { signAccord } from '../src/sim/diplomacy';
 import { BUILDING_MAP } from '../src/data/buildings';
@@ -219,6 +219,32 @@ marine.acted = false; marine.mp = 2;
 assert.equal(attackHex(s, marine, adj.c, adj.r), null);
 assert.ok(raider.hp < 10 || !s.units.includes(raider));
 ok(`marines hit raider (raider HP ${s.units.includes(raider) ? raider.hp : 'dead'})`);
+
+// 3b. ranged fire: a sniper team hits from 2 hexes and takes no return fire; a howitzer reaches 3
+{
+  const g = newGame(93);
+  g.units = g.units.filter(u => u.owner === 'player');
+  const gt = getSurface(uni(g), 'sol:terra'), hq2 = hqOf(g);
+  g.explored['sol:terra'] = '1'.repeat(g.explored['sol:terra'].length);
+  const land = (h: { c: number; r: number }) => !TERRAIN[tileAt(gt, h.c, h.r).t].water && isFinite(TERRAIN[tileAt(gt, h.c, h.r).t].cost);
+  const from = hexesInRange(hq2, 2, gt.w, gt.h).find(h => land(h) && !unitsAt(g, 'sol:terra', h.c, h.r).length)!;
+  const sn = spawnUnit(g, 'sniper', 'player', { k: 'surf', body: 'sol:terra', c: from.c, r: from.r }, { mp: 2, acted: false });
+  const t2 = hexesInRange(from, 2, gt.w, gt.h).find(h => hexDist2(h, from) === 2 && land(h) && !unitsAt(g, 'sol:terra', h.c, h.r).length && !(h.c === hq2.c && h.r === hq2.r))!;
+  const foe = spawnUnit(g, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', c: t2.c, r: t2.r });
+  refreshExploredT(g);
+  assert.equal(attackHex(g, sn, t2.c, t2.r), null);
+  assert.equal(sn.hp, 10, 'no return fire at range');
+  assert.ok(foe.hp < 10 || !g.units.includes(foe));
+  const t4 = hexesInRange(from, 4, gt.w, gt.h).find(h => hexDist2(h, from) === 3 && land(h) && !unitsAt(g, 'sol:terra', h.c, h.r).length)!;
+  const foe2 = spawnUnit(g, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', c: t4.c, r: t4.r });
+  sn.acted = false;
+  assert.ok(attackHex(g, sn, t4.c, t4.r), 'sniper cannot reach 3 hexes');
+  const hw = spawnUnit(g, 'howitzer', 'player', { k: 'surf', body: 'sol:terra', c: from.c, r: from.r }, { mp: 2, acted: false });
+  refreshExploredT(g);
+  const err = attackHex(g, hw, t4.c, t4.r);
+  assert.ok(err === null || err === 'Cannot see the target', String(err));
+  ok(`ranged fire: sniper hit at 2 hexes unanswered${err ? '' : ', howitzer shelled a target 3 hexes out'} (${g.units.includes(foe2) ? 'raider HP ' + foe2.hp : 'raider destroyed'})`);
+}
 
 // 4. space: launch complex → probe survey of Luna → station → lifter route
 grant(s, 'x_analysis', 'x_drive', 'p_thrusters', 'p_orbital', 'c_hab', 'c_luna');

@@ -3,7 +3,7 @@ import { UNIT_MAP } from './data/units';
 import { BUILDING_MAP } from './data/buildings';
 import { FACTIONS, FACTION_MAP } from './data/factions';
 import { TECH_MAP } from './data/techs';
-import { hexDist, neighbors, type Hex } from './world/hex';
+import { hexDist, hexesInRange, neighbors, type Hex } from './world/hex';
 import { getSurface, tileAt } from './world/gen';
 import { TERRAIN, FEATURE_INFO } from './world/terrain';
 import { type LogEntry, isHostile, migrate, settlementAt, settlementById, uni, unitById, unitsAt, type GameState, type Unit } from './sim/state';
@@ -13,7 +13,7 @@ import { findPath } from './world/hex';
 import { autoImprove, footprint, poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
 import { declareWar, sendEnvoy, signAccord } from './sim/diplomacy';
-import { isExplored, unitVisible } from './sim/fog';
+import { isExplored, tileVisible, unitVisible } from './sim/fog';
 import { Engine, OWNER_COLOR, type Pick, type ViewRef } from './render/engine';
 import {
   catIcon, cityDrawer, cleanMsg, endTurnCluster, endTurnPrompt, esc, objectiveCard, outliner, paintPopupArt, popupHtml, screenHtml,
@@ -153,6 +153,11 @@ function lensesHtml() {
 }
 
 // ------------------------------------------------------------ idle units & prompts
+/** Deselect a unit once it has nothing left to do this turn, so the next click selects again. */
+function releaseIfSpent(u: Unit) {
+  // movement plays out over the animation; check once the sim has applied it
+  if (sel?.kind === 'unit' && sel.id === u.id && spent(u)) { sel = null; cityId = null; }
+}
 function idleUnits(): Unit[] {
   return s.units.filter(u => u.owner === 'player' && u.route == null && !u.fortified && !u.dest && !u.waypoints?.length && !u.auto && u.mp > 0 && u.mp >= UNIT_MAP[u.type].mp
     && UNIT_MAP[u.type].role !== 'transport' && !engineerBusy(s, u) && (u.loc.k === 'surf' || u.loc.k === 'orbit'));
@@ -183,6 +188,18 @@ function openCity(id: number) {
   refresh();
 }
 
+// ------------------------------------------------------------ what a unit can still do this turn
+/** Hostile hexes this unit could fire on now (within its reach and in sight). */
+function attackTargets(u: Unit): Hex[] {
+  const d = UNIT_MAP[u.type];
+  if (u.loc.k !== 'surf' || u.acted || d.atk + d.nrg <= 0) return [];
+  const l = u.loc, b = uni(s).bodies[l.body];
+  return hexesInRange(l, d.range ?? 1, b.w, b.h).filter(h => (h.c !== l.c || h.r !== l.r) && tileVisible(s, l.body, h.c, h.r)
+    && (unitsAt(s, l.body, h.c, h.r).some(o => isHostile(s, 'player', o.owner) && unitVisible(s, o)) || (settlementAt(s, l.body, h.c, h.r) && isHostile(s, 'player', settlementAt(s, l.body, h.c, h.r)!.owner))));
+}
+/** A unit with no movement and nothing to shoot is done for the turn. */
+const spent = (u: Unit) => u.mp <= 0 && !attackTargets(u).length;
+
 // ------------------------------------------------------------ overlays on the map
 function updateOverlays() {
   const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
@@ -199,8 +216,7 @@ function updateOverlays() {
   if (u && u.owner === 'player' && u.loc.k === 'surf' && u.route == null) {
     const b = uni(s).bodies[u.loc.body];
     const reach = [...reachableHexes(s, u).keys()].map(k => ({ c: k % b.w, r: Math.floor(k / b.w) })).filter(h => h.c !== (u.loc as any).c || h.r !== (u.loc as any).r);
-    const d = UNIT_MAP[u.type];
-    const atk = !u.acted && d.atk + d.nrg > 0 ? neighbors(u.loc.c, u.loc.r, b.w, b.h).filter(h => unitsAt(s, b.id, h.c, h.r).some(o => isHostile(s, 'player', o.owner)) || (settlementAt(s, b.id, h.c, h.r) && isHostile(s, 'player', settlementAt(s, b.id, h.c, h.r)!.owner))) : [];
+    const atk = attackTargets(u);
     engine.showReach(u.mp > 0 ? reach : [], atk, b.id);
     const plan = plannedRoute(u);
     engine.showOrders(plan?.path ?? null, b.id, plan?.marks ?? [], plan?.stops ?? []);
@@ -248,6 +264,7 @@ engine.onPick = (p: Pick | null, button: number, shift = false) => {
     if (!q) return null;
     if (q.kind === 'hex') return q;
     if (q.kind === 'unit') { const u = unitById(s, q.id); if (u?.loc.k === 'surf') return { body: u.loc.body, c: u.loc.c, r: u.loc.r }; }
+    if (q.kind === 'settlement') { const st = settlementById(s, q.id); if (st && !st.orbital) return { body: st.body, c: st.c, r: st.r }; }
     return null;
   };
   if (placing) {
@@ -266,10 +283,13 @@ engine.onPick = (p: Pick | null, button: number, shift = false) => {
   const h = hexOf(p);
   // while a unit is under orders, a click anywhere but on its own hex (the selection marker) is an order:
   // attack a hostile next to it, march toward a distant one, or move there, even onto other units or a city
-  if (u && u.owner === 'player' && u.loc.k === 'surf' && h && h.body === u.loc.body && u.route == null && (shift || h.c !== u.loc.c || h.r !== u.loc.r)) {
+  // a unit that has spent its turn gives clicks back to selection (shift/right-click still queue orders for next turn)
+  const commanding = u && u.owner === 'player' && u.loc.k === 'surf' && u.route == null && (!spent(u) || shift || button === 2);
+  if (commanding && u.loc.k === 'surf' && h && h.body === u.loc.body && (shift || h.c !== u.loc.c || h.r !== u.loc.r)) {
     const st = settlementAt(s, h.body, h.c, h.r);
     const hostile = unitsAt(s, h.body, h.c, h.r).some(o => isHostile(s, 'player', o.owner)) || (st && isHostile(s, 'player', st.owner));
-    if (hostile && hexDist(u.loc, h) === 1 && !shift) { const err = attackHex(s, u, h.c, h.r); if (err) toast(err, false); return refresh(); }
+    if (hostile && !shift && attackTargets(u).some(t => t.c === h.c && t.r === h.r) && engine.fighting) return;   // one attack at a time: wait for the last exchange
+    if (hostile && !shift && attackTargets(u).some(t => t.c === h.c && t.r === h.r)) { const err = attackHex(s, u, h.c, h.r); if (err) toast(err, false); else releaseIfSpent(u); return refresh(); }
     const go = (to: Hex) => { const err = queueMove(s, u, to, shift); if (!err) { audio.play(shift ? 'queue' : 'move'); if (shift) toast(`Waypoint queued (${(u.dest ? 1 : 0) + (u.waypoints?.length ?? 0)} in orders).`); } return err; };
     let err: string | null;
     if (hostile) {
@@ -279,7 +299,7 @@ engine.onPick = (p: Pick | null, button: number, shift = false) => {
       err = 'No way to reach the target.';
       for (const n of nbs) { if (n.c === from.c && n.r === from.r) { err = null; break; } const e2 = go(n); if (!e2) { err = null; if (!shift) toast('Moving to engage.'); break; } }
     } else err = go(h);
-    if (!err) return refresh();
+    if (!err) { releaseIfSpent(u); return refresh(); }
     // the order is impossible: fall back to selecting what was clicked (if anything), otherwise explain
     const something = p?.kind !== 'hex' || unitsAt(s, h.body, h.c, h.r).some(o => o.route == null) || st;
     if (!something || button === 2) { toast(err, false); return refresh(); }
@@ -604,7 +624,7 @@ setView({ kind: 'surface', id: hqOf(s).orbital ? 'sol:terra' : hqOf(s).body });
 setInterval(refresh, 500);
 requestAnimationFrame(loop);
 (window as any).game = {
-  get state() { return s; }, engine, endTurn: () => doEndTurn(), refresh, noteQueue,
+  get state() { return s; }, get sel() { return sel; }, engine, endTurn: () => doEndTurn(), refresh, noteQueue,
   audio,
   pathLen(id: number, c: number, r: number) { const u = unitById(s, id); return u ? (pathTo(s, u, { c, r }, true)?.length ?? -1) : -1; },
   hexScreen(body: string, c: number, r: number) {

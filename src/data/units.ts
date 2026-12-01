@@ -38,6 +38,8 @@ export interface UnitDef {
   robot?: boolean;
   /** immune to radioactive fallout */
   radProof?: boolean;
+  /** attack reach in hexes (default 1). Targets further than 1 hex cannot shoot back unless they reach as far. */
+  range?: number;
   /** troop carrier: how many infantry squads ride inside */
   troops?: number;
 }
@@ -54,8 +56,8 @@ export const UNITS: UnitDef[] = [
   { id: 'engineer', name: 'Engineer Crew', cat: 'infantry', role: 'worker', desc: 'Builds tile improvements (mines, wells, derricks, roads...) inside a settlement\'s footprint. Any settlement can train them.',
     cost: { scrap: 20, food: 10 }, turns: 2, facility: 'none', mp: 2, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0, model: 'engineer', human: true, upkeep: { food: 0.3, water: 0.2 } },
 
-  { id: 'sniper', name: 'Sniper Team', cat: 'infantry', role: 'combat', desc: 'Two marksmen with long rifles. Hits hard and sees far, but cannot take a beating.',
-    cost: { alloys: 12, food: 8 }, turns: 1, facility: 'barracks', mp: 2, sight: 4, atk: 6, nrg: 0, def: 2, shield: 0, model: 'sniper', human: true, upkeep: { food: 0.2, water: 0.2 } },
+  { id: 'sniper', name: 'Sniper Team', cat: 'infantry', role: 'combat', desc: 'Two marksmen with long rifles. Shoot from 2 hexes away without return fire; hit hard and see far, but cannot take a beating.',
+    cost: { alloys: 12, food: 8 }, turns: 1, facility: 'barracks', mp: 2, sight: 4, atk: 6, nrg: 0, def: 2, shield: 0, range: 2, model: 'sniper', human: true, upkeep: { food: 0.2, water: 0.2 } },
   { id: 'heavy', name: 'Heavy Weapons Team', cat: 'infantry', role: 'combat', desc: 'Machine gun and anti-armor launcher crew. Slow, but holds a line against anything on wheels.',
     cost: { alloys: 25, food: 10 }, turns: 2, facility: 'barracks', mp: 1, sight: 2, atk: 7, nrg: 0, def: 5, shield: 0, model: 'heavyteam', human: true, upkeep: { food: 0.3, water: 0.2, scrap: 0.1 } },
   { id: 'hazmat', name: 'Hazmat Squad', cat: 'infantry', role: 'combat', desc: 'CBRN troops in sealed suits with their own air supply. Immune to fallout: the only soldiers who can hold a hot zone early on.',
@@ -77,8 +79,8 @@ export const UNITS: UnitDef[] = [
 
   { id: 'apc', name: 'Armored Personnel Carrier', cat: 'land', role: 'combat', desc: 'Eight-wheeled, NBC-sealed troop carrier with an autocannon. Carries two infantry squads, safe from fallout and fire until it is knocked out.',
     cost: { scrap: 30, alloys: 25 }, turns: 2, facility: 'vehiclebay', mp: 4, sight: 2, atk: 4, nrg: 0, def: 8, shield: 0, model: 'apc', human: true, radProof: true, troops: 2, upkeep: { scrap: 0.3 } },
-  { id: 'howitzer', name: 'Self-Propelled Howitzer', cat: 'land', role: 'combat', desc: 'Tracked 155 mm gun. Devastating firepower, thin armor: keep it behind the line.',
-    cost: { alloys: 40, scrap: 20 }, turns: 3, facility: 'vehiclebay', tech: 'm_artillery', mp: 2, sight: 2, atk: 11, nrg: 0, def: 3, shield: 0, model: 'howitzer', human: true, upkeep: { scrap: 0.4 } },
+  { id: 'howitzer', name: 'Self-Propelled Howitzer', cat: 'land', role: 'combat', desc: 'Tracked 155 mm gun. Shells targets up to 3 hexes away (no return fire): devastating, but thin armor, so keep it behind the line.',
+    cost: { alloys: 40, scrap: 20 }, turns: 3, facility: 'vehiclebay', tech: 'm_artillery', mp: 2, sight: 2, atk: 11, nrg: 0, def: 3, shield: 0, range: 3, model: 'howitzer', human: true, upkeep: { scrap: 0.4 } },
   { id: 'heli', name: 'Attack Helicopter', cat: 'land', role: 'combat', desc: 'Rebuilt gunship rotorcraft. Very fast, flies over water and mountains, stays above the fallout. Burns fuel.',
     cost: { alloys: 40, components: 5, fuel: 10 }, turns: 3, facility: 'vehiclebay', tech: 'm_aviation', mp: 6, sight: 3, atk: 8, nrg: 0, def: 4, shield: 0, amphib: true, model: 'heli', human: true, radProof: true, upkeep: { fuel: 0.5 } },
   { id: 'drones', name: 'Combat Drone Swarm', cat: 'land', role: 'combat', desc: 'A pack of armed quadruped drones. Cheap, quick, radiation-proof; runs on power.',
