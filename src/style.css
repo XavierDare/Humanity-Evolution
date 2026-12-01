@@ -391,7 +391,7 @@ body.phone #topbar .empire .ename { display: none; }
 body.phone #topbar .res { overflow-x: auto; scrollbar-width: none; }
 body.phone #topbar .turn { padding: 0 8px; gap: 4px; font-size: 11px; }
 body.phone #viewport { inset: 32px 0 0 0; }
-body.phone #leftcol, body.phone #outliner, body.phone #notes, body.phone #tip { display: none !important; }
+body.phone #leftcol > :not(#tutorial), body.phone #outliner, body.phone #notes, body.phone #tip { display: none !important; }
 body.phone #strip { top: 34px; bottom: 0; left: 0; width: 46px; gap: 2px; padding: 2px; overflow-y: auto; scrollbar-width: none; background: rgba(5,9,13,.9); border-right: 1px solid var(--edge); z-index: 12; }
 body.phone #strip .btn { width: 40px; height: 40px; flex: none; }
 body.phone #strip > div { display: none; }
@@ -457,3 +457,39 @@ body.phone #screen > .frame { zoom: 0.85; }
 .yields-box .yields { border-bottom: none; }
 .uflag .rank { position: absolute; top: -9px; left: -8px; font: 900 11px var(--f-title); color: #f4d995; text-shadow: 0 0 3px #000, 0 0 2px #000; letter-spacing: -2px; transform: scaleX(1.4); }
 .uflag .rank.r2 { color: #ffb347; }
+
+/* ---- Civilopedia */
+.pd-body { padding: 0 !important; overflow: hidden !important; }
+.pd { display: flex; height: 100%; min-height: 0; }
+.pd-side { width: 300px; flex: none; display: flex; flex-direction: column; gap: 8px; padding: 12px; border-right: 1px solid var(--edge); min-height: 0; }
+.pd-tabs { display: flex; flex-wrap: wrap; gap: 4px; }
+.pd-tab-btn { flex: 1 1 45%; padding: 5px 6px; background: rgba(255,255,255,.04); border: 1px solid var(--edge); color: var(--dim); font: 600 12px var(--f-ui); cursor: pointer; display: flex; align-items: center; gap: 5px; }
+.pd-tab-btn.on { color: var(--gold-hi); border-color: var(--gold); background: rgba(217,180,106,.12); }
+.pd-list { flex: 1; overflow-y: auto; display: flex; flex-direction: column; min-height: 0; }
+.pd-item { text-align: left; padding: 5px 8px; background: none; border: 0; border-bottom: 1px solid rgba(255,255,255,.04); color: #d8e0e8; font: 14px var(--f-ui); cursor: pointer; display: flex; justify-content: space-between; gap: 8px; }
+.pd-item[hidden] { display: none; }
+.pd-item:hover { background: rgba(255,255,255,.05); }
+.pd-item.on { background: rgba(217,180,106,.15); color: var(--gold-hi); }
+.pd-item small { color: var(--mute); font-size: 11px; }
+.pd-main { flex: 1; overflow-y: auto; padding: 18px 24px; font-size: 15px; line-height: 1.5; min-width: 0; }
+.pd-art { display: flex; gap: 22px; align-items: flex-start; }
+.pd-art h2 { margin: 0 0 8px; color: var(--gold-hi); font: 700 24px var(--f-title); letter-spacing: .04em; }
+.pd-img { width: 220px; height: 220px; flex: none; background: radial-gradient(circle, #1f2a35, #0b1016); border: 1px solid var(--edge); }
+.pd-swatch { width: 120px; height: 120px; flex: none; border: 1px solid var(--edge); }
+.pd-tab { border-collapse: collapse; margin-top: 10px; font-size: 14px; }
+.pd-tab td { padding: 4px 10px 4px 0; border-bottom: 1px solid var(--edge); vertical-align: top; }
+.pd-tab td:first-child { color: var(--mute); white-space: nowrap; }
+.pd-link { color: var(--teal); cursor: pointer; text-decoration: none; border-bottom: 1px dotted var(--teal); }
+.pd-q { padding: 2px 6px !important; }
+body.phone .pd-side { width: 200px; }
+body.phone .pd-img { width: 120px; height: 120px; }
+body.phone .pd-art { gap: 12px; }
+
+/* ---- tutorial card */
+#tutorial:empty { display: none; }
+#tutorial { border-color: var(--teal); }
+#tutorial .body { padding: 8px 10px; font-size: 14px; display: flex; flex-direction: column; gap: 4px; }
+#tutorial .body b { color: var(--teal); font-size: 15px; }
+.tut-btns { display: flex; gap: 6px; margin-top: 6px; flex-wrap: wrap; }
+body.phone #leftcol { left: 46px; top: 40px; width: 250px; }
+body.phone #tutorial .body { font-size: 12px; }

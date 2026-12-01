@@ -20,6 +20,7 @@ import { falloutAt, radProtection } from '../sim/fallout';
 import { REFIT_COST, refitError, lairFor, razeError, boardError, carriersFor, passengers, unloadError } from '../sim/units';
 import { buildingPortrait, unitPortrait } from './portraits';
 import { unitModelKey } from '../render/models';
+import { pediaHtml, pediaSel } from './pedia';
 import { BACKGROUNDS, DOCTRINES, LEADER_XP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
 import { doctrineError, excavateError, siteAt } from '../sim/progression';
 import { bombardError } from '../sim/spacewar';
@@ -89,7 +90,7 @@ export function strip(s: GameState, screen: string | null) {
   const b = (id: string, ic: string, name: string, badge = '') => `<button class="btn${screen === id ? ' on' : ''}" data-act="screen" data-id="${id}"${tip(`<h4>${name}</h4>`)}>${icon(ic, '', 22)}${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
   return b('tech', 'tech', 'Technology (T)', !s.research.current && TECHS.some(t => researchable(s, t.id)) ? '!' : '') + b('logistics', 'logistics', 'Logistics (L)', s.routes.some(r => r.convoy == null) ? '!' : '')
     + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('leader', 'star', 'Leader &amp; path (J)', s.leader?.offer?.length ? '!' : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
-    + '<div style="height:10px"></div>' + b('help', 'help', 'How to play') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="menu-open"${tip('<h4>Main menu</h4>New game, load, settings')}>${icon('menu', '', 20)}</button><button class="btn gold endbtn" data-act="prompt">${icon('next', '', 18)}<span>End</span></button>`;
+    + '<div style="height:10px"></div>' + b('help', 'help', 'Civilopedia (F1): how to play, units, buildings, techs') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="menu-open"${tip('<h4>Main menu</h4>New game, load, settings')}>${icon('menu', '', 20)}</button><button class="btn gold endbtn" data-act="prompt">${icon('next', '', 18)}<span>End</span></button>`;
 }
 
 function ring(frac: number, label: string, color = '#d9b46a') {
@@ -173,6 +174,7 @@ function unitPanel(s: GameState, u: Unit) {
     d.shield ? stat('integrity', `${Math.round(d.shield * 100)}%`, '<h4>Shields</h4>Reduces kinetic damage taken.', '#5fd3e6') : '',
     stat('move', own ? `${fmt(u.mp, 1)}/${d.mp}` : `${d.mp}`, '<h4>Movement</h4>', '#8fd16a'),
     stat('sight', `${d.sight}`, '<h4>Sight</h4>', '#c8d4e0'),
+    `<button class="btn sm pd-q" data-act="pedia" data-id="unit:${u.type}"${tip('<h4>Civilopedia</h4>Everything about this unit')}>${icon('help', '', 14)}</button>`,
     d.cargo ? stat('cargo', `${d.cargo * u.count}`, '<h4>Cargo capacity</h4>', '#f4d995') : '',
     own && upkeepText(d) ? stat('workers', upkeepText(d).replace(/ (food|water|scrap|fuel|power|components)/g, (_, w) => ' ' + w.slice(0, 4)), `<h4>Upkeep per turn</h4>${esc(upkeepText(d))}, paid by the capital's network. Shortages wear the unit down.`, '#f4d995') : '',
     d.sat ? stat('fuel', u.orbitSat ? `${u.orbitSat.fuel}/${u.orbitSat.max}` : `${maxFuel(s, d.sat)}`, `<h4>Station-keeping fuel</h4>Turns until the satellite falls. ${esc(SAT_INFO[d.sat].short)}, radius ${SAT_INFO[d.sat].radius}.`, u.orbitSat && u.orbitSat.fuel <= 3 ? '#ff6b5e' : '#ffb070') : '',
@@ -340,8 +342,8 @@ const CATS: [string, string[]][] = [
   ['Wonders (placed on a hex)', ['archive', 'monument', 'terraformer']],
 ];
 export const upkeepText = (d: { upkeep?: Stock; power?: number }) => [...Object.entries(d.upkeep ?? {}).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`), d.power ? `${d.power} power` : ''].filter(Boolean).join(', ');
-const costText = (c: Stock) => Object.entries(c).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', ') || 'free';
-function bLine(b: BuildingDef) {
+export const costText = (c: Stock) => Object.entries(c).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', ') || 'free';
+export function bLine(b: BuildingDef) {
   const p: string[] = [];
   if (b.inputs) p.push(Object.entries(b.inputs).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', ') + ' →');
   if (b.outputs) p.push(Object.entries(b.outputs).map(([r, v]) => `+${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', '));
@@ -432,7 +434,7 @@ export function screenHtml(s: GameState, id: string): string {
     case 'log': return head('log', 'Event log') + `<div class="scr-body">${[...s.log].reverse().slice(0, 250).map(l => `<div class="logl l-${l.kind}"${l.at ? ` data-act="goto" data-arg="${esc(JSON.stringify(l.at))}" style="cursor:pointer"` : ''}><span class="t">T${l.turn}</span>${icon(l.kind === 'bad' ? 'warning' : l.kind === 'combat' ? 'attack' : l.kind === 'story' ? 'star' : l.kind === 'good' ? 'fortify' : 'log', '', 16)}<span>${esc(cleanMsg(l.text))}</span></div>`).join('')}</div>`;
     case 'leader': return head('star', 'Leader &amp; humanity\'s path') + `<div class="scr-body">${leaderScreen(s)}</div>`;
     case 'audio': return head('sound', 'Sound') + `<div class="scr-body" style="max-width:640px">${soundPanel()}</div>`;
-    case 'help': return head('help', 'How to play') + `<div class="scr-body" style="max-width:900px;font-size:16px">${HELP}</div>`;
+    case 'help': return head('help', 'Civilopedia') + `<div class="scr-body pd-body">${pediaHtml(pediaSel)}</div>`;
   }
   return '';
 }
@@ -595,17 +597,6 @@ function objectives(s: GameState) {
     <table class="tbl"><tr><th></th><th>Objective</th><th>Goal</th><th>How</th></tr>${OBJECTIVES.map((o, i) => `<tr><td>${i < s.objective ? '<span class="good">✓</span>' : i === s.objective ? '<span class="gold">▶</span>' : ''}</td><td><b class="${i === s.objective ? 'gold' : i < s.objective ? 'dim' : ''}">${esc(o.title)}</b></td><td>${esc(o.text)}</td><td class="dim small">${esc(o.hint)}</td></tr>`).join('')}</table>`;
 }
 
-const HELP = `<p>The Vharr burned Terra. From Cheyenne Deep, scout the wasteland, reverse-engineer alien wrecks, climb to orbit, settle the Sol system, fold space and face the fifteen civilizations beyond.</p>
-<h3 class="gold">Turns</h3><p>Give orders, then press the <b>End Turn</b> button (Enter). If something needs your attention the button shows it: <b>Choose research</b> or <b>Unit needs orders</b>. Click it to jump there, or press Shift+Enter to end the turn anyway. Fortify (H) units you don't want to be asked about. After your turn, every faction, raider band and creature moves, then the world updates.</p>
-<h3 class="gold">Maps</h3><p>Switch between <b>Galaxy, System, Orbit and Surface</b> with the buttons above the minimap. Left-drag pans, right-drag rotates, mouse wheel zooms, and WASD or the arrow keys also pan. Lenses show resources and supply routes.</p>
-<h3 class="gold">Orders</h3><p>Select a unit and click (or right-click) a hex to move. Far targets become standing orders carried out over several turns; the gold path shows the route and a number marks where each turn ends. <b>Shift+click</b> adds a waypoint to the unit's queue so it walks a whole patrol or journey on its own. Scouts can <b>Auto-explore</b> (E): they pick their own way into unexplored ground and avoid known hostiles.</p>
-<h3 class="gold">Settlements</h3><p>Click a city banner to open its management screen. Most buildings are part of the city itself: no hex to pick, they share the settlement tile, and how many fit grows with population. Only <b>defenses</b> (gun and missile batteries, perimeters, sensor towers) and <b>wonders</b> are placed on a hex of their own inside the footprint. Each settlement has its own stockpile, power and workforce.</p>
-<h3 class="gold">Engineers and improvements</h3><p>Mines, salvage yards, derricks, wells, orchards, solar fields and roads are <b>tile improvements</b>. Train an Engineer Crew in any settlement, move it onto a deposit inside a footprint and choose what to build. The crew must stay on site until it is finished. New improvements are unlocked by research.</p>
-<h3 class="gold">Logistics</h3><p>Link settlements with a supply route and, while its convoy is on the road, they share <b>one stockpile and one power grid</b>: no cargo lists to manage. The origin pays for the trucks, barges or ships, which drive the route on their own; you can see but not command them. Raiders and beasts ambush convoys and steal what they carry. If a convoy is destroyed the link is cut and the network splits until the origin rebuilds it, so clear camps, guard roads and research convoy armor. Trade routes to alien factions keep buy and sell lists.</p>
-<h3 class="gold">Upkeep</h3><p>Everything costs something to keep: soldiers eat food and drink water, vehicles and military buildings need spare parts (scrap), aircraft and ships burn fuel, and robots draw power from the capital's grid. Army upkeep is paid by the capital's network; shortages wear units down.</p>
-<h3 class="gold">Fallout</h3><p>Green clouds of radioactive fallout drift across the wasteland. Units without protection take damage each turn inside them; settlements shelter their garrison. Hazmat Squads, APCs, helicopters and robots are immune; research NBC Protective Suits and Sealed Crew Cabins to protect the rest.</p>
-<h3 class="gold">Sound</h3><p>Each map and world type has its own soundscape and music. The score switches to a combat arrangement when our forces are fighting, armed hostiles reach our troops or settlements, or a faction we are at war with has forces nearby. Volume sliders are on the Sound button in the left bar; M mutes.</p>
-<h3 class="gold">Victory</h3><p>Capture the Vharr Throne, sign Accords with five star-faring powers, or build five Atmospheric Terraformers on Terra.</p>`;
 
 export function soundPanel() {
   const S = audio.settings;

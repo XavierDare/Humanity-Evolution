@@ -18,6 +18,8 @@ export interface MenuState {
   save: string | null;
   /** every save slot, filled or empty */
   slots: SaveInfo[];
+  /** start the new game with the guided tutorial */
+  tutorial: boolean;
   /** a game is running behind the menu (opened from inside the game) */
   inGame: boolean;
   leader: LeaderSetup;
@@ -36,6 +38,7 @@ export function menuHtml(m: MenuState, settingsBody: string) {
       <div class="mm-cat">Game pace <small>how long building, training and research take</small></div>${pick('pace', m.pace, PACE)}
       <div class="mm-cat">World seed <small>leave empty for a random world, or type a number to replay one</small></div>
       <input id="mm-seed" class="mm-input" inputmode="numeric" placeholder="random" value="${esc(m.seed)}">
+      <div class="mm-cat">Tutorial <small>a short guide through the first turns</small></div>${pick('tut', m.tutorial ? 'on' : 'off', { on: { name: 'On', desc: 'Step-by-step tips for your first game' }, off: { name: 'Off', desc: 'I know how to play' } })}
       <div class="mm-row">${btnM('menu-back', 'Back')}${btnM('menu-leader', `Next: your leader ${icon('next', '', 16)}`, 'gold big')}</div></div>`;
   }
   if (m.page === 'leader') {

@@ -141,6 +141,8 @@ export interface GameState {
   options?: GameOptions;
   /** when this state was last written to a save slot (ms since epoch) */
   savedAt?: number;
+  /** guided first game (ui/tutorial.ts): current step, the turn it started, finished, Civilopedia opened */
+  tutorial?: { step: number; t0: number; done?: boolean; pedia?: boolean; /** first unit id created after the game began */ base?: number };
   leader?: Leader;
   paths?: PathState;
   /** artifacts recovered by expeditions (ids from data/progression) */

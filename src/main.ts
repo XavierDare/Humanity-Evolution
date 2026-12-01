@@ -21,6 +21,8 @@ import {
   setTechCat, setQueueMode, soundPanel,
 } from './ui/hud';
 import { icon } from './ui/icons';
+import { setPedia } from './ui/pedia';
+import { advanceTutorial, tutorialCard } from './ui/tutorial';
 import { menuHtml, type MenuPage, type MenuState, type SaveInfo } from './ui/menu';
 import { EVENT_MAP, PATHS, PERKS, type EventEffect } from './data/progression';
 import { bombard } from './sim/spacewar';
@@ -59,7 +61,7 @@ function newestKey(): string | null {
 }
 let s: GameState = load() ?? newGame();
 /** main menu state (null = closed); it opens at start-up over a world rendering behind it */
-let menu: MenuState | null = { page: 'main', difficulty: 'normal', pace: 'standard', seed: '', save: saveSummary(), slots: slotInfos(), inGame: false, leader: { ...DEFAULT_LEADER } };
+let menu: MenuState | null = { page: 'main', difficulty: 'normal', pace: 'standard', seed: '', save: saveSummary(), slots: slotInfos(), tutorial: !newestKey(), inGame: false, leader: { ...DEFAULT_LEADER } };
 let menuSig = '';
 let sel: Sel = null;
 let screen: string | null = null;
@@ -120,7 +122,7 @@ function renderMenu() {
   el.innerHTML = menuHtml(menu, settings);
   el.classList.add('show');
 }
-function openMenu(page: MenuPage = 'main') { menu = { page, difficulty: s.options?.difficulty ?? 'normal', pace: s.options?.pace ?? 'standard', seed: '', save: saveSummary(), slots: slotInfos(), inGame: true, leader: { ...DEFAULT_LEADER, traits: [...DEFAULT_LEADER.traits] } }; renderMenu(); }
+function openMenu(page: MenuPage = 'main') { menu = { page, difficulty: s.options?.difficulty ?? 'normal', pace: s.options?.pace ?? 'standard', seed: '', save: saveSummary(), slots: slotInfos(), tutorial: false, inGame: true, leader: { ...DEFAULT_LEADER, traits: [...DEFAULT_LEADER.traits] } }; renderMenu(); }
 function beginGame(g: GameState, fresh: boolean) {
   s = g; sel = null; cityId = null; screen = null; placing = null; landing = null; popups.length = 0;
   logCursor = fresh ? 0 : s.log.length;
@@ -142,6 +144,7 @@ function handleMenu(a: string, id: string) {
     case 'menu-back': menu.page = 'main'; break;
     case 'menu-diff': menu.difficulty = id as Difficulty; break;
     case 'menu-pace': menu.pace = id as Pace; break;
+    case 'menu-tut': menu.tutorial = id === 'on'; break;
     case 'menu-layout': try { localStorage.setItem(LAYOUT_KEY, id); } catch { /* storage blocked */ } applyLayout(); break;
     case 'menu-resume': menu = null; break;
     case 'menu-save': menu.slots = slotInfos(); menu.page = 'save'; break;
@@ -153,7 +156,9 @@ function handleMenu(a: string, id: string) {
       keepLeaderName();
       const raw = menu.seed;
       const seed = raw ? (Math.abs(parseInt(raw, 10)) || [...raw].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 2147483647, 7)) : undefined;
-      beginGame(newGame(seed, { difficulty: menu.difficulty, pace: menu.pace }, menu.leader), true);
+      const g = newGame(seed, { difficulty: menu.difficulty, pace: menu.pace }, menu.leader);
+      if (menu.tutorial) g.tutorial = { step: 0, t0: g.turn, base: g.nextId };
+      beginGame(g, true);
       toast(`New game: ${DIFFICULTY[s.options!.difficulty].name} difficulty, ${PACE[s.options!.pace].name} pace.`);
       return;
     }
@@ -175,7 +180,7 @@ appRoot.innerHTML = `
   <div id="viewport"><div id="labels"></div></div>
   <div id="lensveil"><div class="tag"></div></div>
   <div id="topbar"></div><div id="strip"></div>
-  <div id="leftcol"><div id="tracker" class="frame" data-act="screen" data-id="tech"></div><div id="objective" class="frame" data-act="screen" data-id="objectives"></div></div>
+  <div id="leftcol"><div id="tutorial" class="frame"></div><div id="tracker" class="frame" data-act="screen" data-id="tech"></div><div id="objective" class="frame" data-act="screen" data-id="objectives"></div></div>
   <div id="outliner" class="frame"></div>
   <div id="city" class="frame"></div>
   <div id="selpanel" class="frame"></div>
@@ -706,6 +711,10 @@ document.addEventListener('click', e => {
     case 'mute': toggleMute(); break;
     case 'prompt': { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); break; }
     case 'endturn': doEndTurn(); return;
+    case 'pedia': setPedia(id); screen = 'help'; break;
+    case 'tutskip': s.tutorial = undefined; break;
+    case 'tutsel': { const cv = s.units.find(u => u.owner === 'player' && u.type === id); if (cv) { screen = null; selectUnit(cv.id); } return; }
+    case 'tutcity': { const x = s.settlements.find(t => t.owner === 'player'); if (x) { screen = null; return openCity(x.id); } toast('Found your capital first.', false); break; }
     case 'mode': { const [k, v] = arg.split('|'); setView(k === 'galaxy' ? { kind: 'galaxy', id: '' } : { kind: k as any, id: v }); return; }
     case 'home': goHome(); return;
     case 'lens': {
@@ -767,6 +776,7 @@ window.addEventListener('keydown', e => {
   } else if (menu) { return;
   } else if (e.key === 'Escape') { if (popups.length) { popups.shift(); popupShown = null; } else if (screen) screen = null; else if (placing || landing != null || satPlacing != null || bombing != null) { placing = null; landing = null; satPlacing = null; bombing = null; } else if (cityId != null) cityId = null; else sel = null; dialog.close(); }
   else if (e.key === ' ' && engine.busy) { engine.skipAnimations(); e.preventDefault(); }
+  else if (e.key === 'F1') { screen = screen === 'help' ? null : 'help'; e.preventDefault(); }
   else if (k === 't') screen = screen === 'tech' ? null : 'tech';
   else if (k === 'l') { if (u && UNIT_MAP[u.type].role === 'colony' && u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; } else screen = screen === 'logistics' ? null : 'logistics'; }
   else if (k === 'p') screen = screen === 'diplomacy' ? null : 'diplomacy';
@@ -791,6 +801,16 @@ window.addEventListener('keydown', e => {
 
 // ------------------------------------------------------------ render
 const cache: Record<string, string> = {};
+// ------------------------------------------------------------ Civilopedia search: filters the entry list in place
+let pediaQ = '';
+function applyPediaFilter() {
+  const inp = document.getElementById('pedia-q') as HTMLInputElement | null; if (!inp) return;
+  if (inp.value !== pediaQ) inp.value = pediaQ;
+  const list = document.querySelector('.pd-list') as HTMLElement | null; if (!list) return;
+  const q = pediaQ.trim().toLowerCase(), cat = list.dataset.cat;
+  list.querySelectorAll<HTMLElement>('.pd-item').forEach(el => { el.hidden = q ? !(el.dataset.k ?? '').includes(q) : el.dataset.cat !== cat; });
+}
+document.addEventListener('input', e => { const t = e.target as HTMLElement; if (t.id === 'pedia-q') { pediaQ = (t as HTMLInputElement).value; applyPediaFilter(); } });
 function put(id: string, html: string) { if (cache[id] !== html) { $(id).innerHTML = html; cache[id] = html; } }
 function refresh() {
   renderMenu();
@@ -800,6 +820,9 @@ function refresh() {
   put('topbar', topBar(s));
   put('strip', strip(s, screen));
   put('tracker', tracker(s));
+  if (s.tutorial && screen === 'help') s.tutorial.pedia = true;
+  advanceTutorial(s, { pediaSeen: !!s.tutorial?.pedia, tutorialTurns: s.turn - (s.tutorial?.t0 ?? s.turn) });
+  put('tutorial', tutorialCard(s));
   put('objective', objectiveCard(s));
   const city = cityId != null ? settlementById(s, cityId) : undefined;
   if (cityId != null && !city) cityId = null;
@@ -817,7 +840,7 @@ function refresh() {
   $('screen').classList.toggle('show', !!screen);
   audio.setTension(tension());
   if (screen === 'audio' && shownScreen === 'audio' && !audioDirty) { /* keep sliders live while dragging */ }
-  else if (screen) { audioDirty = false; shownScreen = screen; const sc = ($('scrframe').querySelector('.scr-body') as HTMLElement | null)?.scrollTop ?? 0; put('scrframe', screenHtml(s, screen)); const b = $('scrframe').querySelector('.scr-body') as HTMLElement | null; if (b) b.scrollTop = sc; }
+  else if (screen) { audioDirty = false; shownScreen = screen; const sc = ($('scrframe').querySelector('.scr-body') as HTMLElement | null)?.scrollTop ?? 0; put('scrframe', screenHtml(s, screen)); const b = $('scrframe').querySelector('.scr-body') as HTMLElement | null; if (b) b.scrollTop = sc; if (screen === 'help') applyPediaFilter(); }
   else { cache.scrframe = ''; shownScreen = null; }
   showPopup();
 }
