@@ -6,14 +6,18 @@ import { CREDITS } from './credits';
 import { BACKGROUNDS, LEADER_COLORS, PORTRAITS, TRAITS } from '../data/progression';
 import type { LeaderSetup } from '../sim/progression';
 
-export type MenuPage = 'main' | 'new' | 'leader' | 'settings' | 'credits';
+export type MenuPage = 'main' | 'new' | 'leader' | 'settings' | 'credits' | 'load' | 'save';
+/** One save slot as listed on the Load and Save pages. */
+export interface SaveInfo { key: string; label: string; auto: boolean; detail: string | null; when: string | null }
 export interface MenuState {
   page: MenuPage;
   difficulty: Difficulty;
   pace: Pace;
   seed: string;
-  /** summary of the saved game, or null when there is none */
+  /** summary of the newest saved game (for Continue), or null when there is none */
   save: string | null;
+  /** every save slot, filled or empty */
+  slots: SaveInfo[];
   /** a game is running behind the menu (opened from inside the game) */
   inGame: boolean;
   leader: LeaderSetup;
@@ -56,6 +60,17 @@ export function menuHtml(m: MenuState, settingsBody: string) {
       <p class="mm-note">Other models, music and textures were supplied by the project owner.</p>
       <div class="mm-row">${btnM('menu-back', 'Back', 'gold')}</div></div>`;
   }
+  if (m.page === 'load' || m.page === 'save') {
+    const saving = m.page === 'save';
+    const rows = m.slots.filter(x => saving ? !x.auto : x.detail).map(x => `<div class="mm-slot${x.detail ? '' : ' empty'}">
+        <div class="mm-slot-info"><b>${esc(x.label)}</b><span>${x.detail ? `${esc(x.detail)}${x.when ? ` · saved ${esc(x.when)}` : ''}` : 'Empty'}</span></div>
+        <div class="mm-slot-btns">${saving ? btnM('menu-saveto', x.detail ? 'Overwrite' : 'Save here', 'gold', null, x.key)
+          : btnM('menu-loadfrom', 'Load', 'gold', null, x.key) + btnM('menu-delete', 'Delete', '', null, x.key)}</div></div>`).join('');
+    return `<div class="mm-panel">${title}<h2>${saving ? 'Save game' : 'Load game'}</h2>
+      <p class="mm-note">${saving ? 'Pick a slot. The game also autosaves every 5 turns (the last three autosaves are kept).' : 'Saves are kept in this browser.'}</p>
+      <div class="mm-slots">${rows || '<p class="mm-note">No saved games yet.</p>'}</div>
+      <div class="mm-row">${btnM('menu-back', 'Back', 'gold')}</div></div>`;
+  }
   if (m.page === 'settings') {
     return `<div class="mm-panel">${title}<h2>Settings</h2>${settingsBody}<div class="mm-row">${btnM('menu-back', 'Back', 'gold')}</div></div>`;
   }
@@ -64,13 +79,13 @@ export function menuHtml(m: MenuState, settingsBody: string) {
       ${m.inGame ? btnM('menu-resume', `${icon('next', '', 18)} Resume`, 'gold big') : ''}
       ${!m.inGame && m.save ? btnM('menu-continue', `${icon('next', '', 18)} Continue <small>${esc(m.save)}</small>`, 'gold big') : ''}
       ${btnM('menu-new', `${icon('newgame', '', 18)} New game`, m.save || m.inGame ? 'big' : 'gold big')}
-      ${btnM('menu-load', `${icon('load', '', 18)} Load saved game${m.save ? ` <small>${esc(m.save)}</small>` : ''}`, 'big', m.save ? null : 'No saved game yet')}
+      ${btnM('menu-load', `${icon('load', '', 18)} Load game`, 'big', m.slots.some(x => x.detail) ? null : 'No saved game yet')}
       ${m.inGame ? btnM('menu-save', `${icon('save', '', 18)} Save game`, 'big') : ''}
       ${btnM('menu-settings', `${icon('settings', '', 18)} Settings`, 'big')}
     </div>
     <p class="mm-foot">Turn-based strategy · saves stay in this browser · <a href="#" data-act="menu-credits">Credits</a></p></div>`;
 }
 
-function btnM(act: string, label: string, cls = '', dis: string | null = null) {
-  return `<button class="btn mm-btn ${cls}" data-act="${act}"${dis ? ` disabled title="${esc(dis)}"` : ''}>${label}</button>`;
+function btnM(act: string, label: string, cls = '', dis: string | null = null, id = '') {
+  return `<button class="btn mm-btn ${cls}" data-act="${act}"${id ? ` data-id="${esc(id)}"` : ''}${dis ? ` disabled title="${esc(dis)}"` : ''}>${label}</button>`;
 }

@@ -21,7 +21,7 @@ import {
   setTechCat, setQueueMode, soundPanel,
 } from './ui/hud';
 import { icon } from './ui/icons';
-import { menuHtml, type MenuPage, type MenuState } from './ui/menu';
+import { menuHtml, type MenuPage, type MenuState, type SaveInfo } from './ui/menu';
 import { EVENT_MAP, PATHS, PERKS, type EventEffect } from './data/progression';
 import { bombard } from './sim/spacewar';
 import { SAT_INFO, coverage, debrisAt, deploySatellite, salvageWreck } from './sim/satellites';
@@ -31,10 +31,35 @@ import { audio, type Env } from './audio/audio';
 import { falloutAt } from './sim/fallout';
 import { FACTION_MAP as FMAP } from './data/factions';
 
-const SAVE_KEY = 'humanity-evolution-save';
+// ------------------------------------------------------------ save slots
+const SAVE_KEY = 'humanity-evolution-save';   // slot 1: also the quick save (and where older versions saved)
+const SLOTS: { key: string; label: string; auto: boolean }[] = [
+  { key: SAVE_KEY, label: 'Slot 1 (quick save)', auto: false },
+  { key: 'humanity-evolution-save-2', label: 'Slot 2', auto: false },
+  { key: 'humanity-evolution-save-3', label: 'Slot 3', auto: false },
+  ...[0, 1, 2].map(i => ({ key: `humanity-evolution-auto-${i}`, label: `Autosave ${i + 1}`, auto: true })),
+];
+function readSlot(key: string): GameState | null { try { const raw = localStorage.getItem(key); return raw ? JSON.parse(raw) as GameState : null; } catch { return null; } }
+function ago(t?: number) {
+  if (!t) return null;
+  const m = Math.round((Date.now() - t) / 60000);
+  return m < 1 ? 'just now' : m < 60 ? `${m} min ago` : m < 60 * 24 ? `${Math.round(m / 60)} h ago` : new Date(t).toLocaleDateString();
+}
+function slotInfos(): SaveInfo[] {
+  return SLOTS.map(x => {
+    const g = readSlot(x.key);
+    return { ...x, detail: g ? `${g.leader?.name ?? 'Commander'}, turn ${g.turn}, ${DIFFICULTY[g.options?.difficulty ?? 'normal'].name}` : null, when: ago(g?.savedAt) };
+  });
+}
+/** The newest save of all slots (Continue). */
+function newestKey(): string | null {
+  let best: string | null = null, t = -1;
+  for (const x of SLOTS) { const g = readSlot(x.key); if (g && (g.savedAt ?? 0) > t) { t = g.savedAt ?? 0; best = x.key; } }
+  return best;
+}
 let s: GameState = load() ?? newGame();
 /** main menu state (null = closed); it opens at start-up over a world rendering behind it */
-let menu: MenuState | null = { page: 'main', difficulty: 'normal', pace: 'standard', seed: '', save: saveSummary(), inGame: false, leader: { ...DEFAULT_LEADER } };
+let menu: MenuState | null = { page: 'main', difficulty: 'normal', pace: 'standard', seed: '', save: saveSummary(), slots: slotInfos(), inGame: false, leader: { ...DEFAULT_LEADER } };
 let menuSig = '';
 let sel: Sel = null;
 let screen: string | null = null;
@@ -50,8 +75,8 @@ const collapsed = new Set<string>(['cv']);
 const popups: PopupData[] = [];
 let logCursor = s.turn === 1 ? 0 : s.log.length;
 
-function load(): GameState | null {
-  try { const raw = localStorage.getItem(SAVE_KEY); const g = raw ? migrate(JSON.parse(raw)) : null; if (g) { poolNetworks(g); ensureProgression(g); } return g; } catch { return null; }
+function load(key = newestKey()): GameState | null {
+  try { const raw = key && localStorage.getItem(key); const g = raw ? migrate(JSON.parse(raw)) : null; if (g) { poolNetworks(g); ensureProgression(g); } return g; } catch { return null; }
 }
 // ------------------------------------------------------------ phone layout
 const LAYOUT_KEY = 'humanity-evolution-layout';
@@ -78,8 +103,7 @@ window.addEventListener('orientationchange', () => setTimeout(applyLayout, 200))
 /** One line describing the saved game for the menu, or null. */
 function saveSummary(): string | null {
   try {
-    const raw = localStorage.getItem(SAVE_KEY); if (!raw) return null;
-    const g = JSON.parse(raw) as GameState;
+    const k = newestKey(); const g = k && readSlot(k); if (!g) return null;
     const d = DIFFICULTY[g.options?.difficulty ?? 'normal'].name;
     return `turn ${g.turn}, ${d}`;
   } catch { return null; }
@@ -96,7 +120,7 @@ function renderMenu() {
   el.innerHTML = menuHtml(menu, settings);
   el.classList.add('show');
 }
-function openMenu(page: MenuPage = 'main') { menu = { page, difficulty: s.options?.difficulty ?? 'normal', pace: s.options?.pace ?? 'standard', seed: '', save: saveSummary(), inGame: true, leader: { ...DEFAULT_LEADER, traits: [...DEFAULT_LEADER.traits] } }; renderMenu(); }
+function openMenu(page: MenuPage = 'main') { menu = { page, difficulty: s.options?.difficulty ?? 'normal', pace: s.options?.pace ?? 'standard', seed: '', save: saveSummary(), slots: slotInfos(), inGame: true, leader: { ...DEFAULT_LEADER, traits: [...DEFAULT_LEADER.traits] } }; renderMenu(); }
 function beginGame(g: GameState, fresh: boolean) {
   s = g; sel = null; cityId = null; screen = null; placing = null; landing = null; popups.length = 0;
   logCursor = fresh ? 0 : s.log.length;
@@ -120,7 +144,11 @@ function handleMenu(a: string, id: string) {
     case 'menu-pace': menu.pace = id as Pace; break;
     case 'menu-layout': try { localStorage.setItem(LAYOUT_KEY, id); } catch { /* storage blocked */ } applyLayout(); break;
     case 'menu-resume': menu = null; break;
-    case 'menu-save': save(); menu.save = saveSummary(); break;
+    case 'menu-save': menu.slots = slotInfos(); menu.page = 'save'; break;
+    case 'menu-load': menu.slots = slotInfos(); menu.page = 'load'; break;
+    case 'menu-saveto': save(false, id); menu.slots = slotInfos(); menu.save = saveSummary(); break;
+    case 'menu-delete': try { localStorage.removeItem(id); } catch { /* storage blocked */ } menu.slots = slotInfos(); menu.save = saveSummary(); toast('Save deleted.'); break;
+    case 'menu-loadfrom': { const g = load(id); if (g) { beginGame(g, false); toast('Game loaded.'); } else toast('That save could not be read.', false); return; }
     case 'menu-start': {
       keepLeaderName();
       const raw = menu.seed;
@@ -129,12 +157,14 @@ function handleMenu(a: string, id: string) {
       toast(`New game: ${DIFFICULTY[s.options!.difficulty].name} difficulty, ${PACE[s.options!.pace].name} pace.`);
       return;
     }
-    case 'menu-continue': case 'menu-load': { const g = load(); if (g) { beginGame(g, false); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
+    case 'menu-continue': { const g = load(); if (g) { beginGame(g, false); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
   }
   renderMenu();
 }
-function save(quiet = false) {
-  try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); if (!quiet) toast('Game saved.'); } catch { if (!quiet) toast('Could not save: browser storage is unavailable.', false); }
+function save(quiet = false, key = SAVE_KEY) {
+  s.savedAt = Date.now();
+  const label = SLOTS.find(x => x.key === key)?.label ?? 'slot';
+  try { localStorage.setItem(key, JSON.stringify(s)); if (!quiet) toast(`Game saved to ${label}.`); } catch { if (!quiet) toast('Could not save: browser storage is full or unavailable.', false); }
 }
 
 // Build the UI inside its own root: never replace <body>, because hosts may put our <style> tags there.
@@ -721,7 +751,7 @@ function doEndTurn() {
   placing = null; landing = null;
   audio.play('endturn'); turnPending = true;
   endTurn(s);
-  if (s.turn % 5 === 0) save(true);
+  if (s.turn % 5 === 0) save(true, SLOTS.filter(x => x.auto)[(s.turn / 5) % 3].key);   // three rotating autosaves
   refresh();
 }
 

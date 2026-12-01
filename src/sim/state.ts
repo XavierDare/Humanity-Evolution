@@ -139,6 +139,8 @@ export interface Site { id: number; body: string; c: number; r: number }
 export interface GameState {
   /** chosen on the new-game screen */
   options?: GameOptions;
+  /** when this state was last written to a save slot (ms since epoch) */
+  savedAt?: number;
   leader?: Leader;
   paths?: PathState;
   /** artifacts recovered by expeditions (ids from data/progression) */
