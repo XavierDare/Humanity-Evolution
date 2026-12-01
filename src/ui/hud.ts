@@ -399,7 +399,7 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
   }
   return `<div class="head">${icon(st.orbital ? 'station' : 'city', '', 14)} ${st.orbital ? 'Station' : 'Settlement'} management<span class="sp"></span><button class="btn sm" data-act="closecity">${icon('close', '', 12)}</button></div>
     <div class="banner"><div class="pop">${Math.round(st.pop)}</div><div><h2>${st.id === s.hq ? '★ ' : ''}${esc(st.name)}</h2><div class="small dim">Housing ${fmt(st.stats.housing)} · Integrity ${Math.round(st.integrity)}% · Docks ${docksUsed(s, st)}/${st.stats.docks}${st.stats.starving ? ' · <span class="bad">STARVING</span>' : ''}</div>${(() => { const n = networks(s).find(x => x.stock === st.stock); return n && n.members.length > 1 ? `<div class="small" style="color:#5fd3e6">Shares the ${esc(n.label)} stockpile</div>` : ''; })()}</div></div>
-    <div class="yields">${yields}</div>
+    <details class="yields-box"${document.body.classList.contains('phone') ? '' : ' open'}><summary>${icon('storage', '', 14)} Resources &amp; output <span class="dim small">(tap to ${document.body.classList.contains('phone') ? 'show' : 'hide'})</span></summary><div class="yields">${yields}</div></details>
     <div class="tabs">${[['build', 'Buildings'], ['units', 'Units'], ['info', 'Stockpile']].map(([k, l]) => `<div class="tab${tab === k ? ' on' : ''}" data-act="citytab" data-id="${k}">${l}</div>`).join('')}</div>
     <div class="drawer-body">${body}</div>`;
 }

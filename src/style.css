@@ -441,3 +441,9 @@ body.phone #city { zoom: 0.8; top: 40px; bottom: 0; height: auto; }
 body.phone #menu .mm-panel, body.phone #popup .frame { zoom: 0.82; }
 body.phone #screen > .frame { zoom: 0.85; }
 .lbl.dmg.heal { color: #8fff9a; text-shadow: 0 0 6px #1a6a2a, 0 1px 2px #000; }
+.yields-box { border-bottom: 1px solid var(--edge); }
+.yields-box > summary { cursor: pointer; padding: 5px 10px; font: 700 12px var(--f-title); letter-spacing: 1px; text-transform: uppercase; color: var(--gold-hi); list-style: none; display: flex; align-items: center; gap: 6px; }
+.yields-box > summary::-webkit-details-marker { display: none; }
+.yields-box > summary::before { content: '\25B8'; color: var(--dim); }
+.yields-box[open] > summary::before { content: '\25BE'; }
+.yields-box .yields { border-bottom: none; }

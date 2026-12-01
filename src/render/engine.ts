@@ -646,7 +646,7 @@ export class Engine {
       const y = top;
       if (t.t === 'forest' || t.t === 'jungle') for (let k = 0; k < 4; k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));
       else if ((t.t === 'ash' || t.t === 'plains' || t.t === 'tundra') && r() < 0.3) for (let k = 0; k < 1 + Math.floor(r() * 2); k++) trees.push(new THREE.Vector3(p.x + (r() - 0.5) * 1.1, y, p.z + (r() - 0.5) * 1.1));   // lone dead trees
-      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.08, y - 0.05, p.z + (r() - 0.5) * 0.08), 0.5 + r() * 0.12]);   // sized so the base stays inside its hex
+      if (t.t === 'mountains') peaks.push([new THREE.Vector3(p.x, y - 0.03, p.z), 0.36 + r() * 0.04]);   // centred and small enough that even the long axis stays inside the hex   // sized so the base stays inside its hex
       if (t.t === 'hills') hills.push([new THREE.Vector3(p.x + (r() - 0.5) * 0.4, y, p.z + (r() - 0.5) * 0.3), 0.45 + r() * 0.25]);
       // loose boulders on rocky and sandy ground
       if ((t.t === 'rock' || t.t === 'desert' || t.t === 'crater' || t.t === 'tundra') && r() < 0.35) for (let k = 0; k < 1 + Math.floor(r() * 2); k++) stones.push([new THREE.Vector3(p.x + (r() - 0.5) * 1.2, y, p.z + (r() - 0.5) * 1.2), 0.35 + r() * 0.5]);
@@ -694,7 +694,7 @@ export class Engine {
         x.castShadow = true; x.receiveShadow = true; this.decorations.add(x);
       }
     };
-    scatter('mountain', peaks, kind === 'ice' ? '#ffffff' : '#c8b8a8', 1.9);
+    scatter('mountain', peaks, kind === 'ice' ? '#ffffff' : '#c8b8a8', 2.3);
     scatter('hillrock', hills, rockTint);
     for (let v = 0; v < 3; v++) scatter('rock' + v, stones.filter((_, i) => i % 3 === v), rockTint);
     // expedition sites: an excavation among old ruins, marked by a golden beacon
