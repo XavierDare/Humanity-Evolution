@@ -294,19 +294,14 @@ const staticMat = new Map<string, THREE.Material>();
 function staticModel(lib: Record<string, StaticAsset>, key: string, bright = 1.35) {
   const mk = String(bright);
   let m = staticMat.get(mk);
-  if (!m) { m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75, metalness: 0.2, color: new THREE.Color(bright, bright, bright) }); staticMat.set(mk, m); }
+  // double-sided as a safety net: decimation can leave the odd sliver facing inward
+  if (!m) { m = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.75, metalness: 0.2, side: THREE.DoubleSide, color: new THREE.Color(bright, bright, bright) }); staticMat.set(mk, m); }
   const g = new THREE.Group();
   for (const geo of staticGeometries(lib, key)) { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; mesh.receiveShadow = true; g.add(mesh); }
   return g;
 }
-/** Owner marking on an imported vehicle: a plate on the roof and a small beacon. */
-function ownerMark(g: THREE.Group, team: string, w = 0.16) {
-  const box = new THREE.Box3().setFromObject(g);
-  const top = box.max.y, cx = (box.min.x + box.max.x) / 2 - 0.03;
-  g.add(P(rbox(0.2), M.team(team), [cx, top + 0.004, 0], [w, 0.008, w * 0.6]));
-  return g;
-}
-const vehicle = (key: string, team: string) => ownerMark(staticModel(VEHICLES, key), team);
+// ownership shows in the coloured ring under each unit, so imported vehicles keep their own paint
+const vehicle = (key: string, _team: string) => staticModel(VEHICLES, key);
 export const deadTree = (i: number) => staticGeometries(PROPS, `tree${i % 3}`);
 
 // ------------------------------------------------------------ units

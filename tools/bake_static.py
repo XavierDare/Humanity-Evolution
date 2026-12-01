@@ -135,6 +135,10 @@ def load_model(m):
                     tex = load_tex(tex_path)
                     cc = np.stack([sample(tex, corners[:, k]) for k in range(3)], 1)
                     col[sel] = (cc.sum(1) + sample(tex, corners.mean(1)) * 2) / 5
+        # keep every triangle facing outward: USD meshes may be left-handed, and mirrored copies (negative scale)
+        # reverse the winding again
+        flip = (mesh.GetOrientationAttr().Get() == 'leftHanded') != (np.linalg.det(M[:3, :3]) < 0)
+        if flip: tri_v = tri_v[:, [0, 2, 1]]
         Ps.append(W); Fs.append(tri_v + off); Cs.append(col); off += len(W)
         Tags.append(np.full(len(tri_v), 1 if any(s in path for s in m.get('tint', [])) else 0))
     if not Ps: raise SystemExit(f"{m['name']}: no meshes matched")
