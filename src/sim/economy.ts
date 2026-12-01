@@ -236,6 +236,10 @@ export function canTrain(s: GameState, st: Settlement, unitId: string): string |
     const pads = st.orbital || hasFacility(st, 'launch');
     if (partner && pads && hasFacility(partner, u.facility)) return null;
   }
+  // name the settlements that do have the facility, so the player knows where to order from
+  const elsewhere = s.settlements.filter(x => x.owner === st.owner && x.id !== st.id && hasFacility(x, u.facility)).map(x => x.name);
+  if (elsewhere.length) return `Order it from ${elsewhere.join(' or ')} (its ${u.facility === 'naval' ? 'Naval Dock' : FACILITY_HINT[u.facility]?.replace(/^Needs an? /, '').split(' (')[0] ?? u.facility} is there)`;
+  if (u.facility === 'naval' && !st.orbital && !isCoastal(s, st.body, st.c, st.r)) return 'This settlement is not on the coast: build a Naval Dock in a settlement whose hex touches water';
   return FACILITY_HINT[u.facility] ?? `Needs a ${u.facility}`;
 }
 
