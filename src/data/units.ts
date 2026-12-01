@@ -57,9 +57,9 @@ export const UNITS: UnitDef[] = [
     cost: { scrap: 20, food: 10 }, turns: 2, facility: 'none', mp: 2, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0, model: 'engineer', human: true, upkeep: { food: 0.3, water: 0.2 } },
 
   { id: 'sniper', name: 'Sniper Team', cat: 'infantry', role: 'combat', desc: 'Two marksmen with long rifles. Shoot from 2 hexes away without return fire; hit hard and see far, but cannot take a beating.',
-    cost: { alloys: 12, food: 8 }, turns: 1, facility: 'barracks', mp: 2, sight: 4, atk: 6, nrg: 0, def: 2, shield: 0, range: 2, model: 'sniper', human: true, upkeep: { food: 0.2, water: 0.2 } },
+    cost: { alloys: 12, food: 8 }, turns: 1, facility: 'barracks', tech: 'm_marksman', mp: 2, sight: 4, atk: 6, nrg: 0, def: 2, shield: 0, range: 2, model: 'sniper', human: true, upkeep: { food: 0.2, water: 0.2 } },
   { id: 'heavy', name: 'Heavy Weapons Team', cat: 'infantry', role: 'combat', desc: 'Machine gun and anti-armor launcher crew. Slow, but holds a line against anything on wheels.',
-    cost: { alloys: 25, food: 10 }, turns: 2, facility: 'barracks', mp: 1, sight: 2, atk: 7, nrg: 0, def: 5, shield: 0, model: 'heavyteam', human: true, upkeep: { food: 0.3, water: 0.2, scrap: 0.1 } },
+    cost: { alloys: 25, food: 10 }, turns: 2, facility: 'barracks', tech: 'm_crew', mp: 1, sight: 2, atk: 7, nrg: 0, def: 5, shield: 0, model: 'heavyteam', human: true, upkeep: { food: 0.3, water: 0.2, scrap: 0.1 } },
   { id: 'hazmat', name: 'Hazmat Squad', cat: 'infantry', role: 'combat', desc: 'CBRN troops in sealed suits with their own air supply. Immune to fallout: the only soldiers who can hold a hot zone early on.',
     cost: { alloys: 20, scrap: 10, food: 10 }, turns: 2, facility: 'barracks', mp: 2, sight: 2, atk: 3, nrg: 0, def: 4, shield: 0, model: 'hazmat', human: true, radProof: true, upkeep: { food: 0.3, water: 0.3 } },
   { id: 'robots', name: 'Robot Infantry', cat: 'infantry', role: 'combat', desc: 'Bipedal combat robots. Tough, radiation-proof, need no food: they draw power from the grid.',

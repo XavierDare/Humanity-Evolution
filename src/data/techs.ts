@@ -87,6 +87,8 @@ export const TECHS: TechDef[] = [
   // ---- Armor & Robotics (modern-era start: the army that survived still has its doctrine) ----
   { id: 'm_armor1', name: 'Ceramic Body Armor', branch: 'military', cost: 30, prereqs: [], desc: 'Trauma plates for every soldier: +25% infantry defense.', mods: { infantryArmor: 0.25 } },
   { id: 'm_veh1', name: 'Composite Vehicle Armor', branch: 'military', cost: 40, prereqs: [], desc: 'Bolt-on composite panels: +25% vehicle defense.', mods: { vehicleArmor: 0.25 } },
+  { id: 'm_marksman', name: 'Designated Marksmen', branch: 'military', cost: 30, prereqs: [], desc: 'Long-range optics and match-grade rifles. Unlocks the Sniper Team (reaches 2 hexes).' },
+  { id: 'm_crew', name: 'Crew-Served Weapons', branch: 'military', cost: 40, prereqs: [], desc: 'Tripod machine guns and anti-armor launchers. Unlocks the Heavy Weapons Team.' },
   { id: 'm_nbc', name: 'NBC Protective Suits', branch: 'military', cost: 35, prereqs: [], desc: 'Sealed suits and filters: infantry take 70% less fallout damage.', mods: { radProtectInf: 0.7 } },
   { id: 'm_sealed', name: 'Sealed Crew Cabins', branch: 'military', cost: 50, prereqs: ['m_veh1'], desc: 'Overpressure cabins and scrubbers: vehicles are immune to fallout.', mods: { radProtectVeh: 1 } },
   { id: 'm_artillery', name: 'Field Artillery', branch: 'military', cost: 35, prereqs: [], desc: 'Unlocks the Self-Propelled Howitzer.' },

@@ -21,17 +21,9 @@ import { initFallout, tickFallout } from './fallout';
 export function newGame(seed = (Date.now() % 2147483647) || 7): GameState {
   const s = baseState(seed);
   const U = uni(s);
+  // no city yet: the survivors' convoy picks where the capital goes (U.terraHQ is just a sheltered starting point)
   const hq = U.terraHQ;
-  const home = newSettlement(s, 'player', 'sol:terra', hq.c, hq.r, 'Cheyenne Deep', false);
-  home.buildings[0].type = 'bunker';
-  home.radius = 2;
-  home.pop = 12;
-  home.stock = { food: 120, water: 120, scrap: 120, alloys: 100 };
-  s.hq = home.id;
-  for (const id of ['hydro', 'hydro', 'reclaimer', 'reclaimer', 'lab', 'solar', 'barracks', 'vehiclebay']) home.buildings.push({ type: id, c: home.c, r: home.r, left: 0 });
-  // one scavenger yard already working the ruins nearby
-  const yard = improvementSpots(s, home, BUILDING_MAP.scavyard)[0];
-  if (yard) home.buildings.push({ type: 'scavyard', c: yard.c, r: yard.r, left: 0 });
+  s.hq = -1;
   const tb = U.bodies['sol:terra'];
   const ring = hexesInRange(hq, 2, tb.w, tb.h).filter(h => (h.c !== hq.c || h.r !== hq.r));
   let k = 0;
@@ -41,12 +33,14 @@ export function newGame(seed = (Date.now() % 2147483647) || 7): GameState {
     const h = ring[k++] ?? hq;
     return spawnUnit(s, type, 'player', { k: 'surf', body: 'sol:terra', c: h.c, r: h.r }, { mp: UNIT_MAP[type].mp, acted: false });
   };
-  for (const t of ['recon', 'recon', 'marines', 'marines', 'settler', 'engineer']) sp(t);
+  // the founding convoy starts on the sheltered site itself; troops and the engineer crew fan out around it
+  spawnUnit(s, 'settler', 'player', { k: 'surf', body: 'sol:terra', c: hq.c, r: hq.r }, { mp: UNIT_MAP.settler.mp, acted: false });
+  for (const t of ['recon', 'recon', 'marines', 'marines', 'engineer']) sp(t);
   populateWorld(s);
   initFallout(s);
   refreshExplored(s);
   for (const st of s.settlements) tickSettlement(s, st);
-  log(s, 'Turn 1. The Vharr fleet is gone, but Terra is a graveyard. 12,000 survivors hold out in Cheyenne Deep. Scout the wasteland, find what you need, and keep them alive.', 'story');
+  log(s, 'Turn 1. The Vharr fleet is gone, but Terra is a graveyard. 12,000 survivors travel with the founding convoy. Scout the wasteland, pick a site for the capital (move the Settler Convoy there and press F), and keep them alive.', 'story');
   return s;
 }
 
@@ -55,13 +49,15 @@ export function researchable(s: GameState, id: string) {
   const t = TECH_MAP[id];
   return !!t && !t.faction && !hasTech(s, id) && t.prereqs.every(p => hasTech(s, p));
 }
-export function hqOf(s: GameState): Settlement { return settlementById(s, s.hq) ?? s.settlements.find(x => x.owner === 'player')!; }
+/** The capital, or undefined before the founding convoy has settled. */
+export function hqOf(s: GameState): Settlement | undefined { return settlementById(s, s.hq) ?? s.settlements.find(x => x.owner === 'player'); }
 
 export function startResearch(s: GameState, id: string): string | null {
   const t = TECH_MAP[id];
   if (!researchable(s, id)) return 'Prerequisites not met';
   if (s.research.current === id) return null;
   const hq = hqOf(s);
+  if (!hq) return 'Found the capital first';
   if (t.resCost && !canAfford(hq.stock, t.resCost)) return `${hq.name} (HQ) lacks the materials this research consumes`;
   if (s.research.current) { const c = TECH_MAP[s.research.current]; if (c.resCost) for (const [r, v] of Object.entries(c.resCost)) add(hq.stock, r as any, v as number); }
   if (t.resCost) pay(hq.stock, t.resCost);
@@ -97,7 +93,7 @@ export const OBJECTIVES: Objective[] = [
   { title: 'Beyond the Blast Doors', text: 'Found a second settlement and complete a supply run to it.', hint: 'Drive the Settler Convoy to a good site and found an outpost. Then Logistics → New Route.',
     done: s => playerSettlements(s).length >= 2 && s.routes.some(r => r.stats.trips > 0), reward: { alloys: 50 } },
   { title: 'Graveyard of Gods', text: 'Collect 30 Alien Salvage at your HQ.', hint: 'Clear the drones at a crash site, found an outpost there, have an Engineer build a Salvage Yard on the wreck and route the salvage home.',
-    done: s => (hqOf(s).stock.salvage ?? 0) >= 30 || hasTech(s, 'x_analysis') },
+    done: s => (hqOf(s)?.stock.salvage ?? 0) >= 30 || hasTech(s, 'x_analysis') },
   { title: 'Know Your Enemy', text: 'Research Xeno-Material Analysis.', hint: 'Research tab → Alien Reverse-Engineering.', done: s => hasTech(s, 'x_analysis'), reward: { components: 10 } },
   { title: 'Touch the Sky', text: 'Research Sub-Light Thrusters.', hint: 'Xeno-Analysis Labs speed this up enormously.', done: s => hasTech(s, 'p_thrusters') },
   { title: 'Eyes Above', text: 'Map another world from orbit with a Survey Probe.', hint: 'Build a Launch Complex, then a Survey Probe. Fly it to a world and leave it in orbit for a turn.',
@@ -118,7 +114,7 @@ function checkObjectives(s: GameState) {
   while (s.objective < OBJECTIVES.length && OBJECTIVES[s.objective].done(s)) {
     const o = OBJECTIVES[s.objective];
     log(s, `✔ Objective complete: ${o.title}.`, 'good');
-    if (o.reward) { const hq = hqOf(s); for (const [r, v] of Object.entries(o.reward)) add(hq.stock, r as any, v as number); }
+    if (o.reward) { const hq = hqOf(s); if (hq) for (const [r, v] of Object.entries(o.reward)) add(hq.stock, r as any, v as number); }
     s.objective++;
   }
 }
@@ -183,7 +179,7 @@ function upkeep(s: GameState) {
   }
   refreshExplored(s);
   checkObjectives(s);
-  if (pop < 0.5 && !s.settlements.some(x => x.owner === 'player' && x.pop > 0)) { s.defeat = true; log(s, 'The last human settlement has gone silent.', 'bad'); }
+  if (pop < 0.5 && !s.settlements.some(x => x.owner === 'player' && x.pop > 0) && !s.units.some(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'colony')) { s.defeat = true; log(s, 'The last human settlement has gone silent.', 'bad'); }
   const starAccords = FACTIONS.filter(f => f.starfaring && s.factions[f.id].status === 'accord').length;
   if (starAccords >= 5 && !s.victory) s.victory = 'concord';
   const terraformers = s.settlements.filter(x => x.owner === 'player' && x.body === 'sol:terra').reduce((a, x) => a + x.buildings.filter(b => b.type === 'terraformer' && !b.left).length, 0);

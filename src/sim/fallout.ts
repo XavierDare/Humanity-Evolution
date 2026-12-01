@@ -12,7 +12,7 @@ const BODIES = ['sol:terra'];
 
 function spawnCloud(s: GameState, body: string, avoidHq = true): Cloud | null {
   const surf = getSurface(uni(s), body);
-  const hq = s.settlements.find(x => x.id === s.hq);
+  const hq = s.settlements.find(x => x.id === s.hq) ?? { body: 'sol:terra', ...uni(s).terraHQ };
   // fallout boils off the glassed craters and dead cities
   const sources = surf.tiles.map((t, i) => ({ t, c: i % surf.w, r: Math.floor(i / surf.w) }))
     .filter(x => (x.t.t === 'glass' || x.t.t === 'ash' || x.t.t === 'ruins') && (!avoidHq || !hq || hq.body !== body || hexDist(hq, x) > 6));

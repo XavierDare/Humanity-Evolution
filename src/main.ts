@@ -12,7 +12,7 @@ import { boardCarrier, unloadCarrier, refitUnit, attackHex, autoExplore, canFoun
 import { findPath } from './world/hex';
 import { autoImprove, footprint, poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
-import { declareWar, sendEnvoy, signAccord } from './sim/diplomacy';
+import { declareWar, demandSubmission, sendEnvoy, signAccord } from './sim/diplomacy';
 import { isExplored, tileVisible, unitVisible } from './sim/fog';
 import { Engine, OWNER_COLOR, type Pick, type ViewRef } from './render/engine';
 import {
@@ -254,7 +254,16 @@ function plannedRoute(u: Unit) {
 }
 
 const NAMES = ['Ironvale', 'Saltreach', 'Glassford', 'New Denver', 'Hope Station', 'Redwater', 'Cinder Gap', 'Last Light', 'Fallowmere', 'Kestrel Point', 'Ashby', 'Tycho Base', 'Ares Landing', 'Frostholm', 'Meridian', 'Coldwell', 'Sentinel', 'Brightwater', 'Novaya', 'Port Ceres'];
-const nextName = () => { const n = s.settlements.filter(x => x.owner === 'player').length; return NAMES[n % NAMES.length] + (n >= NAMES.length ? ' II' : ''); };
+const nextName = () => { const n = s.settlements.filter(x => x.owner === 'player').length; return n === 0 ? 'Cheyenne Deep' : NAMES[(n - 1) % NAMES.length] + (n > NAMES.length ? ' II' : ''); };
+/** Look at the capital, or before it is founded, at the founding convoy (else any unit of ours). */
+function goHome() {
+  const hq = hqOf(s);
+  if (hq?.orbital) { setView({ kind: 'orbit', id: hq.body }); return; }
+  if (hq) { setView({ kind: 'surface', id: hq.body }); engine.focusHex(hq.body, hq); return; }
+  const u = s.units.find(x => x.owner === 'player' && UNIT_MAP[x.type].role === 'colony' && x.loc.k === 'surf') ?? s.units.find(x => x.owner === 'player' && x.loc.k === 'surf');
+  setView({ kind: 'surface', id: u && u.loc.k === 'surf' ? u.loc.body : 'sol:terra' });
+  if (u && u.loc.k === 'surf') engine.focusHex(u.loc.body, u.loc);
+}
 
 engine.onPick = (p: Pick | null, button: number, shift = false) => {
   if (engine.busy || popups.length || screen) return;
@@ -493,16 +502,17 @@ document.addEventListener('click', e => {
     case 'refill': { const r = s.routes.find(x => x.id === Number(id))!; res(reassignConvoy(s, r, r.n), 'New convoy on the road.'); break; }
     case 'envoy': res(sendEnvoy(s, id), 'Envoy dispatched.'); break;
     case 'accord': res(signAccord(s, id)); break;
+    case 'submit': res(demandSubmission(s, id), `The ${FACTION_MAP[id].name} are now our vassals.`); break;
     case 'war': askConfirm(`Declare war on the ${FACTION_MAP[id].name}? Their forces will attack our units and settlements.`, 'Declare war', () => declareWar(s, id)); return;
     case 'save': save(); break;
-    case 'load': { const g = load(); if (g) { s = g; sel = null; cityId = null; logCursor = s.log.length; popups.length = 0; setView({ kind: 'surface', id: hqOf(s).orbital ? 'sol:terra' : hqOf(s).body }); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
+    case 'load': { const g = load(); if (g) { s = g; sel = null; cityId = null; logCursor = s.log.length; popups.length = 0; goHome(); toast('Game loaded.'); } else toast('No saved game found.', false); return; }
     case 'newgame': askConfirm('Start a new game? Progress since your last save will be lost.', 'New game', () => { s = newGame(); sel = null; cityId = null; logCursor = 0; popups.length = 0; setView({ kind: 'surface', id: 'sol:terra' }); }); return;
     case 'help': screen = 'help'; break;
     case 'mute': toggleMute(); break;
     case 'prompt': { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); break; }
     case 'endturn': doEndTurn(); return;
     case 'mode': { const [k, v] = arg.split('|'); setView(k === 'galaxy' ? { kind: 'galaxy', id: '' } : { kind: k as any, id: v }); return; }
-    case 'home': { const hq = hqOf(s); if (hq.orbital) setView({ kind: 'orbit', id: hq.body }); else { setView({ kind: 'surface', id: hq.body }); engine.focusHex(hq.body, hq); } return; }
+    case 'home': goHome(); return;
     case 'lens': {
       engine.setLens(id as any);
       const veil = $('lensveil'), info: Record<string, [string, string]> = { resources: ['#ffd166', 'Resources lens'], logistics: ['#5fd3e6', 'Supply routes lens'] };
@@ -620,7 +630,7 @@ function loop(t: number) {
   if (t - lastMini > 400) { engine.drawMinimap($('minimap') as HTMLCanvasElement); lastMini = t; }
   requestAnimationFrame(loop);
 }
-setView({ kind: 'surface', id: hqOf(s).orbital ? 'sol:terra' : hqOf(s).body });
+goHome();
 setInterval(refresh, 500);
 requestAnimationFrame(loop);
 (window as any).game = {

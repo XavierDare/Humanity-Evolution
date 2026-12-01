@@ -1,6 +1,6 @@
 // Headless checks of every major mechanic. Run: npx tsx tests/mechanics.ts
 import assert from 'node:assert/strict';
-import { newGame, endTurn, hqOf } from '../src/sim/turn';
+import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw } from '../src/sim/turn';
 import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
 import { boardCarrier, boardError, unloadCarrier, passengers, killUnit, refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
 import { autoImprove, placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
@@ -9,6 +9,7 @@ import { isExplored, refreshExplored as refreshExploredT } from '../src/sim/fog'
 import { createRoute } from '../src/sim/logistics';
 import { signAccord } from '../src/sim/diplomacy';
 import { BUILDING_MAP } from '../src/data/buildings';
+import { UNIT_MAP } from '../src/data/units';
 import { getSurface, tileAt } from '../src/world/gen';
 import { hexesInRange } from '../src/world/hex';
 import { TERRAIN } from '../src/world/terrain';
@@ -18,6 +19,32 @@ const turns = (s: GameState, n: number) => { for (let i = 0; i < n; i++) endTurn
 const grant = (s: GameState, ...t: string[]) => { for (const x of t) if (!s.research.done.includes(x)) s.research.done.push(x); };
 const hexDist2 = (a: { c: number; r: number }, b: { c: number; r: number }) => { const q = (h: { c: number; r: number }) => { const x = h.c - (h.r - (h.r & 1)) / 2; return [x, h.r, -x - h.r]; }; const A = q(a), B = q(b); return Math.max(Math.abs(A[0] - B[0]), Math.abs(A[1] - B[1]), Math.abs(A[2] - B[2])); };
 const finish = (s: GameState) => { for (const st of s.settlements) for (const b of st.buildings) b.left = 0; };
+
+const hqOf = (g: GameState) => hqOfRaw(g)!;
+/** Most checks start from a founded capital (plus a spare settler convoy for the outpost test). */
+function newGame(seed: number) {
+  const g = newGameRaw(seed);
+  const cv = g.units.find(u => u.type === 'settler')!, l = cv.loc as any;
+  assert.equal(foundSettlement(g, cv, 'sol:terra', l.c, l.r, 'Cheyenne Deep'), null);
+  spawnUnit(g, 'settler', 'player', { k: 'surf', body: 'sol:terra', c: l.c, r: l.r }, { mp: 3, acted: false });
+  return g;
+}
+
+// 0. a new game has no city: the founding convoy picks the capital site and the capital gets the survivors' package
+{
+  const g = newGameRaw(55);
+  assert.equal(g.settlements.filter(x => x.owner === 'player').length, 0, 'no city at start');
+  const cv = g.units.find(u => u.type === 'settler')!;
+  assert.ok(cv, 'founding convoy');
+  for (let i = 0; i < 3; i++) endTurn(g);
+  assert.ok(!g.defeat, 'no defeat while the convoy is on the road');
+  const l = cv.loc as any;
+  assert.equal(foundSettlement(g, cv, 'sol:terra', l.c, l.r, 'Cheyenne Deep'), null);
+  const cap = hqOfRaw(g)!;
+  assert.ok(cap && cap.id === g.hq && cap.pop >= 12 && cap.buildings.some(b => b.type === 'lab'), 'capital founded with its bunker, labs and farms');
+  assert.ok(UNIT_MAP.sniper.tech && UNIT_MAP.heavy.tech, 'snipers and heavy weapons need research');
+  ok(`founding: no city at start, capital ${cap.name} founded at ${cap.c},${cap.r} with ${cap.buildings.length} buildings`);
+}
 
 const s = newGame(2024);
 const U = uni(s);

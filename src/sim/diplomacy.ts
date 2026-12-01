@@ -35,7 +35,13 @@ export function makeContact(s: GameState, fid: string, via: string) {
 
 /** Contact factions whose units or cities the player can currently see. */
 export function checkContacts(s: GameState) {
-  for (const u of s.units) if (s.factions[u.owner] && !s.factions[u.owner].contacted && unitVisible(s, u)) makeContact(s, u.owner, 'our scouts');
+  // ships passing overhead are only met by our own craft or stations up there: no contact from the ground of Terra
+  const inOrbit = (body: string) => s.units.some(p => p.owner === 'player' && p.loc.k === 'orbit' && p.loc.body === body) || s.settlements.some(x => x.owner === 'player' && x.orbital && x.body === body);
+  for (const u of s.units) {
+    if (!s.factions[u.owner] || s.factions[u.owner].contacted || !unitVisible(s, u)) continue;
+    if (u.loc.k !== 'surf' && !(u.loc.k === 'orbit' && inOrbit(u.loc.body))) continue;
+    makeContact(s, u.owner, u.loc.k === 'surf' ? 'our scouts' : 'our spacecraft');
+  }
   for (const st of s.settlements) {
     if (!s.factions[st.owner] || s.factions[st.owner].contacted || st.orbital) continue;
     if (unitVisible(s, { owner: st.owner, loc: { k: 'surf', body: st.body, c: st.c, r: st.r } })) makeContact(s, st.owner, 'our scouts');
@@ -61,9 +67,31 @@ export function sendEnvoy(s: GameState, fid: string): string | null {
 export function signAccord(s: GameState, fid: string): string | null {
   const f = s.factions[fid], d = FACTION_MAP[fid];
   if (!f.contacted || f.relation < 60) return 'Relations must reach 60';
-  if (f.status === 'accord' || f.status === 'occupied') return 'Not possible now';
+  if (f.status === 'accord' || f.status === 'occupied' || f.status === 'vassal') return 'Not possible now';
   f.status = 'accord'; f.knowledge = 100;
   acquireTech(s, d.tech.id, d.starfaring ? `the ${d.name} Accord` : `an Uplift Pact with the ${d.name}`);
+  return null;
+}
+
+/** Why a civilization at war will not yet submit, or null if it would. */
+export function submissionError(s: GameState, fid: string): string | null {
+  const f = s.factions[fid];
+  if (f.status !== 'war') return 'Only an enemy at war can be made to submit';
+  const cap = s.settlements.find(x => x.owner === fid && !x.orbital);
+  if (!cap) return 'They have no capital to threaten';
+  const ours = s.units.filter(u => u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === cap.body && hexDist(u.loc, cap) <= 3 && u.route == null);
+  const theirs = s.units.filter(u => u.owner === fid && u.loc.k === 'surf' && u.loc.body === cap.body && hexDist(u.loc, cap) <= 4);
+  if (!ours.length) return 'Our army must stand within 3 hexes of their capital';
+  if (cap.integrity > 50 && theirs.length >= ours.length) return `Break their defenses first (capital ${Math.round(cap.integrity)}%, ${theirs.length} defenders vs our ${ours.length})`;
+  return null;
+}
+/** A beaten civilization becomes our vassal: it keeps its capital, stops fighting and hands over its technology. */
+export function demandSubmission(s: GameState, fid: string): string | null {
+  const err = submissionError(s, fid); if (err) return err;
+  const f = s.factions[fid], d = FACTION_MAP[fid];
+  f.status = 'vassal'; f.relation = Math.max(f.relation, 0); f.knowledge = 100;
+  acquireTech(s, d.tech.id, `the surrender of the ${d.name}`);
+  log(s, `⚑ The ${d.name} submit to humanity and become our vassal state.`, 'story');
   return null;
 }
 
@@ -97,7 +125,7 @@ export function tickDiplomacy(s: GameState) {
   for (const d of FACTIONS) {
     const f = s.factions[d.id];
     if (f.envoyCooldown > 0) f.envoyCooldown--;
-    if (!f.contacted || f.status === 'occupied') continue;
+    if (!f.contacted || f.status === 'occupied' || f.status === 'vassal') continue;
     if (f.status !== 'accord') f.relation += (d.baseRelation - f.relation) * 0.01;
     // study: observation posts in player settlements near their capital
     const cap = s.settlements.find(x => x.owner === d.id && !x.orbital);
@@ -105,7 +133,8 @@ export function tickDiplomacy(s: GameState) {
       const posts = s.settlements.filter(x => x.owner === 'player' && x.body === cap.body && hasFacility(x, 'observatory') && hexDist(x, cap) <= 12).length;
       if (posts && f.knowledge < 100) f.knowledge = Math.min(100, f.knowledge + posts * 2.5 * m.studyMult * (d.starfaring ? 0.6 : 1));
     }
-    if (f.knowledge >= 100 && !hasTech(s, d.tech.id)) acquireTech(s, d.tech.id, `study of the ${d.name}`);
+    // studying them only prepares the ground: their technology must be traded for (accord), taken by
+    // conquest, or surrendered by a vassal
     if (d.temperament === 'aggressive') {
       if (f.status === 'contact' && f.relation <= -50) declareWar(s, d.id);
       else if (f.status === 'war' && f.relation > -30) { f.status = 'contact'; log(s, `The ${d.name} agree to a ceasefire.`, 'good'); }

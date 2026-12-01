@@ -322,14 +322,16 @@ function importedUnit(key: string, c: string): THREE.Group | null {
     case 'recon': return fireTeam(c, [[0.08, 0.08], [-0.08, -0.08]], ['recon', 'recon_c']);
     case 'hazmat': return fireTeam(c, [[0.16, 0], [0.02, 0.17], [0.02, -0.17], [-0.14, 0]], ['hazmat_f', 'hazmat', 'hazmat', 'hazmat_f']);
     case 'robots': return fireTeam(c, [[0.14, 0.06], [-0.08, 0.15], [-0.06, -0.14]], 'robot');
-    case 'heavyteam': return fireTeam(c, [[0.02, 0.17], [-0.02, -0.17], [-0.16, 0.02]], ['heavy_lmg', 'marine_r1', 'heavy_lmg'], g => {
-      const mg = staticModel(VEHICLES, 'mgturret'); mg.scale.setScalar(0.55); mg.position.set(0.2, 0, 0); g.add(mg);   // tripod machine gun
-      // the gunner kneels behind it with both hands on the grips (his own rifle slung out of sight)
-      const gunner = trooper(c, 0.06, 0, 0, 0.7, undefined, 'soldier');
-      for (const m of [...gunner.children]) if (m.userData.tag === 2) gunner.remove(m);
+    case 'heavyteam': {
+      // one gunner kneeling on the tripod machine gun, two support troops (ammo bearer and rifleman) beside him
+      const g = fireTeam(c, [[-0.06, 0.17], [-0.1, -0.16]], ['heavy_lmg', 'marine_r1']);
+      const mg = staticModel(VEHICLES, 'mgturret'); mg.scale.setScalar(0.44); mg.position.set(0.13, 0, 0); g.add(mg);
+      const gunner = trooper(c, 0.04, 0, 0, 0.7, undefined, 'soldier');
+      for (const m of [...gunner.children]) if (m.userData.tag === 2) gunner.remove(m);   // both hands on the gun, rifle slung out of sight
       gunner.userData.trooper.pose = 'kneel';
       g.add(gunner);
-    });
+      return g;
+    }
     case 'technical': return staticModel(VEHICLES, 'technical');   // raiders carry no owner marking
     case 'rover': case 'guntruck': case 'settler': case 'tank': case 'hover': case 'howitzer': return vehicle(key, c);
     case 'apc': { const m = vehicle('apc', c); m.rotation.y = Math.PI; return G(m); }   // the BTR was baked nose-back

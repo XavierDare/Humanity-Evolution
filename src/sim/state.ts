@@ -96,7 +96,7 @@ export interface FactionState {
   contacted: boolean;
   relation: number;
   knowledge: number;
-  status: 'unknown' | 'contact' | 'accord' | 'war' | 'occupied';
+  status: 'unknown' | 'contact' | 'accord' | 'war' | 'occupied' | 'vassal';
   envoyCooldown: number;
   traded: number;
   raidTimer: number;

@@ -558,3 +558,16 @@ export function autoImprove(s: GameState, u: Unit): boolean {
   if (at.c === best.h.c && at.r === best.h.r && !startImprovement(s, u, best.def.id)) { u.auto = 'improve'; log(s, `Engineers began a ${best.def.name} on their own.`, 'info', { body: l.body, c: at.c, r: at.r }); }
   return true;
 }
+
+/** The first settlement becomes the capital: the survivors' bunker, their farms, labs and workshops, and the convoy's stores. */
+export function setupCapital(s: GameState, st: Settlement) {
+  st.buildings[0].type = 'bunker';
+  st.radius = 2; st.pop = 12;
+  st.stock = { food: 120, water: 120, scrap: 120, alloys: 100 };
+  s.hq = st.id;
+  for (const id of ['hydro', 'hydro', 'reclaimer', 'reclaimer', 'lab', 'solar', 'barracks', 'vehiclebay']) st.buildings.push({ type: id, c: st.c, r: st.r, left: 0 });
+  // a scavenger yard already working the nearest ruins
+  const yard = improvementSpots(s, st, BUILDING_MAP.scavyard)[0];
+  if (yard) st.buildings.push({ type: 'scavyard', c: yard.c, r: yard.r, left: 0 });
+  tickSettlement(s, st);
+}

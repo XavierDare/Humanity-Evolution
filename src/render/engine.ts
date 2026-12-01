@@ -364,7 +364,7 @@ export class Engine {
         const ring = new THREE.Mesh(new THREE.TorusGeometry(1.8, 0.07, 6, 32), new THREE.MeshBasicMaterial({ color: FACTION_MAP[sys.faction!].color }));
         ring.position.copy(p); ring.rotation.x = Math.PI / 2; this.root.add(ring);
       }
-      const statusTag = fac?.status === 'war' ? ' ⚔' : fac?.status === 'accord' ? ' 🤝' : fac?.status === 'occupied' ? ' ⚑' : '';
+      const statusTag = fac && ['war', 'accord', 'occupied', 'vassal'].includes(fac.status) ? ` (${fac.status})` : '';
       labels.push({ text: explored ? `${sys.name}${statusTag}` : `${sys.name} (?)`, pos: p.clone().add(new THREE.Vector3(0, -2.4, 0)), cls: explored ? '' : 'dim' });
     }
     for (const sys of Object.values(U.systems)) for (const n of sys.lanes) {

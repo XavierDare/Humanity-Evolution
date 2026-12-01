@@ -545,7 +545,7 @@ export function colonyTechFor(s: GameState, body: string): string | null {
   return 'c_mars';
 }
 
-import { newSettlement } from './economy';
+import { newSettlement, setupCapital } from './economy';
 export function foundSettlement(s: GameState, u: Unit, body: string, c: number, r: number, name: string): string | null {
   const d = UNIT_MAP[u.type];
   if (d.role !== 'colony') return 'Only settler units can found settlements';
@@ -557,11 +557,13 @@ export function foundSettlement(s: GameState, u: Unit, body: string, c: number, 
     const tech = colonyTechFor(s, body);
     if (tech && !hasTech(s, tech)) return 'Requires colonization research for this kind of world';
   }
+  const capital = !s.settlements.some(x => x.owner === 'player');
   killUnit(s, u);
   const st = newSettlement(s, 'player', body, c, r, name, false);
   st.pop = 2;
   st.stock = { food: 40, water: 40, scrap: 40, alloys: 30 };
-  log(s, `★ ${name} founded on ${uni(s).bodies[body].name}.`, 'good', { body, c, r });
+  if (capital) setupCapital(s, st);
+  log(s, capital ? `★ ${name} founded: the survivors dig in and the capital rises.` : `★ ${name} founded on ${uni(s).bodies[body].name}.`, 'good', { body, c, r });
   refreshExplored(s);
   return null;
 }
