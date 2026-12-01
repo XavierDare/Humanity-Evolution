@@ -1,7 +1,7 @@
 // The space war: fleets in the same orbit fight it out every turn, and warships can bombard the world below.
 import { UNIT_MAP } from '../data/units';
 import { hexesInRange, type Hex } from '../world/hex';
-import { isHostile, log, settlementAt, uni, unitsAt, type GameState, type Unit } from './state';
+import { isHostile, log, rand, settlementAt, uni, unitsAt, type GameState, type Unit } from './state';
 import { battle, emit, killUnit, unitLabel } from './units';
 
 const armed = (u: Unit) => UNIT_MAP[u.type].atk + UNIT_MAP[u.type].nrg > 0;
@@ -76,6 +76,7 @@ export function aiBombard(s: GameState, u: Unit) {
   const body = u.loc.body;
   const st = s.settlements.find(x => !x.orbital && x.body === body && isHostile(s, u.owner, x.owner));
   if (!st) return false;
+  if (rand(s) < 0.6) return false;   // alien fleets shell a world now and then, not every ship every turn
   if (!d.bombard) (UNIT_MAP[u.type] as any).bombard = true;   // alien warships all carry bombardment munitions
   return !bombard(s, u, st);
 }

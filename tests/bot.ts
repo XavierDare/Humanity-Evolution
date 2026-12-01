@@ -135,9 +135,11 @@ function bestSite(from: Hex, maxDist = 24): Hex | null {
 // ------------------------------------------------------------ main loop
 const reached: Record<string, number> = {};
 let lastObj = 0;
+// the game starts with a Settler Convoy: found the capital where it stands
+{ const cv = s.units.find(u => u.owner === 'player' && u.type === 'settler'); if (cv && cv.loc.k === 'surf') foundSettlement(s, cv, cv.loc.body, cv.loc.c, cv.loc.r, 'Cheyenne Deep'); }
 for (let t = 0; t < TURNS && !s.victory && !s.defeat; t++) {
   const hq = hqOf(s);
-  const terraHQ = s.settlements.find(x => x.owner === 'player' && x.body === 'sol:terra' && x.buildings.some(b => b.type === 'bunker'))!;
+  const terraHQ = s.settlements.find(x => x.owner === 'player' && x.body === 'sol:terra' && !x.orbital)!;
   if (!s.research.current) for (const q of s.research.queue) if (researchable(s, q) && !startResearch(s, q)) break;
 
   // --- HQ economy

@@ -18,6 +18,7 @@ import { checkContacts, tickDiplomacy, tickProposals, tickTreaties, discoverSyst
 import { initFallout, tickFallout } from './fallout';
 import { coverage, tickSatellites } from './satellites';
 import { spaceBattles } from './spacewar';
+import { factionWarsTick } from './empire';
 import { addSites, gainXp, initProgression, onTechDone, tickEvents, type LeaderSetup } from './progression';
 
 // ------------------------------------------------------------ new game
@@ -171,6 +172,7 @@ export function endTurn(s: GameState) {
   if (s.victory || s.defeat) return;
   for (const o of aiOwners(s)) { emit({ k: 'phase', owner: o }); aiTurn(s, o); }
   spaceBattles(s);
+  factionWarsTick(s);
   emit({ k: 'phase', owner: 'upkeep' });
   upkeep(s);
 }

@@ -13,6 +13,7 @@ import {
 } from './units';
 import { BUILDING_MAP } from '../data/buildings';
 import { aiBombard } from './spacewar';
+import { empireTurn, strikeLanding, strikeWithdraw } from './empire';
 import { unitVisible } from './fog';
 import { cargoTotal } from './logistics';
 
@@ -109,10 +110,19 @@ function spaceAI(s: GameState, u: Unit) {
     if (foes.length) { battle(s, u, foes.filter(f => f.owner === foes[0].owner)); return; }
     const st = s.settlements.find(x => x.orbital && x.body === l.body && isHostile(s, u.owner, x.owner));
     if (st) { assaultSettlement(s, u, st); return; }
+    if (u.name === 'strike' && strikeLanding(s, u)) return;
     if (aiBombard(s, u)) return;
   }
   const U = uni(s);
   const sys = U.bodies[l.body].system;
+  // War fleets sent by a civilization: make for our settlements in this system, then go home when their time is up
+  if (u.name === 'strike') {
+    if (u.home && s.turn >= u.home.c) { strikeWithdraw(s, u); return; }
+    const ours = s.settlements.filter(x => x.owner === 'player' && U.bodies[x.body].system === sys);
+    const goal = (ours.find(x => !x.orbital) ?? ours[0])?.body;
+    if (goal && goal !== l.body) orderTransit(s, u, goal);
+    return;
+  }
   // Raid fleets home in on the player's orbital assets in Sol
   if (u.name === 'raid' && u.home && s.turn >= u.home.c) {
     s.units = s.units.filter(x => x !== u);
@@ -173,19 +183,7 @@ function spawns(s: GameState, owner: Owner) {
   }
   const f = FACTION_MAP[owner];
   if (!f || s.factions[owner].status === 'occupied') return;
-  const cap = s.settlements.find(x => x.owner === owner && !x.orbital);
-  if (cap && s.turn % 5 === 0) {
-    const garrison = countNear(s, owner, cap.body, cap, 6);
-    if (garrison < (f.starfaring ? 4 : 3)) {
-      const type = f.starfaring || rand(s) < 0.3 ? 'x_walker' : 'x_infantry';
-      const at = freeHexNear(s, type, owner, cap.body, cap);
-      if (at) spawnUnit(s, type, owner, { k: 'surf', body: cap.body, c: at.c, r: at.r }, { home: { c: cap.c, r: cap.r } });
-    }
-    if (f.starfaring) {
-      const ships = s.units.filter(u => u.owner === owner && (u.type === 'x_cruiser' || u.type === 'x_trader')).length;
-      if (ships < 3) spawnUnit(s, ships < 2 ? 'x_cruiser' : 'x_trader', owner, { k: 'orbit', body: cap.body });
-    }
-  }
+  empireTurn(s, owner);   // armies, fleets, colonies and war fleets (empire.ts)
   // The Vharr send raid fleets once humanity reaches for orbit
   if (owner === 'vharr' && hasTech(s, 'p_thrusters') && s.factions.vharr.status === 'war') {
     const fs = s.factions.vharr;
