@@ -11,7 +11,7 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Cargo Barge | [Low Poly Cargo Ship](https://sketchfab.com/3d-models/low-poly-cargo-ship-4c22cbaf01c1427f8ab60b3a07b1b32c) | [Javier_Fernandez](https://sketchfab.com/Javier.Fernandez) |
 | Engineer Crew | [Low-poly Construction workers (animated)](https://sketchfab.com/3d-models/low-poly-construction-workers-animated-b026b514c7254f399238b22a1f94fe0a) | [Jungle Jim](https://sketchfab.com/jungle_jim) |
 | Terra stalkers | [Alien](https://sketchfab.com/3d-models/alien-4028043549f64b40a14b6b12392663a7) | [DJMaesen](https://sketchfab.com/bumstrum) |
-| Alien infantry | [Lizardman](https://sketchfab.com/3d-models/lizardman-a710eb3eaeab4200a2ff83abc9b0c4db) | [DJMaesen](https://sketchfab.com/bumstrum) |
+| Alien infantry; Vharr Ascendancy warriors, auxiliaries, walker crews and boat crews | [Lizardman](https://sketchfab.com/3d-models/lizardman-a710eb3eaeab4200a2ff83abc9b0c4db) | [DJMaesen](https://sketchfab.com/bumstrum) |
 | Alien wildlife | [Creature](https://sketchfab.com/3d-models/creature-5ee8df27b4a24f8eafe810bc0ab3a035) | [Batuhan13](https://sketchfab.com/Batuhan13) |
 | Bulk Freighter, Fold Freighter | [Star Freighter](https://sketchfab.com/3d-models/star-freighter-12b43cbfb23f462c985d6f9f5bf8d3fe) | [ribot02](https://sketchfab.com/ribot02) |
 | Torch Gunship | [Space Fighter](https://sketchfab.com/3d-models/space-fighter-e766136d4871441289d37d44a4bbcd3b) | [Comrade1280](https://sketchfab.com/comrade1280) |
@@ -49,5 +49,41 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Solar Collector Satellite | [Simple Satellite Low Poly Free](https://sketchfab.com/3d-models/simple-satellite-low-poly-free-f23b484cda664f1cb91b4f62ea5ef8bf) | [DjalalxJay](https://sketchfab.com/djalalxjay) |
 | Communications and Weather Satellites | [Satellite low poly](https://sketchfab.com/3d-models/satellite-low-poly-da8cdc75c1414c0a9f16b1ec1289cd8a) | [Spacebar](https://sketchfab.com/spacebar) |
 | Reconnaissance and Navigation Satellites | [Low-poly 3D satellite model FREE](https://sketchfab.com/3d-models/low-poly-3d-satellite-model-free-f19c32762a094448bd9e810d1c41114d) | [dominikfonta25](https://sketchfab.com/dominikfonta25) |
+| Vharr Lancer Pack (unique unit) | [PBR Velociraptor (Animated)](https://sketchfab.com/3d-models/pbr-velociraptor-animated-8f1744af7b0847a2aabe3df90be802f0) | [Ferocious Industries](https://sketchfab.com/ferociousindustries.matthias) |
+| Vharr Ascendancy cruisers and traders | [E_Ship_A](https://sketchfab.com/3d-models/e-ship-a-5de635232b9a4661b75048576cb20f53) | [LaVADraGoN](https://sketchfab.com/lavadragon) |
+| Ossuan Choir warriors, auxiliaries, walker crews and boat crews | [Blue/White Crystal Golem (Vivid Colors)](https://sketchfab.com/3d-models/bluewhite-crystal-golem-vivid-colors-04d33174021542788e398e284ae8a9a5) | [TheRealGlaucus](https://sketchfab.com/TheRealGlaucus) |
+| Choir Resonators (unique unit) | [Crystal deer](https://sketchfab.com/3d-models/crystal-deer-99ca940c1f574ea19b7d314f4a743fa7) | [Coffeek](https://sketchfab.com/coffe0wolf) |
+| Ossuan Choir cruisers and traders | [Organic Crystalline Starship](https://sketchfab.com/3d-models/organic-crystalline-starship-63c01f907296455c8bb357a3319af731) | [Huntaer87](https://sketchfab.com/huntaer87) |
+| Tal warriors, auxiliaries, walker crews and boat crews | [Four Armed Fella](https://sketchfab.com/3d-models/four-armed-fella-17033a34d7be401db1c8eb8f65444b1a) | [KallMor](https://sketchfab.com/kallmor) |
+| Tal cruisers and traders | [Rylek's Raiders: Predator class galleon](https://sketchfab.com/3d-models/ryleks-raiders-predator-class-galleon-82108cf3ea684fd789d4e579633103f1) | [Gwyvern](https://sketchfab.com/Gwyvern) |
+| Guild Blockade Runner (unique unit) | [Second Hand Star Fighter](https://sketchfab.com/3d-models/second-hand-star-fighter-303d3e5b8d544653bfde45189ca10c73) | [Tom](https://sketchfab.com/just_polygons) |
+| Drenn Brood warriors, auxiliaries, walker crews and boat crews | [Insectoid Monster Rig](https://sketchfab.com/3d-models/insectoid-monster-rig-01323e4b2563430f9da85cd255b6e176) | [DM-913](https://sketchfab.com/SuperKapoo913) |
+| Drenn Swarm (unique unit) | [Giant cockroach](https://sketchfab.com/3d-models/giant-cockroach-4b19ed8851f74c278eef835250a82896) | [Drillimpact](https://sketchfab.com/Drillimpact) |
+| Drenn Brood cruisers and traders | [Spaceship Organic](https://sketchfab.com/3d-models/spaceship-organic-685c3f04cc8d485495020a014063843a) | [Tink](https://sketchfab.com/tinkov) |
+| Aelith Remnant warriors, auxiliaries, walker crews and boat crews | [Arcane Sentinel](https://sketchfab.com/3d-models/arcane-sentinel-a3417a030cbe46248333ef784d9cf4b4) | [EmpStackStudios](https://sketchfab.com/empstack1881) |
+| Aelith Wraiths (unique unit) | [Monster_Alien](https://sketchfab.com/3d-models/monster-alien-7076e13f3562430f90fed0ab46dba39c) | [maxbiba](https://sketchfab.com/maxbiba) |
+| Aelith Remnant cruisers and traders | [Stealth Ship - Vehicle Design](https://sketchfab.com/3d-models/stealth-ship-vehicle-design-7e2d1b5b9f0249cfb3111a00bf48237b) | [Michael Wright](https://sketchfab.com/rawer) |
+| Korrgan Clans warriors, auxiliaries, walker crews and boat crews | [Alien creature with muscular body](https://sketchfab.com/3d-models/alien-creature-with-muscular-body-4e0afb0fa9174f7bb304b1eceff2ba84) | [iamlazy](https://sketchfab.com/iamrob88) |
+| Korrgan Clans cruisers and traders | [Crucero Pesado Pirata Espectro](https://sketchfab.com/3d-models/crucero-pesado-pirata-espectro-76292e030e93475fbce3fc8f9145f008) | [doclusifer2](https://sketchfab.com/doclusifer2) |
+| Korrgan Grav-Hook Raider (unique unit) | [Shark - Ship Design](https://sketchfab.com/3d-models/shark-ship-design-4dcef6ec24904f2ba43785ff538b37be) | [Michael Wright](https://sketchfab.com/rawer) |
+| Synthari Collective warriors, auxiliaries, walker crews and boat crews | [Robot](https://sketchfab.com/3d-models/robot-93c9ff1cac014cc382e8666c873cdd70) | [DJMaesen](https://sketchfab.com/bumstrum) |
+| Synthari Drone Host (unique unit) | [Battle Drone](https://sketchfab.com/3d-models/battle-drone-e104b7ce3d014152af703ac9d30e6eaa) | [Pharrel](https://sketchfab.com/Pharrel) |
+| Synthari Collective cruisers and traders | [I_Ship](https://sketchfab.com/3d-models/i-ship-b1a1f4ea2c624c8bb63787240c9bc26b) | [LaVADraGoN](https://sketchfab.com/lavadragon) |
+| Myrrh warriors, auxiliaries, walker crews and boat crews | [Treeman](https://sketchfab.com/3d-models/treeman-e3a094316a8c4820a94d271afffe497c) | [DJMaesen](https://sketchfab.com/bumstrum) |
+| Myrrh'ani Thornwalkers (unique unit) | [Tree Golem](https://sketchfab.com/3d-models/tree-golem-c6ef3afc14914f039e4a8b72d10f3d46) | [patromes](https://sketchfab.com/patromes) |
+| Ghul warriors, auxiliaries, walker crews and boat crews | [Golem Rigged](https://sketchfab.com/3d-models/golem-rigged-d10636462a4643898cf9b139b322d271) | [FourthGreen](https://sketchfab.com/FourthGreen) |
+| Ghul'tar Tunnelers (unique unit) | [Heavy Rock Devil](https://sketchfab.com/3d-models/heavy-rock-devil-3c6205733f1446639166e624b9048cd9) | [PierreHuot](https://sketchfab.com/PierreHuot) |
+| Pelagi warriors, auxiliaries, walker crews and boat crews | [Space cephalopod](https://sketchfab.com/3d-models/space-cephalopod-ae8fefbd633c429998eb3c15ffeb8d4d) | [XennaDemonorph](https://sketchfab.com/demonorph) |
+| Pelagi Tide Riders (unique unit) | [Kraken v2](https://sketchfab.com/3d-models/kraken-v2-4691fa1b881b4d43936b706f18dba169) | [lawtrigg](https://sketchfab.com/lawtrigg) |
+| Quorr warriors, auxiliaries, walker crews and boat crews | [Rock Golem](https://sketchfab.com/3d-models/rock-golem-acca392dee2a45ffb7038d7a7f073956) | [RaySunandar](https://sketchfab.com/IRVF) |
+| Quorr Storm Callers (unique unit) | [Storm Golem](https://sketchfab.com/3d-models/storm-golem-2f330aae49df4ab9bbf3333fa9767a2a) | [DanielMarsh22](https://sketchfab.com/DanielMarsh22) |
+| Vey warriors, auxiliaries, walker crews and boat crews | [sci fi  desert creature](https://sketchfab.com/3d-models/sci-fi-desert-creature-a510e91d2f91430f9798f6ec78e7f85a) | [Javier Martín Hidalgo](https://sketchfab.com/Jj.Mmhh) |
+| Vey'ru Slug Throwers (unique unit) | [Low-Poly Retro Sci-fi Tank](https://sketchfab.com/3d-models/low-poly-retro-sci-fi-tank-cc57c34389e54571af2f3e31baeafb01) | [martiangold](https://sketchfab.com/martiangold) |
+| Lumen Motes warriors, auxiliaries, walker crews and boat crews | [jellyfish](https://sketchfab.com/3d-models/jellyfish-d06a5a553fe641ab92f720527b2278f3) | [yanix](https://sketchfab.com/yanix) |
+| Lumen Mote Cloud (unique unit) | [Jellyfish](https://sketchfab.com/3d-models/jellyfish-1bb631ef54f04af3a022e6b79e718c0c) | [Paletta](https://sketchfab.com/paletta) |
+| Hruun Titans warriors, auxiliaries, walker crews and boat crews | [Behemoth](https://sketchfab.com/3d-models/behemoth-b8675a25e9134ce5b82a6a61e94fd0e7) | [Vasian-Digital3D](https://sketchfab.com/Vasian-Digital3D) |
+| Hruun Titan (unique unit) | [Cyclops Rig](https://sketchfab.com/3d-models/cyclops-rig-e5cc86878c314f5bae6d7268bb7541d9) | [DM-913](https://sketchfab.com/SuperKapoo913) |
+| Sere Archivists warriors, auxiliaries, walker crews and boat crews | [Sentinel Floating Robot](https://sketchfab.com/3d-models/sentinel-floating-robot-e0eb70fea0ef4f1f8eeaaa383b8be36f) | [tregg](https://sketchfab.com/tregg) |
+| Sere Archive Sentinel (unique unit) | [Ancient Derelict Unmanned Mobile Weapon (Boss)](https://sketchfab.com/3d-models/ancient-derelict-unmanned-mobile-weapon-boss-eb6a1dfe60b2459cb00a76665e6f2ff4) | [Vaportrash](https://sketchfab.com/vaportrash) |
 
 Other models, music and textures were supplied by the project owner.

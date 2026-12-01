@@ -34,7 +34,9 @@ export interface Unit {
   dest?: Hex;          // multi-turn surface move order
   waypoints?: Hex[];   // queued move orders after dest
   auto?: 'explore' | 'improve';    // automated behaviour (scouting, or an engineer building on his own)
-  refit?: 'energy';    // re-armed with energy weapons (Marine Squads after Pulse Lasers)
+  refit?: 'energy';
+  /** Xeno Auxiliaries: the allied civilization that lent them (picks their look) */
+  origin?: string;    // re-armed with energy weapons (Marine Squads after Pulse Lasers)
   surveyed?: string;   // body surveyed last turn
   fortified?: boolean; // player sentry: don't ask for orders
   /** combat experience: 3 = Veteran, 6 = Elite */

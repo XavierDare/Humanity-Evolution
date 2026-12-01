@@ -20,6 +20,9 @@ import { VEHICLES } from './assets/vehicles';
 import { PROPS } from './assets/props';
 import { SKETCHFAB } from './assets/sketchfab';
 import { WORLD } from './assets/world';
+import { ALIENS } from './assets/aliens';
+import { UNIT_MAP } from '../data/units';
+import { FACTION_MAP } from '../data/factions';
 
 // ------------------------------------------------------------ materials
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -354,7 +357,63 @@ function relaxedWorker() {
   for (const geo of staticGeo.get(key)!) { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; g.add(mesh); }
   return g;
 }
+// ------------------------------------------------------------ alien civilizations: one themed model set each
+type AlienKind = 'inf' | 'u' | 'walker' | 'boat' | 'ship' | 'trader';
+const X_KIND: Record<string, AlienKind> = { x_infantry: 'inf', x_aux: 'inf', x_walker: 'walker', x_boat: 'boat', x_cruiser: 'ship', x_trader: 'trader' };
+const hasAlien = (fid: string, k: AlienKind) => !!ALIENS[`a_${fid}_${k === 'u' ? 'u' : k === 'ship' || k === 'trader' ? 'ship' : 'inf'}`];
+/** The model key for a unit: alien civilizations' units (and the auxiliaries they lend us) use their own people's look. */
+export function unitModelKey(u: { type: string; owner: string; refit?: string; origin?: string }) {
+  const d = UNIT_MAP[u.type];
+  const kind = X_KIND[u.type];
+  const fid = u.origin ?? (FACTION_MAP[u.owner] ? u.owner : null);
+  if (kind && fid && hasAlien(fid, kind)) return `alien:${fid}:${kind}`;
+  return d.model + (u.refit === 'energy' ? '_e' : '');
+}
+// per civilization: how big its people stand, whether they hover, and how many make up a squad
+const ALIEN_LOOK: Record<string, { s?: number; fly?: number; squad?: number; us?: number; un?: number; ufly?: number }> = {
+  vharr: { un: 3, us: 0.75 }, ossuan: { squad: 2, un: 2, us: 0.85 }, talkesh: {}, drenn: { un: 6, us: 0.32 },
+  aelith: { ufly: 0.06, un: 3, us: 0.85 }, korrgan: { squad: 2 }, synthari: { un: 3, us: 0.6, ufly: 0.3 },
+  myrrhani: { un: 2, us: 1.05 }, ghultar: { squad: 2, un: 2, us: 0.95 }, pelagi: { un: 1, us: 1.2 }, quorr: { s: 1.15, un: 2, us: 0.95 },
+  veyru: { un: 1, us: 1.1 }, lumen: { fly: 0.14, s: 0.8, un: 4, us: 0.55, ufly: 0.26 }, hruun: { squad: 2, s: 0.8, un: 1, us: 1.35 },
+  sere: { fly: 0.16, s: 0.9, un: 1, us: 1.7, ufly: 0.05 },
+};
+const SQUAD: [number, number][] = [[0.12, 0], [-0.08, 0.14], [-0.08, -0.14], [0.02, 0.24], [0.02, -0.24], [-0.18, 0]];
+const am = (key: string, scale: number) => { const g = staticModel(ALIENS, key, 1.3); g.scale.setScalar(scale); return g; };
+function alienGroup(key: string, n: number, scale: number, fly = 0) {
+  if (n <= 1) { const m = am(key, scale); m.position.y = fly; return G(fly ? bob(m, 0.02, 1.3) : m); }
+  return G(...SQUAD.slice(0, n).map(([x, z], i) => { const m = am(key, scale); at(m, x * (n > 3 ? 1.1 : 1), fly + (fly ? (i % 2) * 0.06 : 0), z, (i * 0.37) % 0.5 - 0.25); return fly ? bob(m, 0.02, 1.2 + i * 0.3) : m; }));
+}
+/** An alien civilization's unit: its own infantry and unique models, plus walkers, boats and traders kitbashed from them. */
+function alienModel(fid: string, kind: AlienKind, c: string): THREE.Group {
+  const L = ALIEN_LOOK[fid] ?? {}, s = (L.s ?? 1) * 0.9, inf = `a_${fid}_inf`, ship = `a_${fid}_ship`;
+  switch (kind) {
+    case 'inf': return alienGroup(inf, L.squad ?? 3, s, L.fly ?? 0);
+    case 'u': {
+      const sp = UNIT_MAP['u_' + fid]?.cat === 'space';
+      return sp ? G(am(`a_${fid}_u`, 1.25)) : alienGroup(`a_${fid}_u`, L.un ?? 1, L.us ?? 1, L.ufly ?? 0);
+    }
+    case 'walker': {   // the generic war machine, crewed by one of their people
+      const g = unitModel('walker', c), pilot = am(inf, s * 0.7);
+      pilot.position.set(-0.02, 0.42 + (L.fly ?? 0) * 0.5, 0); g.add(pilot);
+      return g;
+    }
+    case 'boat': {     // a native hull with one of their people at the prow
+      const g = unitModel('xboat', c), rider = am(inf, s * 0.6);
+      rider.position.set(0.12, 0.08, 0); g.add(rider);
+      return g;
+    }
+    case 'ship': return G(am(ship, 1.3));
+    case 'trader': {   // their hull, smaller, hauling cargo pods
+      const g = G(am(ship, 0.85));
+      for (const [x, z] of [[-0.12, 0.17], [0.08, 0.17], [-0.12, -0.17], [0.08, -0.17]]) g.add(P(cyl(10), M.hazard(), [x, 0, z], [0.09, 0.14, 0.09], { r: [H, 0, 0] }));
+      g.add(P(rbox(0.2), M.gun(), [-0.02, 0, 0], [0.32, 0.03, 0.36]), at(engineGlow(0.06, 0.04), -0.32, 0, 0));
+      return g;
+    }
+  }
+}
+
 function sfUnit(key: string, c: string): THREE.Group | null {
+  if (key.startsWith('alien:')) { const [, fid, kind] = key.split(':'); return hasAlien(fid, kind as AlienKind) ? alienModel(fid, kind as AlienKind, c) : null; }
   switch (key) {
     case 'engineer': return G(...[[0.07, 0.07, 0.3], [-0.08, -0.06, -0.5]].map(([x, z, yaw], i) => { const w = relaxedWorker(); w.position.set(x, 0, z); w.rotation.y = yaw; w.userData.trooper = undefined; return bob(w, 0.004, 3 + i); }));
     case 'heli': { const h = sf('heli'); h.position.y = 0.28; return G(bob(h, 0.025, 1.4)); }

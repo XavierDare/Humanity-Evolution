@@ -19,6 +19,7 @@ import { audio } from '../audio/audio';
 import { falloutAt, radProtection } from '../sim/fallout';
 import { REFIT_COST, refitError, lairFor, razeError, boardError, carriersFor, passengers, unloadError } from '../sim/units';
 import { buildingPortrait, unitPortrait } from './portraits';
+import { unitModelKey } from '../render/models';
 import { BACKGROUNDS, DOCTRINES, LEADER_XP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
 import { doctrineError, excavateError, siteAt } from '../sim/progression';
 import { bombardError } from '../sim/spacewar';
@@ -253,7 +254,7 @@ function unitPanel(s: GameState, u: Unit) {
     }
     else hint = `Folding to ${esc(U.systems[l.dest].name)}: ${l.legTotal - l.t} turn(s) to the next star.`;
   }
-  const img = unitPortrait(d.model + (u.refit === 'energy' ? '_e' : ''), OWNER_COLOR(u.owner));
+  const img = unitPortrait(unitModelKey(u), OWNER_COLOR(u.owner));
   return `<div class="head">${icon(catIcon(u), '', 14)} ${esc(d.cat === 'ftl' ? 'FTL craft' : d.cat === 'space' ? 'Sub-light craft' : d.cat)} · ${esc(d.role)}<span class="sp"></span><span style="color:${OWNER_COLOR(u.owner)}">${esc(OWNER_NAME(s, u.owner))}</span></div>
     <div class="sel-wrap"><div class="portrait">${img ? `<img src="${img}" alt="">` : icon(catIcon(u), '', 48)}</div>
     <div class="sel-info"><div class="sel-title">${esc(unitLabel(s, u))}</div><div class="sel-sub">${esc(d.desc)}</div>

@@ -10,7 +10,7 @@ spec.json: {"models": [{
     "include"/"exclude": ["substring", ...]   (optional: filter by prim path)
     "texture": "override.jpg"          (optional: one texture for every mesh)
     "textures": {"substring": "tex.jpg"} (optional: texture per mesh, matched on prim path)
-    "tris": 2500, "fit": "length"|"height"|"width", "size": 0.55,
+    "tris": 2500, "fit": "length"|"height"|"width"|"max", "size": 0.55,
     "forward": "+x"|"-x"|"+z"|"-z",     (which source axis is the front; the game's front is +x)
     "tint": ["substring", ...]          (optional: faces of these meshes are tinted with the owner's colour)
     "rot": [x, y, z]                    (optional: extra rotation in degrees, for sources modelled lying down)
@@ -180,6 +180,13 @@ def bake(m):
         share = max(40, int(target * sel.sum() / len(Fw)))
         if len(Fs2) > share:
             Ps, Fs2 = fast_simplification.simplify(Ps.astype(np.float32), Fs2.astype(np.int32), target_reduction=1 - share / len(Fs2))
+            # fragmented meshes (many loose pieces) resist decimation: retry harder
+            for agg in (9, 12, 16):
+                if len(Fs2) <= share * 1.3: break
+                Ps, Fs2 = fast_simplification.simplify(Ps.astype(np.float32), Fs2.astype(np.int32), target_reduction=1 - share / len(Fs2), agg=agg)
+            if len(Fs2) > share * 1.3:   # still too many: drop the smallest faces
+                a = np.linalg.norm(np.cross(Ps[Fs2[:, 1]] - Ps[Fs2[:, 0]], Ps[Fs2[:, 2]] - Ps[Fs2[:, 0]]), axis=1)
+                Fs2 = Fs2[np.argsort(-a)[:share]]
         tree = cKDTree(cent_orig[sel])
         _, near = tree.query(Ps[Fs2].mean(1))
         out.append((tag, Ps[Fs2], C[sel][near]))          # (tag, tri corners [n,3,3], face colours)
@@ -194,7 +201,7 @@ def bake(m):
     out = [(t, orient(V), c) for t, V, c in out]
     allV = np.concatenate([V.reshape(-1, 3) for _, V, _ in out])
     lo, hi = allV.min(0), allV.max(0)
-    dim = {'length': hi[0] - lo[0], 'height': hi[1] - lo[1], 'width': hi[2] - lo[2]}[m.get('fit', 'length')]
+    dim = {'length': hi[0] - lo[0], 'height': hi[1] - lo[1], 'width': hi[2] - lo[2], 'max': max(hi - lo)}[m.get('fit', 'length')]
     s = m['size'] / dim
     shift = np.array([(lo[0] + hi[0]) / 2, lo[1], (lo[2] + hi[2]) / 2])
     out = [(t, (V - shift) * s, c) for t, V, c in out]
@@ -213,11 +220,19 @@ def encode(name, parts):
     print(f'{name}: {v0 // 3} tris, {len(pb) + len(cb)} bytes', file=sys.stderr)
     return {'scale': 1 / Q, 'parts': table, 'positions': base64.b64encode(pb).decode(), 'colors': base64.b64encode(cb).decode()}
 
-def preview(name, parts, path):
+def preview(name, parts, path, ang_deg=-40, label=None):
+    if os.environ.get('PREVIEW_VIEWS') and label is None:
+        # four side views: camera looking from +x, +z, -x, -z (the face visible in the '+x' tile is the front)
+        tiles = []
+        for a, lb in ((90, '+x'), (0, '+z'), (-90, '-x'), (180, '-z')):
+            preview(name, parts, path, a, lb); tiles.append(Image.open(os.path.join(path, f'{name}.png')).copy())
+        out = Image.new('RGB', (840, 600))
+        for i, t in enumerate(tiles): out.paste(t, ((i % 2) * 420, (i // 2) * 300))
+        out.save(os.path.join(path, f'{name}.png')); return
     from PIL import ImageDraw
     img = Image.new('RGB', (420, 300), (34, 38, 44)); d = ImageDraw.Draw(img)
     V = np.concatenate([p[1] for p in parts]); C = np.concatenate([p[2] for p in parts])
-    ang = np.radians(-40); R = np.array([[np.cos(ang), 0, -np.sin(ang)], [0, 1, 0], [np.sin(ang), 0, np.cos(ang)]])
+    ang = np.radians(ang_deg); R = np.array([[np.cos(ang), 0, -np.sin(ang)], [0, 1, 0], [np.sin(ang), 0, np.cos(ang)]])
     tl = np.radians(22); Tm = np.array([[1, 0, 0], [0, np.cos(tl), -np.sin(tl)], [0, np.sin(tl), np.cos(tl)]])
     W = V @ R.T @ Tm.T
     s = 300 / max(np.ptp(W[..., 0]), np.ptp(W[..., 1]) * 1.4, 1e-6)
@@ -229,7 +244,7 @@ def preview(name, parts, path):
         sh = 0.45 + 0.55 * abs(np.dot(n / ln, light)) if ln > 0 else 0.6
         col = tuple(int(min(255, x * 255 * sh * 1.2)) for x in C[i])
         d.polygon([(210 + (p[0] - cx) * s, 150 - (p[1] - cy) * s) for p in W[i]], fill=col)
-    d.text((6, 6), name + '  (front = +x, toward lower right)', fill=(255, 220, 120))
+    d.text((6, 6), name + (f'  view from {label}' if label else '  (front = +x, toward lower right)'), fill=(255, 220, 120))
     img.save(os.path.join(path, f'{name}.png'))
 
 result = {}

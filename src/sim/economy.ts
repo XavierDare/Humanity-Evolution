@@ -383,6 +383,10 @@ export function deployUnit(s: GameState, st: Settlement, unitId: string) {
   const u = deployUnitRaw(s, st, unitId);
   // a satellite goes up into orbit of its own world and starts out parked over the city that launched it
   if (def.sat && !st.orbital) deploySatellite(s, u, { c: st.c, r: st.r });
+  if (def.needsAlly) {   // auxiliaries come from one of the civilizations that lend us troops
+    const lenders = Object.keys(s.factions).filter(f => ['alliance', 'vassal'].includes(s.factions[f].status));
+    if (lenders.length) u.origin = lenders[Math.floor(rand(s) * lenders.length)];
+  }
   return u;
 }
 function deployUnitRaw(s: GameState, st: Settlement, unitId: string) {

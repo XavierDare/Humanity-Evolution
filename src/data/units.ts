@@ -214,7 +214,8 @@ const UNIQUE: [string, string, string, UnitCat, Facility, Partial<UnitDef>][] = 
 ];
 for (const [fid, name, desc, cat, facility, st] of UNIQUE) UNITS.push({
   id: 'u_' + fid, name, cat, role: 'combat', desc: desc + ' Unique: recruitable while this civilization is our ally, vassal or conquered.', cost: cat === 'space' ? { alloys: 70, components: 20, fuel: 10 } : { alloys: 35, food: 20, salvage: 5 },
-  turns: cat === 'space' ? 3 : 2, facility, faction: fid, mp: 2, sight: 2, atk: 6, nrg: 0, def: 6, shield: 0, model: 'xinfantry', human: true, radProof: true, ...st,
+  turns: cat === 'space' ? 3 : 2, facility, faction: fid, mp: 2, sight: 2, atk: 6, nrg: 0, def: 6, shield: 0, human: true, radProof: true, ...st,
+  model: `alien:${fid}:u`,   // each civilization's own model (render/models.ts alienModel)
 });
 // ---- late-game warships
 UNITS.push(

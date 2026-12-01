@@ -31,7 +31,7 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "author": "DJMaesen"
  },
  {
-  "use": "Alien infantry",
+  "use": "Alien infantry; Vharr Ascendancy warriors, auxiliaries, walker crews and boat crews",
   "title": "Lizardman",
   "url": "https://sketchfab.com/3d-models/lizardman-a710eb3eaeab4200a2ff83abc9b0c4db",
   "author": "DJMaesen"
@@ -148,7 +148,7 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "use": "Launch complex",
   "title": "Low Poly Space Launch Station",
   "url": "https://sketchfab.com/3d-models/low-poly-space-launch-station-cbe59336373c40f98fb1695359928395",
-  "author": "Ana\u00efs3Dcraft"
+  "author": "Anaïs3Dcraft"
  },
  {
   "use": "Memorial monument",
@@ -257,5 +257,221 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "title": "Low-poly 3D satellite model FREE",
   "url": "https://sketchfab.com/3d-models/low-poly-3d-satellite-model-free-f19c32762a094448bd9e810d1c41114d",
   "author": "dominikfonta25"
+ },
+ {
+  "use": "Vharr Lancer Pack (unique unit)",
+  "title": "PBR Velociraptor (Animated)",
+  "url": "https://sketchfab.com/3d-models/pbr-velociraptor-animated-8f1744af7b0847a2aabe3df90be802f0",
+  "author": "Ferocious Industries"
+ },
+ {
+  "use": "Vharr Ascendancy cruisers and traders",
+  "title": "E_Ship_A",
+  "url": "https://sketchfab.com/3d-models/e-ship-a-5de635232b9a4661b75048576cb20f53",
+  "author": "LaVADraGoN"
+ },
+ {
+  "use": "Ossuan Choir warriors, auxiliaries, walker crews and boat crews",
+  "title": "Blue/White Crystal Golem (Vivid Colors)",
+  "url": "https://sketchfab.com/3d-models/bluewhite-crystal-golem-vivid-colors-04d33174021542788e398e284ae8a9a5",
+  "author": "TheRealGlaucus"
+ },
+ {
+  "use": "Choir Resonators (unique unit)",
+  "title": "Crystal deer",
+  "url": "https://sketchfab.com/3d-models/crystal-deer-99ca940c1f574ea19b7d314f4a743fa7",
+  "author": "Coffeek"
+ },
+ {
+  "use": "Ossuan Choir cruisers and traders",
+  "title": "Organic Crystalline Starship",
+  "url": "https://sketchfab.com/3d-models/organic-crystalline-starship-63c01f907296455c8bb357a3319af731",
+  "author": "Huntaer87"
+ },
+ {
+  "use": "Tal warriors, auxiliaries, walker crews and boat crews",
+  "title": "Four Armed Fella",
+  "url": "https://sketchfab.com/3d-models/four-armed-fella-17033a34d7be401db1c8eb8f65444b1a",
+  "author": "KallMor"
+ },
+ {
+  "use": "Tal cruisers and traders",
+  "title": "Rylek's Raiders: Predator class galleon",
+  "url": "https://sketchfab.com/3d-models/ryleks-raiders-predator-class-galleon-82108cf3ea684fd789d4e579633103f1",
+  "author": "Gwyvern"
+ },
+ {
+  "use": "Guild Blockade Runner (unique unit)",
+  "title": "Second Hand Star Fighter",
+  "url": "https://sketchfab.com/3d-models/second-hand-star-fighter-303d3e5b8d544653bfde45189ca10c73",
+  "author": "Tom"
+ },
+ {
+  "use": "Drenn Brood warriors, auxiliaries, walker crews and boat crews",
+  "title": "Insectoid Monster Rig",
+  "url": "https://sketchfab.com/3d-models/insectoid-monster-rig-01323e4b2563430f9da85cd255b6e176",
+  "author": "DM-913"
+ },
+ {
+  "use": "Drenn Swarm (unique unit)",
+  "title": "Giant cockroach",
+  "url": "https://sketchfab.com/3d-models/giant-cockroach-4b19ed8851f74c278eef835250a82896",
+  "author": "Drillimpact"
+ },
+ {
+  "use": "Drenn Brood cruisers and traders",
+  "title": "Spaceship Organic",
+  "url": "https://sketchfab.com/3d-models/spaceship-organic-685c3f04cc8d485495020a014063843a",
+  "author": "Tink"
+ },
+ {
+  "use": "Aelith Remnant warriors, auxiliaries, walker crews and boat crews",
+  "title": "Arcane Sentinel",
+  "url": "https://sketchfab.com/3d-models/arcane-sentinel-a3417a030cbe46248333ef784d9cf4b4",
+  "author": "EmpStackStudios"
+ },
+ {
+  "use": "Aelith Wraiths (unique unit)",
+  "title": "Monster_Alien",
+  "url": "https://sketchfab.com/3d-models/monster-alien-7076e13f3562430f90fed0ab46dba39c",
+  "author": "maxbiba"
+ },
+ {
+  "use": "Aelith Remnant cruisers and traders",
+  "title": "Stealth Ship - Vehicle Design",
+  "url": "https://sketchfab.com/3d-models/stealth-ship-vehicle-design-7e2d1b5b9f0249cfb3111a00bf48237b",
+  "author": "Michael Wright"
+ },
+ {
+  "use": "Korrgan Clans warriors, auxiliaries, walker crews and boat crews",
+  "title": "Alien creature with muscular body",
+  "url": "https://sketchfab.com/3d-models/alien-creature-with-muscular-body-4e0afb0fa9174f7bb304b1eceff2ba84",
+  "author": "iamlazy"
+ },
+ {
+  "use": "Korrgan Clans cruisers and traders",
+  "title": "Crucero Pesado Pirata Espectro",
+  "url": "https://sketchfab.com/3d-models/crucero-pesado-pirata-espectro-76292e030e93475fbce3fc8f9145f008",
+  "author": "doclusifer2"
+ },
+ {
+  "use": "Korrgan Grav-Hook Raider (unique unit)",
+  "title": "Shark - Ship Design",
+  "url": "https://sketchfab.com/3d-models/shark-ship-design-4dcef6ec24904f2ba43785ff538b37be",
+  "author": "Michael Wright"
+ },
+ {
+  "use": "Synthari Collective warriors, auxiliaries, walker crews and boat crews",
+  "title": "Robot",
+  "url": "https://sketchfab.com/3d-models/robot-93c9ff1cac014cc382e8666c873cdd70",
+  "author": "DJMaesen"
+ },
+ {
+  "use": "Synthari Drone Host (unique unit)",
+  "title": "Battle Drone",
+  "url": "https://sketchfab.com/3d-models/battle-drone-e104b7ce3d014152af703ac9d30e6eaa",
+  "author": "Pharrel"
+ },
+ {
+  "use": "Synthari Collective cruisers and traders",
+  "title": "I_Ship",
+  "url": "https://sketchfab.com/3d-models/i-ship-b1a1f4ea2c624c8bb63787240c9bc26b",
+  "author": "LaVADraGoN"
+ },
+ {
+  "use": "Myrrh warriors, auxiliaries, walker crews and boat crews",
+  "title": "Treeman",
+  "url": "https://sketchfab.com/3d-models/treeman-e3a094316a8c4820a94d271afffe497c",
+  "author": "DJMaesen"
+ },
+ {
+  "use": "Myrrh'ani Thornwalkers (unique unit)",
+  "title": "Tree Golem",
+  "url": "https://sketchfab.com/3d-models/tree-golem-c6ef3afc14914f039e4a8b72d10f3d46",
+  "author": "patromes"
+ },
+ {
+  "use": "Ghul warriors, auxiliaries, walker crews and boat crews",
+  "title": "Golem Rigged",
+  "url": "https://sketchfab.com/3d-models/golem-rigged-d10636462a4643898cf9b139b322d271",
+  "author": "FourthGreen"
+ },
+ {
+  "use": "Ghul'tar Tunnelers (unique unit)",
+  "title": "Heavy Rock Devil",
+  "url": "https://sketchfab.com/3d-models/heavy-rock-devil-3c6205733f1446639166e624b9048cd9",
+  "author": "PierreHuot"
+ },
+ {
+  "use": "Pelagi warriors, auxiliaries, walker crews and boat crews",
+  "title": "Space cephalopod",
+  "url": "https://sketchfab.com/3d-models/space-cephalopod-ae8fefbd633c429998eb3c15ffeb8d4d",
+  "author": "XennaDemonorph"
+ },
+ {
+  "use": "Pelagi Tide Riders (unique unit)",
+  "title": "Kraken v2",
+  "url": "https://sketchfab.com/3d-models/kraken-v2-4691fa1b881b4d43936b706f18dba169",
+  "author": "lawtrigg"
+ },
+ {
+  "use": "Quorr warriors, auxiliaries, walker crews and boat crews",
+  "title": "Rock Golem",
+  "url": "https://sketchfab.com/3d-models/rock-golem-acca392dee2a45ffb7038d7a7f073956",
+  "author": "RaySunandar"
+ },
+ {
+  "use": "Quorr Storm Callers (unique unit)",
+  "title": "Storm Golem",
+  "url": "https://sketchfab.com/3d-models/storm-golem-2f330aae49df4ab9bbf3333fa9767a2a",
+  "author": "DanielMarsh22"
+ },
+ {
+  "use": "Vey warriors, auxiliaries, walker crews and boat crews",
+  "title": "sci fi  desert creature",
+  "url": "https://sketchfab.com/3d-models/sci-fi-desert-creature-a510e91d2f91430f9798f6ec78e7f85a",
+  "author": "Javier Martín Hidalgo"
+ },
+ {
+  "use": "Vey'ru Slug Throwers (unique unit)",
+  "title": "Low-Poly Retro Sci-fi Tank",
+  "url": "https://sketchfab.com/3d-models/low-poly-retro-sci-fi-tank-cc57c34389e54571af2f3e31baeafb01",
+  "author": "martiangold"
+ },
+ {
+  "use": "Lumen Motes warriors, auxiliaries, walker crews and boat crews",
+  "title": "jellyfish",
+  "url": "https://sketchfab.com/3d-models/jellyfish-d06a5a553fe641ab92f720527b2278f3",
+  "author": "yanix"
+ },
+ {
+  "use": "Lumen Mote Cloud (unique unit)",
+  "title": "Jellyfish",
+  "url": "https://sketchfab.com/3d-models/jellyfish-1bb631ef54f04af3a022e6b79e718c0c",
+  "author": "Paletta"
+ },
+ {
+  "use": "Hruun Titans warriors, auxiliaries, walker crews and boat crews",
+  "title": "Behemoth",
+  "url": "https://sketchfab.com/3d-models/behemoth-b8675a25e9134ce5b82a6a61e94fd0e7",
+  "author": "Vasian-Digital3D"
+ },
+ {
+  "use": "Hruun Titan (unique unit)",
+  "title": "Cyclops Rig",
+  "url": "https://sketchfab.com/3d-models/cyclops-rig-e5cc86878c314f5bae6d7268bb7541d9",
+  "author": "DM-913"
+ },
+ {
+  "use": "Sere Archivists warriors, auxiliaries, walker crews and boat crews",
+  "title": "Sentinel Floating Robot",
+  "url": "https://sketchfab.com/3d-models/sentinel-floating-robot-e0eb70fea0ef4f1f8eeaaa383b8be36f",
+  "author": "tregg"
+ },
+ {
+  "use": "Sere Archive Sentinel (unique unit)",
+  "title": "Ancient Derelict Unmanned Mobile Weapon (Boss)",
+  "url": "https://sketchfab.com/3d-models/ancient-derelict-unmanned-mobile-weapon-boss-eb6a1dfe60b2459cb00a76665e6f2ff4",
+  "author": "Vaportrash"
  }
 ];
