@@ -92,11 +92,20 @@ function isPhone() {
   const touch = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
   return touch && Math.min(window.innerWidth, window.innerHeight) < 620 || Math.min(window.innerWidth, window.innerHeight) < 500;
 }
+// ------------------------------------------------------------ graphics quality
+const QUALITY_KEY = 'humanity-evolution-quality';
+type QualityPref = 'auto' | 'high' | 'balanced' | 'low';
+function qualityPref(): QualityPref {
+  try { const v = localStorage.getItem(QUALITY_KEY); if (v === 'high' || v === 'balanced' || v === 'low') return v; } catch { /* storage blocked */ }
+  return 'auto';
+}
+function applyQuality() { if (!engine) return; const p = qualityPref(); const q = p === 'auto' ? (isPhone() ? 'balanced' : 'high') : p; if (engine.quality !== q) engine.setQuality(q); }
 function applyLayout() {
   const on = isPhone();
   document.body.classList.toggle('phone', on);
   document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth);
   engine?.setTouchMode(on);
+  applyQuality();
 }
 let queueMode = false;
 window.addEventListener('resize', () => applyLayout());
@@ -115,8 +124,9 @@ function renderMenu() {
   document.body.classList.toggle('menu-open', !!menu);
   if (!menu) { if (menuSig) { el.classList.remove('show'); el.innerHTML = ''; menuSig = ''; } return; }
   const settings = `<div class="mm-cat">Interface</div><div class="mm-opts">${(['auto', 'desktop', 'phone'] as const).map(k => `<button class="mm-opt${layoutPref() === k ? ' on' : ''}" data-act="menu-layout" data-id="${k}"><b>${{ auto: 'Automatic', desktop: 'Desktop', phone: 'Phone' }[k]}</b><span>${{ auto: 'Phone layout on small touch screens', desktop: 'Full strategy interface', phone: 'Compact layout with big touch targets' }[k]}</span></button>`).join('')}</div>
+    <div class="mm-cat">Graphics</div><div class="mm-opts">${(['auto', 'high', 'balanced', 'low'] as const).map(k => `<button class="mm-opt${qualityPref() === k ? ' on' : ''}" data-act="menu-quality" data-id="${k}"><b>${{ auto: 'Automatic', high: 'High', balanced: 'Balanced', low: 'Low' }[k]}</b><span>${{ auto: 'Balanced on phones, High elsewhere', high: 'Full resolution, soft shadows, glow, busy cities', balanced: 'Lower resolution and shadows, smaller crowds', low: 'For weak devices: no shadows or glow' }[k]}</span></button>`).join('')}</div>
     <div class="mm-cat">Sound</div>${soundPanel()}`;
-  const sig = JSON.stringify(menu) + layoutPref() + JSON.stringify(audio.settings.muted);
+  const sig = JSON.stringify(menu) + layoutPref() + qualityPref() + JSON.stringify(audio.settings.muted);
   if (sig === menuSig) return;
   menuSig = sig;
   el.innerHTML = menuHtml(menu, settings);
@@ -146,6 +156,7 @@ function handleMenu(a: string, id: string) {
     case 'menu-pace': menu.pace = id as Pace; break;
     case 'menu-tut': menu.tutorial = id === 'on'; break;
     case 'menu-layout': try { localStorage.setItem(LAYOUT_KEY, id); } catch { /* storage blocked */ } applyLayout(); break;
+    case 'menu-quality': try { localStorage.setItem(QUALITY_KEY, id); } catch { /* storage blocked */ } applyQuality(); break;
     case 'menu-resume': menu = null; break;
     case 'menu-save': menu.slots = slotInfos(); menu.page = 'save'; break;
     case 'menu-load': menu.slots = slotInfos(); menu.page = 'load'; break;

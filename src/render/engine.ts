@@ -663,12 +663,19 @@ export class Engine {
     this.refreshFallout();
     water.count = nWater;
     this.animScan = 0;
-    const inst = (geo: THREE.BufferGeometry, material: THREE.Material, list: THREE.Vector3[], scale: (i: number) => THREE.Vector3) => {
-      if (!list.length) return;
-      const x = new THREE.InstancedMesh(geo, material, list.length);
-      const mm = new THREE.Matrix4();
-      list.forEach((p, i) => { mm.compose(p, new THREE.Quaternion(), scale(i)); x.setMatrixAt(i, mm); });
-      x.castShadow = true; this.decorations.add(x);
+    /**
+     * Scatter copies of a mesh in map chunks: one instanced mesh per region with its own bounds, so the renderer
+     * (and the shadow pass) skips regions outside the view instead of drawing every copy on the map each frame.
+     */
+    const CHUNK = 22;
+    const chunked = (geo: THREE.BufferGeometry, material: THREE.Material, n: number, place: (i: number, m: THREE.Matrix4) => THREE.Vector3, receive = false) => {
+      const mats: THREE.Matrix4[] = [], buckets = new Map<string, number[]>();
+      for (let i = 0; i < n; i++) { const m = new THREE.Matrix4(), p = place(i, m); mats.push(m); const k = `${Math.floor(p.x / CHUNK)},${Math.floor(p.z / CHUNK)}`; (buckets.get(k) ?? buckets.set(k, []).get(k)!).push(i); }
+      for (const idxs of buckets.values()) {
+        const x = new THREE.InstancedMesh(geo, material, idxs.length);
+        idxs.forEach((i, j) => x.setMatrixAt(j, mats[i]));
+        x.computeBoundingSphere(); x.castShadow = true; x.receiveShadow = receive; this.decorations.add(x);
+      }
     };
     // the owner's dead-tree pack: three variants, randomly turned and sized
     const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.9, color: new THREE.Color(1.3, 1.25, 1.2) });
@@ -676,10 +683,8 @@ export class Engine {
       const list = trees.filter((_, i) => i % 3 === v);
       if (!list.length) continue;
       for (const geo of deadTree(v)) {
-        const x = new THREE.InstancedMesh(geo, treeMat, list.length);
-        const mm = new THREE.Matrix4(), q = new THREE.Quaternion();
-        list.forEach((p, i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (p.x * 7.3 + p.z * 3.1) % 6.28); const sc = 0.75 + ((p.x * 13 + p.z * 7) % 1 + 1) % 1 * 0.6; mm.compose(p, q, new THREE.Vector3(sc, sc, sc)); x.setMatrixAt(i, mm); });
-        x.castShadow = true; this.decorations.add(x);
+        const q = new THREE.Quaternion();
+        chunked(geo, treeMat, list.length, (i, mm) => { const p = list[i]; q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (p.x * 7.3 + p.z * 3.1) % 6.28); const sc = 0.75 + ((p.x * 13 + p.z * 7) % 1 + 1) % 1 * 0.6; mm.compose(p, q, new THREE.Vector3(sc, sc, sc)); return p; });
       }
     }
     // mountains, hills and boulders from the Sketchfab packs (docs/CREDITS.md), randomly turned and sized
@@ -689,10 +694,8 @@ export class Engine {
       if (!list.length) return;
       const material = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, side: THREE.DoubleSide, color: new THREE.Color(tint).multiplyScalar(1.2) });
       for (const geo of worldGeometries(key)) {
-        const x = new THREE.InstancedMesh(geo, material, list.length);
-        const mm = new THREE.Matrix4(), q = new THREE.Quaternion();
-        list.forEach(([p, sc], i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (p.x * 5.1 + p.z * 2.3) % 6.28); mm.compose(p, q, new THREE.Vector3(sc, sc * squash, sc)); x.setMatrixAt(i, mm); });
-        x.castShadow = true; x.receiveShadow = true; this.decorations.add(x);
+        const q = new THREE.Quaternion();
+        chunked(geo, material, list.length, (i, mm) => { const [p, sc] = list[i]; q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), (p.x * 5.1 + p.z * 2.3) % 6.28); mm.compose(p, q, new THREE.Vector3(sc, sc * squash, sc)); return p; }, true);
       }
     };
     scatter('mountain', peaks, kind === 'ice' ? '#ffffff' : '#c8b8a8', 2.3);
@@ -723,10 +726,8 @@ export class Engine {
       const list = ruins.filter(p => (hash(p) < 0.2 ? 0 : 1) === v);
       if (!list.length) continue;
       for (const geo of ruinGeometries(v)) {
-        const x = new THREE.InstancedMesh(geo, ruinMat, list.length);
-        const mm = new THREE.Matrix4(), q = new THREE.Quaternion();
-        list.forEach((p, i) => { q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(p) * 37 % 6.28); const sc = (v ? 0.55 : 0.5) + (hash(p) * 7 % 1) * 0.3; mm.compose(p, q, new THREE.Vector3(sc, sc, sc)); x.setMatrixAt(i, mm); });
-        x.castShadow = true; x.receiveShadow = true; this.decorations.add(x);
+        const q = new THREE.Quaternion();
+        chunked(geo, ruinMat, list.length, (i, mm) => { const p = list[i]; q.setFromAxisAngle(new THREE.Vector3(0, 1, 0), hash(p) * 37 % 6.28); const sc = (v ? 0.55 : 0.5) + (hash(p) * 7 % 1) * 0.3; mm.compose(p, q, new THREE.Vector3(sc, sc, sc)); return p; }, true);
       }
     }
     this.root.add(this.decorations);
@@ -896,7 +897,7 @@ export class Engine {
     const spots = allSpots.filter(p => dry(p.x, p.z));
     if (spots.length < 2) return;
     const links = spots.map((a, i) => spots.map((b, j) => j).filter(j => j !== i && [0.2, 0.35, 0.5, 0.65, 0.8].every(k => dry(a.x + (spots[j].x - a.x) * k, a.z + (spots[j].z - a.z) * k))));
-    const n = Math.min(24, Math.round(st.pop * 0.8) + 2);
+    const n = Math.round(Math.min(24, Math.round(st.pop * 0.8) + 2) * (this.quality === 'high' ? 1 : this.quality === 'balanced' ? 0.5 : 0.25));
     const r = mulberry(st.id * 7919);
     for (let i = 0; i < n; i++) {
       const cart = i % 6 === 5;
@@ -1454,10 +1455,13 @@ export class Engine {
       h.position.x = base.x + ox; h.position.z = base.z + oz;
       const troopers: THREE.Object3D[] = h.userData.troopers ??= (() => { const l: THREE.Object3D[] = []; h.traverse(o => { if (o.userData.trooper) l.push(o); }); return l; })();
       const aliens: THREE.Object3D[] = h.userData.aliens ??= (() => { const l: THREE.Object3D[] = []; h.traverse(o => { if (o.userData.alien) l.push(o); }); return l; })();
-      if (aliens.length) { this.alienMotion(aliens, t, mv); continue; }
+      if (aliens.length) { aliens.forEach((m, i) => { m.visible = !(this.lodFar && i >= 2); }); this.alienMotion(aliens, t, mv); continue; }
       if (uv.cat === 'infantry' && troopers.length) {
         // each soldier keeps his own step: bob, lean into the march, sway the rifle; breathe at rest
-        for (const tr of troopers) {
+        for (let ti = 0; ti < troopers.length; ti++) {
+          const tr = troopers[ti];
+          tr.visible = !(this.lodFar && ti >= 2);   // zoomed out: two figures stand for the squad
+          if (!tr.visible) continue;
           const q = t + tr.userData.trooper.phase;
           const stride = Math.sin(q * 5.5);                         // one full step cycle per ~1.1 s
           tr.position.y = Math.abs(Math.cos(q * 5.5)) * 0.012 * mv;  // body rises over each planted foot
@@ -1650,6 +1654,7 @@ export class Engine {
       }
       uv.moving += ((moving ? 1 : 0) - uv.moving) * Math.min(1, dt * 8);
       if (this.view.kind === 'surface') {
+        this.lodFar = this.camera.position.distanceTo(this.controls.target) > this.lodDistance();
         // turn smoothly toward the heading
         let dy = uv.yaw - uv.obj.rotation.y; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
         uv.obj.rotation.y += dy * Math.min(1, dt * 7);
@@ -1724,6 +1729,25 @@ export class Engine {
 
   /** Touch screens: one finger pans, two fingers pinch-zoom and twist to rotate; labels get bigger. */
   private touchMode = false;
+  // ------------------------------------------------------------ graphics quality
+  quality: 'high' | 'balanced' | 'low' = 'high';
+  /** zoomed out far enough that squads are drawn with two figures (set each frame) */
+  private lodFar = false;
+  /** Render resolution, shadows, glow and crowd size; 'balanced' suits phones, 'low' weak devices. */
+  setQuality(q: Engine['quality']) {
+    this.quality = q;
+    const dpr = window.devicePixelRatio || 1;
+    this.renderer.setPixelRatio(Math.min(q === 'high' ? 2 : q === 'balanced' ? 1.5 : 1, dpr));
+    this.sun.castShadow = q !== 'low';
+    const ms = q === 'high' ? 2048 : 1024;
+    if (this.sun.shadow.mapSize.x !== ms) { this.sun.shadow.mapSize.set(ms, ms); this.sun.shadow.map?.dispose(); this.sun.shadow.map = null as any; }
+    this.bloom.enabled = q !== 'low';
+    this.resize();
+    this.buildSig = ''; if (this.s) this.sync(this.s);   // rebuild crowds at the new size
+  }
+  /** Camera distance beyond which squads thin out, by quality. */
+  private lodDistance() { return this.quality === 'high' ? 34 : this.quality === 'balanced' ? 22 : 0; }
+
   setTouchMode(on: boolean) {
     this.touchMode = on;
     this.controls.touches = { ONE: THREE.TOUCH.PAN, TWO: THREE.TOUCH.DOLLY_ROTATE };
