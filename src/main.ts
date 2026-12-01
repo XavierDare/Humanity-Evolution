@@ -22,6 +22,7 @@ import {
 import { icon } from './ui/icons';
 import { RouteDialog } from './ui/routeDialog';
 import { audio, type Env } from './audio/audio';
+import { falloutAt } from './sim/fallout';
 import { FACTION_MAP as FMAP } from './data/factions';
 
 const SAVE_KEY = 'humanity-evolution-save';
@@ -297,7 +298,8 @@ engine.onHover = p => {
       const t = tileAt(getSurface(uni(s), p.body), p.c, p.r);
       const feat = t.f && !s.cleared.includes(`${p.body}:${p.c}:${p.r}`) ? FEATURE_INFO[t.f] : null;
       const us = s.units.filter(u => u.loc.k === 'surf' && u.loc.body === p.body && u.loc.c === p.c && u.loc.r === p.r && unitVisible(s, u));
-      html = `<h4>${TERRAIN[t.t].name}</h4>${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
+      const fo = falloutAt(s, p.body, p.c, p.r);
+      html = `<h4>${TERRAIN[t.t].name}</h4>${fo ? `<div style="color:#c6e85a">${fo >= 1 ? 'Heavy radioactive fallout' : 'Radioactive fallout'}</div>` : ''}${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
     }
     const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
     if (!(u && u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === p.body && !placing && u.route == null)) engine.showPath(null, '');

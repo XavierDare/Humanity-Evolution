@@ -10,6 +10,7 @@ import {
   type GameState, type Owner, type Settlement, type Unit,
 } from './state';
 import { isExplored, refreshExplored, unitVisible } from './fog';
+import { falloutHexes, radProtection } from './fallout';
 
 // ------------------------------------------------------------ events for the renderer (not saved)
 export type SimEvent =
@@ -181,6 +182,7 @@ export function autoExplore(s: GameState, u: Unit): boolean {
     const danger = new Set<string>();
     for (const o of s.units) if (o.loc.k === 'surf' && o.loc.body === l.body && isHostile(s, u.owner, o.owner) && unitVisible(s, o))
       for (const h of [{ c: o.loc.c, r: o.loc.r }, ...neighbors(o.loc.c, o.loc.r, b.w, b.h)]) danger.add(`${h.c},${h.r}`);
+    if (radProtection(s, u) < 1) for (const h of falloutHexes(s, l.body)) danger.add(`${h.c},${h.r}`);   // don't wander into fallout unprotected
     const costs = reachable({ c: l.c, r: l.r }, 40, b.w, b.h, (c, r) => moveCost(s, u, l.body, c, r));
     let best: Hex | null = null, bestScore = Infinity;
     const sight = UNIT_MAP[u.type].sight;
@@ -220,7 +222,7 @@ export function attackPower(s: GameState, u: Unit, enemyShield: number) {
   const kin = d.atk * (human ? m.ballisticMult : 1) * (1 - enemyShield * 0.6 * (1 - pierce));
   const nrgOn = !human || m.energyWeapons > 0;
   const nrg = nrgOn ? d.nrg * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield) : 0;
-  return kin + nrg;
+  return (kin + nrg) * (d.robot && human ? m.robotMult : 1);
 }
 
 export function defensePower(s: GameState, u: Unit) {
@@ -234,6 +236,7 @@ export function defensePower(s: GameState, u: Unit) {
     if (structuresAt(s, u.loc.body, u.loc.c, u.loc.r)?.some(x => BUILDING_MAP[x.type].wall && x.owner === u.owner)) def *= 1.5;
   }
   if (human && u.route != null) def *= getMods(s).escortMult; // convoy armor research
+  if (human) { const m = getMods(s); def *= 1 + (d.cat === 'infantry' ? m.infantryArmor : d.cat === 'land' || d.cat === 'water' ? m.vehicleArmor : 0); }
   return def;
 }
 

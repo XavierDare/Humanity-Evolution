@@ -41,6 +41,8 @@ export interface Mods {
   constructionMult: number; stolenRecovery: number; workerMult: number;
   growthMult: number; patrolMult: number; tradeMult: number; diplomacyMult: number;
   studyMult: number; storageMult: number; upkeepMult: number; sightBonus: number;
+  /** Armor & robotics */
+  infantryArmor: number; vehicleArmor: number; radProtectInf: number; radProtectVeh: number; robotMult: number;
 }
 
 export const BASE_MODS: Mods = {
@@ -54,4 +56,5 @@ export const BASE_MODS: Mods = {
   constructionMult: 1, stolenRecovery: 0, workerMult: 1,
   growthMult: 1, patrolMult: 1, tradeMult: 1, diplomacyMult: 1, studyMult: 1,
   storageMult: 1, upkeepMult: 1, sightBonus: 0,
+  infantryArmor: 0, vehicleArmor: 0, radProtectInf: 0, radProtectVeh: 0, robotMult: 1,
 };

@@ -1,4 +1,5 @@
 import type { Stock } from './types';
+import { BUILD_PACE } from './balance';
 
 export type UnitCat = 'infantry' | 'land' | 'water' | 'space' | 'ftl';
 export type UnitRole = 'combat' | 'scout' | 'transport' | 'colony' | 'probe' | 'worker';
@@ -30,39 +31,66 @@ export interface UnitDef {
   human?: boolean;  // buildable by the player
   /** supply vehicle: bought and run by a settlement's supply routes, never commanded directly */
   routeOnly?: boolean;
+  /** per turn, paid from the capital's network: soldiers eat, vehicles need parts, aircraft and ships burn fuel */
+  upkeep?: Stock;
+  /** per turn, drawn from the capital's power grid (robots) */
+  power?: number;
+  robot?: boolean;
+  /** immune to radioactive fallout */
+  radProof?: boolean;
 }
 
 export const UNITS: UnitDef[] = [
   // ---------------- Infantry
   { id: 'marines', name: 'Marine Squad', cat: 'infantry', role: 'combat', desc: 'Survivor militia with salvaged coilguns. Holds ground, clears nests and camps.',
-    cost: { alloys: 15, food: 10 }, turns: 2, facility: 'barracks', mp: 2, sight: 2, atk: 4, nrg: 1, def: 4, shield: 0, model: 'infantry', human: true },
+    cost: { alloys: 15, food: 10 }, turns: 2, facility: 'barracks', mp: 2, sight: 2, atk: 4, nrg: 1, def: 4, shield: 0, model: 'infantry', human: true, upkeep: { food: 0.4, water: 0.3 } },
   { id: 'recon', name: 'Recon Team', cat: 'infantry', role: 'scout', desc: 'Light scouts with long-range optics. Fast, hard to pin down, poor in a fight.',
-    cost: { alloys: 8, food: 6 }, turns: 1, facility: 'barracks', mp: 3, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'recon', human: true },
+    cost: { alloys: 8, food: 6 }, turns: 1, facility: 'barracks', mp: 3, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'recon', human: true, upkeep: { food: 0.2, water: 0.2 } },
   { id: 'exo', name: 'Exo-Trooper Squad', cat: 'infantry', role: 'combat', desc: 'Powered armor built from Vharr alloys. Heavy infantry.',
-    cost: { alloys: 40, components: 10 }, turns: 3, facility: 'barracks', tech: 'x_alloys', mp: 2, sight: 2, atk: 9, nrg: 4, def: 9, shield: 0.2, model: 'exo', human: true },
+    cost: { alloys: 40, components: 10 }, turns: 3, facility: 'barracks', tech: 'x_alloys', mp: 2, sight: 2, atk: 9, nrg: 4, def: 9, shield: 0.2, model: 'exo', human: true, upkeep: { food: 0.4, water: 0.3 }, power: 1 },
 
   { id: 'engineer', name: 'Engineer Crew', cat: 'infantry', role: 'worker', desc: 'Builds tile improvements (mines, wells, derricks, roads...) inside a settlement\'s footprint. Any settlement can train them.',
-    cost: { scrap: 20, food: 10 }, turns: 2, facility: 'none', mp: 2, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0, model: 'engineer', human: true },
+    cost: { scrap: 20, food: 10 }, turns: 2, facility: 'none', mp: 2, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0, model: 'engineer', human: true, upkeep: { food: 0.3, water: 0.2 } },
+
+  { id: 'sniper', name: 'Sniper Team', cat: 'infantry', role: 'combat', desc: 'Two marksmen with long rifles. Hits hard and sees far, but cannot take a beating.',
+    cost: { alloys: 12, food: 8 }, turns: 1, facility: 'barracks', mp: 2, sight: 4, atk: 6, nrg: 0, def: 2, shield: 0, model: 'sniper', human: true, upkeep: { food: 0.2, water: 0.2 } },
+  { id: 'heavy', name: 'Heavy Weapons Team', cat: 'infantry', role: 'combat', desc: 'Machine gun and anti-armor launcher crew. Slow, but holds a line against anything on wheels.',
+    cost: { alloys: 25, food: 10 }, turns: 2, facility: 'barracks', mp: 1, sight: 2, atk: 7, nrg: 0, def: 5, shield: 0, model: 'heavyteam', human: true, upkeep: { food: 0.3, water: 0.2, scrap: 0.1 } },
+  { id: 'hazmat', name: 'Hazmat Squad', cat: 'infantry', role: 'combat', desc: 'CBRN troops in sealed suits with their own air supply. Immune to fallout: the only soldiers who can hold a hot zone early on.',
+    cost: { alloys: 20, scrap: 10, food: 10 }, turns: 2, facility: 'barracks', mp: 2, sight: 2, atk: 3, nrg: 0, def: 4, shield: 0, model: 'hazmat', human: true, radProof: true, upkeep: { food: 0.3, water: 0.3 } },
+  { id: 'robots', name: 'Robot Infantry', cat: 'infantry', role: 'combat', desc: 'Bipedal combat robots. Tough, radiation-proof, need no food: they draw power from the grid.',
+    cost: { alloys: 40, components: 15 }, turns: 3, facility: 'barracks', tech: 'r_robots', mp: 2, sight: 2, atk: 8, nrg: 0, def: 7, shield: 0, model: 'robots', human: true, robot: true, radProof: true, power: 2 },
 
   // ---------------- Land vehicles
   { id: 'rover', name: 'Scout Rover', cat: 'land', role: 'scout', desc: 'Fast six-wheeled scout. The best way to explore a planet.',
-    cost: { scrap: 15, alloys: 10 }, turns: 1, facility: 'vehiclebay', mp: 5, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'rover', human: true },
+    cost: { scrap: 15, alloys: 10 }, turns: 1, facility: 'vehiclebay', mp: 5, sight: 3, atk: 1, nrg: 0, def: 2, shield: 0, model: 'rover', human: true, upkeep: { scrap: 0.2 } },
   { id: 'hauler', name: 'Armored Hauler', cat: 'land', role: 'transport', desc: 'Cargo truck for supply routes. Also rides the orbital tether.',
     cost: { scrap: 20, alloys: 10 }, turns: 1, facility: 'vehiclebay', mp: 4, sight: 1, atk: 0, nrg: 0, def: 2, shield: 0, cargo: 30, model: 'hauler', human: true, routeOnly: true },
   { id: 'settler', name: 'Settler Convoy', cat: 'land', role: 'colony', desc: 'Carries 2k colonists and a prefab hub. Founds a new outpost.',
     cost: { alloys: 30, scrap: 20, food: 20 }, turns: 2, facility: 'vehiclebay', mp: 3, sight: 2, atk: 0, nrg: 0, def: 2, shield: 0, model: 'settler', human: true },
   { id: 'guntruck', name: 'Gun-Truck', cat: 'land', role: 'combat', desc: 'Technical with a mass-driver autocannon. Convoy escort.',
-    cost: { scrap: 15, alloys: 15 }, turns: 1, facility: 'vehiclebay', mp: 4, sight: 2, atk: 5, nrg: 1, def: 3, shield: 0, model: 'guntruck', human: true },
+    cost: { scrap: 15, alloys: 15 }, turns: 1, facility: 'vehiclebay', mp: 4, sight: 2, atk: 5, nrg: 1, def: 3, shield: 0, model: 'guntruck', human: true, upkeep: { scrap: 0.3 } },
   { id: 'tank', name: 'Railgun Tank', cat: 'land', role: 'combat', desc: 'Main battle tank with a railgun. Slow and devastating.',
-    cost: { alloys: 60, components: 15 }, turns: 3, facility: 'vehiclebay', tech: 'w_md2', mp: 3, sight: 2, atk: 12, nrg: 3, def: 10, shield: 0.1, model: 'tank', human: true },
+    cost: { alloys: 60, components: 15 }, turns: 3, facility: 'vehiclebay', tech: 'w_md2', mp: 3, sight: 2, atk: 12, nrg: 3, def: 10, shield: 0.1, model: 'tank', human: true, upkeep: { scrap: 0.4, fuel: 0.3 }, radProof: true },
+
+  { id: 'apc', name: 'Armored Personnel Carrier', cat: 'land', role: 'combat', desc: 'Eight-wheeled, NBC-sealed troop carrier with an autocannon. Fast and hard to kill; safe in fallout.',
+    cost: { scrap: 30, alloys: 25 }, turns: 2, facility: 'vehiclebay', mp: 4, sight: 2, atk: 4, nrg: 0, def: 8, shield: 0, model: 'apc', human: true, radProof: true, upkeep: { scrap: 0.3 } },
+  { id: 'howitzer', name: 'Self-Propelled Howitzer', cat: 'land', role: 'combat', desc: 'Tracked 155 mm gun. Devastating firepower, thin armor: keep it behind the line.',
+    cost: { alloys: 40, scrap: 20 }, turns: 3, facility: 'vehiclebay', tech: 'm_artillery', mp: 2, sight: 2, atk: 11, nrg: 0, def: 3, shield: 0, model: 'howitzer', human: true, upkeep: { scrap: 0.4 } },
+  { id: 'heli', name: 'Attack Helicopter', cat: 'land', role: 'combat', desc: 'Rebuilt gunship rotorcraft. Very fast, flies over water and mountains, stays above the fallout. Burns fuel.',
+    cost: { alloys: 40, components: 5, fuel: 10 }, turns: 3, facility: 'vehiclebay', tech: 'm_aviation', mp: 6, sight: 3, atk: 8, nrg: 0, def: 4, shield: 0, amphib: true, model: 'heli', human: true, radProof: true, upkeep: { fuel: 0.5 } },
+  { id: 'drones', name: 'Combat Drone Swarm', cat: 'land', role: 'combat', desc: 'A pack of armed quadruped drones. Cheap, quick, radiation-proof; runs on power.',
+    cost: { alloys: 25, components: 8 }, turns: 2, facility: 'vehiclebay', tech: 'r_drones', mp: 5, sight: 3, atk: 5, nrg: 0, def: 3, shield: 0, model: 'quadbots', human: true, robot: true, radProof: true, power: 1 },
+  { id: 'mech', name: 'Battle Mech', cat: 'land', role: 'combat', desc: 'A two-legged armored walker with a rotary cannon and missile pods. The strongest ground unit humanity can field.',
+    cost: { alloys: 120, components: 40, rare: 10 }, turns: 4, facility: 'vehiclebay', tech: 'r_mech', mp: 2, sight: 3, atk: 16, nrg: 2, def: 14, shield: 0.1, model: 'mech', human: true, robot: true, radProof: true, power: 4 },
 
   // ---------------- Water
   { id: 'patrolboat', name: 'Patrol Boat', cat: 'water', role: 'combat', desc: 'Coastal gunboat. Hunts sea creatures and escorts barges.',
-    cost: { alloys: 25, scrap: 15 }, turns: 2, facility: 'naval', tech: 's_naval', mp: 5, sight: 3, atk: 5, nrg: 1, def: 4, shield: 0, model: 'boat', human: true },
+    cost: { alloys: 25, scrap: 15 }, turns: 2, facility: 'naval', tech: 's_naval', mp: 5, sight: 3, atk: 5, nrg: 1, def: 4, shield: 0, model: 'boat', human: true, upkeep: { scrap: 0.3 } },
   { id: 'barge', name: 'Cargo Barge', cat: 'water', role: 'transport', desc: 'Slow, huge cargo hold. Links coastal settlements.',
     cost: { alloys: 30, scrap: 20 }, turns: 2, facility: 'naval', tech: 's_naval', mp: 4, sight: 1, atk: 0, nrg: 0, def: 3, shield: 0, cargo: 80, model: 'barge', human: true, routeOnly: true },
   { id: 'hovercraft', name: 'Hover APC', cat: 'land', role: 'combat', desc: 'Amphibious armored hovercraft: crosses land and water.',
-    cost: { alloys: 45, components: 10 }, turns: 2, facility: 'naval', tech: 's_hover', mp: 4, sight: 2, atk: 6, nrg: 2, def: 6, shield: 0, amphib: true, model: 'hover', human: true },
+    cost: { alloys: 45, components: 10 }, turns: 2, facility: 'naval', tech: 's_hover', mp: 4, sight: 2, atk: 6, nrg: 2, def: 6, shield: 0, amphib: true, model: 'hover', human: true, upkeep: { scrap: 0.3, fuel: 0.2 } },
 
   // ---------------- Sub-light spacecraft (in-system only)
   { id: 'probe', name: 'Survey Probe', cat: 'space', role: 'probe', desc: 'Uncrewed probe. Orbit a world for a turn to map its whole surface.',
@@ -72,11 +100,11 @@ export const UNITS: UnitDef[] = [
   { id: 'lander', name: 'Colony Lander', cat: 'space', role: 'colony', desc: 'Lands 2k colonists anywhere on a mapped world in this system.',
     cost: { alloys: 60, components: 20, fuel: 20, food: 20 }, turns: 3, facility: 'launch', tech: 'c_hab', mp: 10, sight: 1, atk: 0, nrg: 0, def: 2, shield: 0, lands: true, model: 'lander', human: true },
   { id: 'corvette', name: 'Mass-Driver Corvette', cat: 'space', role: 'combat', desc: 'Sub-light escort with a spinal coilgun.',
-    cost: { alloys: 50, components: 15, fuel: 10 }, turns: 2, facility: 'launch', tech: 'p_thrusters', mp: 12, sight: 2, atk: 8, nrg: 3, def: 8, shield: 0.1, model: 'corvette', human: true },
+    cost: { alloys: 50, components: 15, fuel: 10 }, turns: 2, facility: 'launch', tech: 'p_thrusters', mp: 12, sight: 2, atk: 8, nrg: 3, def: 8, shield: 0.1, model: 'corvette', human: true, upkeep: { fuel: 0.4 } },
   { id: 'freighter', name: 'Bulk Freighter', cat: 'space', role: 'transport', desc: 'In-system bulk hauler. Docks at stations only.',
     cost: { alloys: 80, components: 20, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'l_bulk', mp: 12, sight: 1, atk: 0, nrg: 0, def: 4, shield: 0.1, cargo: 120, model: 'freighter', human: true, routeOnly: true },
   { id: 'gunship', name: 'Torch Gunship', cat: 'space', role: 'combat', desc: 'Heavily armed in-system warship.',
-    cost: { alloys: 90, components: 30, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'p_torch', mp: 16, sight: 2, atk: 16, nrg: 8, def: 16, shield: 0.2, model: 'gunship', human: true },
+    cost: { alloys: 90, components: 30, fuel: 20 }, turns: 3, facility: 'orbitalyard', tech: 'p_torch', mp: 16, sight: 2, atk: 16, nrg: 8, def: 16, shield: 0.2, model: 'gunship', human: true, upkeep: { fuel: 0.6 } },
 
   // ---------------- FTL spacecraft
   { id: 'foldscout', name: 'Fold Scout', cat: 'ftl', role: 'probe', desc: 'FTL survey craft. Discovers star systems and makes first contact.',
@@ -86,19 +114,19 @@ export const UNITS: UnitDef[] = [
   { id: 'colonyship', name: 'Fold Colony Ship', cat: 'ftl', role: 'colony', desc: 'Carries settlers to another star and lands them.',
     cost: { alloys: 150, components: 60, exotics: 5, food: 50 }, turns: 4, facility: 'foldyard', tech: 'c_exo', mp: 6, sight: 1, atk: 0, nrg: 0, def: 4, shield: 0.1, lands: true, model: 'colonyship', human: true },
   { id: 'frigate', name: 'Fold Frigate', cat: 'ftl', role: 'combat', desc: 'FTL warship: twin railguns, energy hardpoints.',
-    cost: { alloys: 140, components: 50, exotics: 4 }, turns: 4, facility: 'foldyard', tech: 'p_ftl', mp: 6, sight: 2, atk: 18, nrg: 14, def: 24, shield: 0.2, model: 'frigate', human: true },
+    cost: { alloys: 140, components: 50, exotics: 4 }, turns: 4, facility: 'foldyard', tech: 'p_ftl', mp: 6, sight: 2, atk: 18, nrg: 14, def: 24, shield: 0.2, model: 'frigate', human: true, upkeep: { fuel: 0.6, components: 0.1 } },
   { id: 'dreadnought', name: 'Dreadnought', cat: 'ftl', role: 'combat', desc: 'Spinal-mount mass driver capital ship.',
-    cost: { alloys: 500, components: 200, exotics: 20, rare: 50 }, turns: 8, facility: 'foldyard', tech: 'w_md3', mp: 5, sight: 3, atk: 80, nrg: 50, def: 120, shield: 0.3, model: 'dreadnought', human: true },
+    cost: { alloys: 500, components: 200, exotics: 20, rare: 50 }, turns: 8, facility: 'foldyard', tech: 'w_md3', mp: 5, sight: 3, atk: 80, nrg: 50, def: 120, shield: 0.3, model: 'dreadnought', human: true, upkeep: { fuel: 1.5, components: 0.4 } },
 
   // ---------------- Hostiles: raiders, wildlife, xeno forces (not buildable)
   { id: 'raiders', name: 'Scavenger Band', cat: 'land', role: 'combat', desc: 'Wasteland raiders. They hunt convoys and steal cargo.',
-    cost: {}, turns: 0, facility: 'none', mp: 4, sight: 3, atk: 4, nrg: 0, def: 3, shield: 0, model: 'technical' },
+    cost: {}, turns: 0, facility: 'none', mp: 4, sight: 3, atk: 4, nrg: 0, def: 3, shield: 0, model: 'technical', radProof: true },
   { id: 'stalker', name: 'Ash Stalker', cat: 'land', role: 'combat', desc: 'Mutated pack predator of the fallout zones.',
-    cost: {}, turns: 0, facility: 'none', mp: 3, sight: 2, atk: 4, nrg: 0, def: 3, shield: 0, model: 'beast' },
+    cost: {}, turns: 0, facility: 'none', mp: 3, sight: 2, atk: 4, nrg: 0, def: 3, shield: 0, model: 'beast', radProof: true },
   { id: 'drone', name: 'Vharr Sentinel Drone', cat: 'land', role: 'combat', desc: 'Derelict alien guardian, still defending its wreck.',
-    cost: {}, turns: 0, facility: 'none', mp: 2, sight: 2, atk: 6, nrg: 4, def: 6, shield: 0.5, model: 'drone' },
+    cost: {}, turns: 0, facility: 'none', mp: 2, sight: 2, atk: 6, nrg: 4, def: 6, shield: 0.5, model: 'drone', robot: true, radProof: true },
   { id: 'xenobeast', name: 'Xeno Beast', cat: 'land', role: 'combat', desc: 'Territorial alien megafauna.',
-    cost: {}, turns: 0, facility: 'none', mp: 3, sight: 2, atk: 6, nrg: 0, def: 6, shield: 0, model: 'beast' },
+    cost: {}, turns: 0, facility: 'none', mp: 3, sight: 2, atk: 6, nrg: 0, def: 6, shield: 0, model: 'beast', radProof: true },
   { id: 'leviathan', name: 'Leviathan', cat: 'water', role: 'combat', desc: 'An enormous sea predator.',
     cost: {}, turns: 0, facility: 'none', mp: 4, sight: 2, atk: 8, nrg: 0, def: 8, shield: 0, model: 'leviathan' },
   { id: 'reaver', name: 'Void Reaver', cat: 'ftl', role: 'combat', desc: 'Pirate raider ship preying on shipping lanes.',
@@ -117,6 +145,7 @@ export const UNITS: UnitDef[] = [
     cost: {}, turns: 0, facility: 'none', mp: 6, sight: 1, atk: 0, nrg: 0, def: 8, shield: 0.4, cargo: 100, model: 'xtrader' },
 ];
 
+for (const u of UNITS) if (u.human) u.turns *= BUILD_PACE;   // slower production (data/balance.ts)
 export const UNIT_MAP: Record<string, UnitDef> = Object.fromEntries(UNITS.map(u => [u.id, u]));
 export const isSurfaceCat = (c: UnitCat) => c === 'infantry' || c === 'land' || c === 'water';
 export const isSpaceCat = (c: UnitCat) => c === 'space' || c === 'ftl';

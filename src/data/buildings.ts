@@ -1,4 +1,5 @@
 import type { Res, Stock } from './types';
+import { BUILD_PACE } from './balance';
 import type { Feature, Terrain } from '../world/terrain';
 import type { Facility } from './units';
 
@@ -27,6 +28,8 @@ export interface BuildingDef {
   wall?: boolean;
   /** movement cost multiplier on this hex */
   moveMult?: number;
+  /** per-turn maintenance; defaults by kind are applied in economy.buildingUpkeep */
+  upkeep?: Stock;
   needFeature?: Feature[];
   needTerrain?: Terrain[];
   coastal?: boolean;
@@ -166,6 +169,7 @@ export const BUILDINGS: BuildingDef[] = [
     cost: { alloys: 500, rare: 150, components: 200 }, turns: 10, where: 'orbital', tech: 'l_tether', workers: 2, energy: -4, facility: 'tether', max: 1, docks: 4, model: 'tether' },
 ];
 
+for (const b of BUILDINGS) b.turns *= BUILD_PACE;   // slower construction (data/balance.ts)
 export const BUILDING_MAP: Record<string, BuildingDef> = Object.fromEntries(BUILDINGS.map(b => [b.id, b]));
 export const bkind = (id: string) => BUILDING_MAP[id]?.kind ?? 'city';
 /** Buildings that stand on their own hex (improvements and special works); everything else is inside the city. */

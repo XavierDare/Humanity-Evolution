@@ -5,10 +5,10 @@ import { TERRAIN } from '../world/terrain';
 import { getSurface, tileAt } from '../world/gen';
 import { hexDist, hexesInRange, neighbors, type Hex } from '../world/hex';
 import {
-  add, canAfford, emptyStats, getMods, hasTech, log, pay, uni, unitsAt,
+  add, canAfford, emptyStats, getMods, hasTech, log, pay, rand, uni, unitsAt,
   type GameState, type Owner, type Settlement, type Unit,
 } from './state';
-import { spawnUnit, moveCost } from './units';
+import { spawnUnit, moveCost, killUnit } from './units';
 import { isExplored, refreshExplored } from './fog';
 
 const RES_MULT: Partial<Record<Res, keyof Mods>> = {
@@ -231,7 +231,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
   const net: Stock = {};
   const surf = st.orbital ? null : getSurface(uni(s), st.body);
   const active = st.buildings.filter(b => !b.left);
-  let workers = 0, eProd = 0, eCons = 0;
+  let workers = 0, eProd = 0, eCons = (isPlayer ? st.unitPower ?? 0 : 0);
   for (const b of active) {
     const d = BUILDING_MAP[b.type];
     stats.housing += d.housing ?? 0; stats.storage += d.storage ?? 0; stats.docks += d.docks ?? 0;
@@ -309,6 +309,10 @@ export function tickSettlement(s: GameState, st: Settlement) {
   for (const r of Object.keys(st.stock) as Res[]) {
     const v = st.stock[r] ?? 0;
     if (v < 0) st.stock[r] = 0;   // storage caps are applied per pool in settlePools
+  }
+  // maintenance: spare parts for everything that stands
+  if (isPlayer) for (const b of active) for (const [r, v] of Object.entries(buildingUpkeep(b.type)) as [Res, number][]) {
+    const pay = Math.min(v, st.stock[r] ?? 0); add(st.stock, r, -pay); add(net, r, -pay);
   }
   stats.net = net;
   st.stats = stats;
@@ -391,6 +395,54 @@ export function foundStation(s: GameState, st: Settlement, name: string): string
 }
 
 export const isExploredHex = isExplored;
+
+// ------------------------------------------------------------ upkeep
+/** Per-turn maintenance of a finished building (scrap for spare parts unless the building says otherwise). */
+export function buildingUpkeep(type: string): Stock {
+  const d = BUILDING_MAP[type];
+  if (d.upkeep) return d.upkeep;
+  if (d.buildable === false) return {};
+  if (type === 'road') return { scrap: 0.02 };
+  if (d.wonder) return { scrap: 0.5 };
+  if (d.facility && ['barracks', 'vehiclebay', 'naval', 'launch', 'orbitalyard', 'foldyard'].includes(d.facility)) return { scrap: 0.3 };
+  if (d.defense) return { scrap: 0.25 };
+  return { scrap: 0.1 };
+}
+
+/**
+ * Army upkeep, paid from the capital's network every turn: soldiers eat, vehicles need parts, aircraft and ships
+ * burn fuel, robots draw power from the capital's grid. Shortfalls wear units down.
+ */
+export function unitUpkeep(s: GameState) {
+  const hq = s.settlements.find(x => x.id === s.hq && x.owner === 'player') ?? s.settlements.find(x => x.owner === 'player');
+  if (!hq) return;
+  const units = s.units.filter(u => u.owner === 'player' && u.route == null);
+  const need: Stock = {};
+  let power = 0;
+  for (const u of units) {
+    const d = UNIT_MAP[u.type];
+    for (const [r, v] of Object.entries(d.upkeep ?? {}) as [Res, number][]) add(need, r, v * u.count * getMods(s).upkeepMult);
+    power += (d.power ?? 0) * u.count;
+  }
+  hq.unitPower = power;
+  const ratio: Partial<Record<Res, number>> = {};
+  for (const [r, v] of Object.entries(need) as [Res, number][]) {
+    const have = hq.stock[r] ?? 0;
+    ratio[r] = v > 0 ? Math.min(1, have / v) : 1;
+    hq.stock[r] = Math.max(0, have - v);
+  }
+  const grid = hq.stats.energyRatio ?? 1;
+  let hurt = 0; const short = new Set<string>();
+  for (const u of units) {
+    const d = UNIT_MAP[u.type];
+    let worst = 1;
+    for (const r of Object.keys(d.upkeep ?? {}) as Res[]) if ((ratio[r] ?? 1) < worst) { worst = ratio[r]!; if (worst < 1) short.add(RES_LABEL[r] ?? r); }
+    if (d.power && grid < 1) { worst = Math.min(worst, grid); short.add('power'); }
+    if (worst < 1 && rand(s) < 1 - worst) { u.hp -= 1; hurt++; if (u.hp <= 0) killUnit(s, u); }
+  }
+  if (hurt) log(s, `Supply shortage (${[...short].join(', ')}): ${hurt} unit${hurt > 1 ? 's are' : ' is'} worn down. Produce more or disband some units.`, 'bad');
+}
+const RES_LABEL: Partial<Record<Res, string>> = { food: 'food', water: 'water', scrap: 'spare parts', fuel: 'fuel', components: 'components' };
 
 // ------------------------------------------------------------ pooled supply networks
 /** Player settlements that share this settlement's stockpile. */

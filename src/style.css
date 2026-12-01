@@ -275,3 +275,5 @@ table.tbl tr.click:hover td { background: rgba(95,211,230,.06); cursor: pointer;
 .note:hover { border-color: var(--nc, #5fd3e6); }
 .note.n-good { --nc: #8fd16a; } .note.n-bad { --nc: #ff6b5e; } .note.n-combat { --nc: #ffb070; } .note.n-story { --nc: #d9b46a; } .note.n-info { --nc: #5fd3e6; }
 @keyframes notein { from { opacity: 0; transform: translateX(40px); } to { opacity: 1; transform: none; } }
+
+.lbl.radmark { color: #d8f060; filter: drop-shadow(0 0 4px rgba(200,240,60,.8)) drop-shadow(0 0 1px #000); opacity: .9; pointer-events: none; }

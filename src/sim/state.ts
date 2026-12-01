@@ -60,6 +60,8 @@ export interface Settlement {
   poolId?: number;
   /** Energy ratio of the whole pooled network last turn (power is shared too). */
   poolEnergy?: number;
+  /** Power drawn by robotic units homed here (the capital), per turn. */
+  unitPower?: number;
 }
 
 export interface SettlementStats {
@@ -118,6 +120,7 @@ export interface GameState {
   knownSystems: string[];
   exploredSystems: string[];
   cleared: string[];                // "body:c:r" camps/nests destroyed
+  fallout?: { id: number; body: string; c: number; r: number; rad: number; dc: number; dr: number; life: number }[];
   log: LogEntry[];
   objective: number;
   victory: string | null;

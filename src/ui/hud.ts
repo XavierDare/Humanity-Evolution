@@ -7,7 +7,7 @@ import { FACTIONS, FACTION_MAP } from '../data/factions';
 import { BODY_KIND_INFO, bodyDistance, getSurface, lanePath, tileAt } from '../world/gen';
 import { TERRAIN, FEATURE_INFO } from '../world/terrain';
 import { canAfford, getMods, hasTech, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
-import { canFoundStation, canImprove, canPlace, canTrain, cityCap, cityUsed, engineerBusy, footprint, improvementOwner, improvementSpots, maxModules, STATION_COST } from '../sim/economy';
+import { buildingUpkeep, canFoundStation, canImprove, canPlace, canTrain, cityCap, cityUsed, engineerBusy, footprint, improvementOwner, improvementSpots, maxModules, STATION_COST } from '../sim/economy';
 import { canFoundAt, colonyTechFor, ftlLegTurns, unitLabel } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
 import { envoyCost } from '../sim/diplomacy';
@@ -16,6 +16,7 @@ import { docksUsed } from '../sim/logistics';
 import { OWNER_COLOR } from '../render/engine';
 import { emblem, icon, RES_ICON } from './icons';
 import { audio } from '../audio/audio';
+import { falloutAt, radProtection } from '../sim/fallout';
 import { buildingPortrait, unitPortrait } from './portraits';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
@@ -164,6 +165,8 @@ function unitPanel(s: GameState, u: Unit) {
     stat('move', own ? `${fmt(u.mp, 1)}/${d.mp}` : `${d.mp}`, '<h4>Movement</h4>', '#8fd16a'),
     stat('sight', `${d.sight}`, '<h4>Sight</h4>', '#c8d4e0'),
     d.cargo ? stat('cargo', `${d.cargo * u.count}`, '<h4>Cargo capacity</h4>', '#f4d995') : '',
+    own && upkeepText(d) ? stat('workers', upkeepText(d).replace(/ (food|water|scrap|fuel|power|components)/g, (_, w) => ' ' + w.slice(0, 4)), `<h4>Upkeep per turn</h4>${esc(upkeepText(d))}, paid by the capital's network. Shortages wear the unit down.`, '#f4d995') : '',
+    d.radProof ? stat('warning', 'rad-proof', '<h4>Radiation proof</h4>Takes no damage in fallout.', '#c6e85a') : '',
   ].join('');
   const cargo = Object.entries(u.cargo).filter(([, v]) => v).map(([k, v]) => `<span class="stat">${resIco(k as Res, 13)}${fmt(v as number)}</span>`).join('');
   let actions = '', hint = '';
@@ -171,10 +174,11 @@ function unitPanel(s: GameState, u: Unit) {
     if (u.route != null) hint = `Supply convoy run by its settlement: ${esc(s.routes.find(r => r.id === u.route)?.name ?? '')}. Manage it from the Logistics screen.`;
     else if (l.k === 'surf') {
       const orders = (u.dest ? 1 : 0) + (u.waypoints?.length ?? 0);
-      hint = u.auto === 'explore' ? 'Exploring automatically. Give any order to take back control.'
+      const rad = falloutAt(s, l.body, l.c, l.r) && radProtection(s, u) < 1 ? '<span class="bad">In radioactive fallout: taking damage each turn. Move out or shelter in a settlement.</span> ' : '';
+      hint = rad + (u.auto === 'explore' ? 'Exploring automatically. Give any order to take back control.'
         : engineerBusy(s, u) ? 'Building an improvement here. Moving away pauses construction.'
         : orders ? `Following orders: ${orders} waypoint${orders > 1 ? 's' : ''} queued. Shift+click to add more.`
-        : u.mp > 0 ? 'Click a hex to move, a red hex to attack. Shift+click queues waypoints.' : 'No movement left this turn. Orders given now start next turn.';
+        : u.mp > 0 ? 'Click a hex to move, a red hex to attack. Shift+click queues waypoints.' : 'No movement left this turn. Orders given now start next turn.');
       if (d.role === 'colony') actions += act('found', 'found', 'Found outpost here', 'F', { id: u.id, cls: 'gold', dis: canFoundAt(s, l.body, l.c, l.r) });
       if (d.role !== 'worker') actions += act('explore', 'explore', u.auto === 'explore' ? 'Auto-exploring (click to stop)' : 'Auto-explore', 'E', { id: u.id, cls: u.auto === 'explore' ? 'on' : '' });
       actions += act('fortify', 'fortify', u.fortified ? 'Fortified (click to wake)' : 'Fortify / sentry: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
@@ -244,7 +248,7 @@ function hexPanel(s: GameState, body: string, c: number, r: number) {
   const feat = t.f && !s.cleared.includes(`${body}:${c}:${r}`) ? FEATURE_INFO[t.f] : null;
   return `<div class="head">${icon('surface', '', 14)} ${esc(T.name)}<span class="sp"></span><span class="dim">${c}, ${r}</span></div><div class="body">
     <div>${esc(T.desc)} ${tileVisible(s, body, c, r) ? '' : '<span class="dim">(not in sight)</span>'}</div>
-    <div class="stats">${stat('move', isFinite(T.cost) ? String(T.cost) : '—', '<h4>Movement cost</h4>')}</div>
+    <div class="stats">${stat('move', isFinite(T.cost) ? String(T.cost) : '—', '<h4>Movement cost</h4>')}${falloutAt(s, body, c, r) ? stat('warning', falloutAt(s, body, c, r) >= 1 ? 'heavy fallout' : 'fallout', '<h4>Radioactive fallout</h4>Units without protection take radiation damage every turn here. Settlements shelter their garrison.', '#c6e85a') : ''}</div>
     ${feat ? `<div style="margin-top:4px"><b style="color:${feat.color}">${feat.name}</b> <span class="dim">${feat.desc}</span></div>` : ''}
     ${units.map(u => `<div class="oi" data-act="selunit" data-id="${u.id}">${icon(catIcon(u), '', 14)}${esc(unitLabel(s, u))}<span class="r">${esc(OWNER_NAME(s, u.owner))}</span></div>`).join('')}</div>`;
 }
@@ -296,6 +300,7 @@ const CATS: [string, string[]][] = [
   ['Defenses (placed on a hex)', ['turret', 'missile', 'fence', 'sensor']],
   ['Wonders (placed on a hex)', ['archive', 'monument', 'terraformer']],
 ];
+export const upkeepText = (d: { upkeep?: Stock; power?: number }) => [...Object.entries(d.upkeep ?? {}).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`), d.power ? `${d.power} power` : ''].filter(Boolean).join(', ');
 const costText = (c: Stock) => Object.entries(c).map(([r, v]) => `${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', ') || 'free';
 function bLine(b: BuildingDef) {
   const p: string[] = [];
@@ -303,6 +308,7 @@ function bLine(b: BuildingDef) {
   if (b.outputs) p.push(Object.entries(b.outputs).map(([r, v]) => `+${v} ${RES_INFO[r as Res].name.toLowerCase()}`).join(', '));
   if (b.research) p.push(`+${b.research} research`);
   if (b.energy > 0) p.push(`+${b.energy} energy${b.solar ? ' (solar)' : ''}`);
+  { const u = buildingUpkeep(b.id); const t = Object.entries(u).map(([r, v]) => `${v} ${r === 'scrap' ? 'parts' : r}`).join(', '); if (t) p.push(`upkeep ${t}`); }
   if (b.housing) p.push(`+${b.housing} housing`);
   if (b.storage) p.push(`+${b.storage} storage`);
   if (b.docks) p.push(`+${b.docks} docks`);
@@ -357,7 +363,7 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
       body += `<div class="cat">${title}</div>`;
       for (const x of us) {
         const img = unitPortrait(x.model, '#4fe3ff');
-        const line = x.role === 'combat' ? `attack ${x.atk}/${x.nrg} · defense ${x.def}` : x.role === 'worker' ? 'builds improvements' : x.role;
+        const line = (x.role === 'combat' ? `attack ${x.atk}/${x.nrg} · defense ${x.def}` : x.role === 'worker' ? 'builds improvements' : x.role) + (upkeepText(x) ? ` · upkeep ${upkeepText(x)}` : '') + (x.radProof ? ' · rad-proof' : '');
         body += `<div class="opt" data-act="train" data-id="${st.id}" data-arg="${x.id}"${tip(`<h4>${x.name}</h4>${esc(x.desc)}`)}>${img ? `<img src="${img}" alt="">` : ''}<div class="t"><b>${esc(x.name)}</b><span>${line} · move ${x.mp} · sight ${x.sight}</span></div><div class="c">${costHtml(x.cost, st.stock)}<div class="dim">${x.turns} turns</div></div></div>`;
       }
     }
@@ -484,7 +490,9 @@ const HELP = `<p>The Vharr burned Terra. From Cheyenne Deep, scout the wasteland
 <h3 class="gold">Orders</h3><p>Select a unit and click (or right-click) a hex to move. Far targets become standing orders carried out over several turns; the gold path shows the route and a number marks where each turn ends. <b>Shift+click</b> adds a waypoint to the unit's queue so it walks a whole patrol or journey on its own. Scouts can <b>Auto-explore</b> (E): they pick their own way into unexplored ground and avoid known hostiles.</p>
 <h3 class="gold">Settlements</h3><p>Click a city banner to open its management screen. Most buildings are part of the city itself: no hex to pick, they share the settlement tile, and how many fit grows with population. Only <b>defenses</b> (gun and missile batteries, perimeters, sensor towers) and <b>wonders</b> are placed on a hex of their own inside the footprint. Each settlement has its own stockpile, power and workforce.</p>
 <h3 class="gold">Engineers and improvements</h3><p>Mines, salvage yards, derricks, wells, orchards, solar fields and roads are <b>tile improvements</b>. Train an Engineer Crew in any settlement, move it onto a deposit inside a footprint and choose what to build. The crew must stay on site until it is finished. New improvements are unlocked by research.</p>
-<h3 class="gold">Logistics</h3><p>Supply routes are run by your settlements: the origin pays for the trucks, barges or ships, and they drive the route by themselves. You can see them on the map but not command them. Raiders and beasts can still ambush them, so clear camps, guard roads with troops, build roads and research convoy armor. Lost convoys are rebuilt automatically when the origin can afford it.</p>
+<h3 class="gold">Logistics</h3><p>Link settlements with a supply route and, while its convoy is on the road, they share <b>one stockpile and one power grid</b>: no cargo lists to manage. The origin pays for the trucks, barges or ships, which drive the route on their own; you can see but not command them. Raiders and beasts ambush convoys and steal what they carry. If a convoy is destroyed the link is cut and the network splits until the origin rebuilds it, so clear camps, guard roads and research convoy armor. Trade routes to alien factions keep buy and sell lists.</p>
+<h3 class="gold">Upkeep</h3><p>Everything costs something to keep: soldiers eat food and drink water, vehicles and military buildings need spare parts (scrap), aircraft and ships burn fuel, and robots draw power from the capital's grid. Army upkeep is paid by the capital's network; shortages wear units down.</p>
+<h3 class="gold">Fallout</h3><p>Green clouds of radioactive fallout drift across the wasteland. Units without protection take damage each turn inside them; settlements shelter their garrison. Hazmat Squads, APCs, helicopters and robots are immune; research NBC Protective Suits and Sealed Crew Cabins to protect the rest.</p>
 <h3 class="gold">Sound</h3><p>Each map and world type has its own soundscape and music. The score switches to a combat arrangement when our forces are fighting, armed hostiles reach our troops or settlements, or a faction we are at war with has forces nearby. Volume sliders are on the Sound button in the left bar; M mutes.</p>
 <h3 class="gold">Victory</h3><p>Capture the Vharr Throne, sign Accords with five star-faring powers, or build five Atmospheric Terraformers on Terra.</p>`;
 

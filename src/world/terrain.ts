@@ -8,11 +8,11 @@ export interface TerrainInfo { name: string; color: string; h: number; water: bo
 export const TERRAIN: Record<Terrain, TerrainInfo> = {
   deep:      { name: 'Deep Ocean', color: '#123a5c', h: 0.0, water: true, cost: Infinity, desc: 'Open ocean.' },
   shallow:   { name: 'Shallows', color: '#2a6f8f', h: 0.05, water: true, cost: Infinity, desc: 'Coastal waters.' },
-  plains:    { name: 'Plains', color: '#9a8a5a', h: 0.3, water: false, cost: 1, desc: 'Open ground.' },
+  plains:    { name: 'Cracked Flats', color: '#9a8662', h: 0.3, water: false, cost: 1, desc: 'Sun-baked, cracked open ground.' },
   grass:     { name: 'Grassland', color: '#5f9a48', h: 0.3, water: false, cost: 1, desc: 'Fertile land.' },
   forest:    { name: 'Forest', color: '#2f6b35', h: 0.38, water: false, cost: 2, desc: 'Dense woods.' },
   jungle:    { name: 'Xeno Jungle', color: '#2f8a6a', h: 0.4, water: false, cost: 2, desc: 'Alien growth, teeming with life.' },
-  desert:    { name: 'Desert', color: '#c9a46a', h: 0.3, water: false, cost: 1, desc: 'Dry sand and stone.' },
+  desert:    { name: 'Scorched Desert', color: '#c29a62', h: 0.3, water: false, cost: 1, desc: 'Wind-blown sand over dead ground.' },
   ash:       { name: 'Ash Waste', color: '#6e5d52', h: 0.3, water: false, cost: 1, desc: 'Fallout-choked wasteland.' },
   glass:     { name: 'Glassed Crater', color: '#4d6b66', h: 0.22, water: false, cost: 1, desc: 'Ground fused to glass by orbital fire.' },
   ruins:     { name: 'City Ruins', color: '#7a7470', h: 0.34, water: false, cost: 2, desc: 'Remains of a pre-war city. Full of scrap.' },

@@ -160,13 +160,16 @@ function classify(kind: BodyKind, e: number, m: number, lat: number, rr: Rng): T
   const polar = lat > (kind === 'ruined' || kind === 'terran' ? 0.92 : 0.82);
   switch (kind) {
     case 'ruined':
-      if (e < -0.08) return e < -0.22 ? 'deep' : 'shallow';
-      if (polar) return 'ice';
-      if (e > 0.42) return 'mountains';
-      if (e > 0.26) return 'hills';
-      if (m > 0.3) return 'ruins';
-      if (m < -0.3) return 'glass';
-      return lat > 0.65 ? 'tundra' : m > 0.05 ? 'plains' : 'ash';
+      // a scorched desert world: the seas shrank, most of the land is sand, ash and glass around the dead cities
+      if (e < -0.2) return e < -0.32 ? 'deep' : 'shallow';
+      if (lat > 0.97) return 'ice';
+      if (e > 0.56) return 'mountains';
+      if (e > 0.4) return 'hills';
+      if (m > 0.42) return 'ruins';
+      if (m < -0.52) return 'glass';
+      if (m > 0.24) return 'ash';
+      if (lat > 0.9) return 'tundra';
+      return m > 0.02 && rr() < 0.25 ? 'plains' : 'desert';
     case 'terran':
       if (e < -0.05) return e < -0.2 ? 'deep' : 'shallow';
       if (polar) return 'ice';

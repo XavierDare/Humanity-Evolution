@@ -1,9 +1,11 @@
 import type { Mods, Stock } from './types';
+import { RESEARCH_PACE } from './balance';
 
-export type Branch = 'survival' | 'xenotech' | 'propulsion' | 'weapons' | 'energy' | 'logistics' | 'colonization' | 'xeno';
+export type Branch = 'survival' | 'military' | 'xenotech' | 'propulsion' | 'weapons' | 'energy' | 'logistics' | 'colonization' | 'xeno';
 
 export const BRANCH_INFO: Record<Branch, { name: string; color: string }> = {
   survival:     { name: 'Survival & Industry', color: '#8fd16a' },
+  military:     { name: 'Armor & Robotics', color: '#c9a46a' },
   xenotech:     { name: 'Alien Reverse-Engineering', color: '#3ef0c0' },
   propulsion:   { name: 'Propulsion', color: '#ff8a4c' },
   weapons:      { name: 'Weapons', color: '#ff5f5f' },
@@ -82,6 +84,22 @@ export const TECHS: TechDef[] = [
   { id: 'w_pd', name: 'Point Defense Grid', branch: 'weapons', cost: 165, prereqs: ['w_md1', 's_fab'],
     desc: 'Convoy vehicles take 40% less damage.', mods: { escortLossMult: -0.4 } },
 
+  // ---- Armor & Robotics (modern-era start: the army that survived still has its doctrine) ----
+  { id: 'm_armor1', name: 'Ceramic Body Armor', branch: 'military', cost: 30, prereqs: [], desc: 'Trauma plates for every soldier: +25% infantry defense.', mods: { infantryArmor: 0.25 } },
+  { id: 'm_veh1', name: 'Composite Vehicle Armor', branch: 'military', cost: 40, prereqs: [], desc: 'Bolt-on composite panels: +25% vehicle defense.', mods: { vehicleArmor: 0.25 } },
+  { id: 'm_nbc', name: 'NBC Protective Suits', branch: 'military', cost: 35, prereqs: [], desc: 'Sealed suits and filters: infantry take 70% less fallout damage.', mods: { radProtectInf: 0.7 } },
+  { id: 'm_sealed', name: 'Sealed Crew Cabins', branch: 'military', cost: 50, prereqs: ['m_veh1'], desc: 'Overpressure cabins and scrubbers: vehicles are immune to fallout.', mods: { radProtectVeh: 1 } },
+  { id: 'm_artillery', name: 'Field Artillery', branch: 'military', cost: 35, prereqs: [], desc: 'Unlocks the Self-Propelled Howitzer.' },
+  { id: 'm_aviation', name: 'Rotorcraft Restoration', branch: 'military', cost: 45, prereqs: ['m_veh1'], desc: 'Unlocks the Attack Helicopter: fast, crosses water, above the fallout.' },
+  { id: 'm_armor2', name: 'Liquid Armor Weave', branch: 'military', cost: 110, resCost: { components: 15 }, prereqs: ['m_armor1', 's_fab'], desc: '+30% infantry defense.', mods: { infantryArmor: 0.3 } },
+  { id: 'm_veh2', name: 'Reactive Armor', branch: 'military', cost: 120, resCost: { components: 20 }, prereqs: ['m_veh1', 's_fab'], desc: 'Explosive reactive tiles: +30% vehicle defense.', mods: { vehicleArmor: 0.3 } },
+  { id: 'm_nbc2', name: 'Rad-Purge Medicine', branch: 'military', cost: 90, prereqs: ['m_nbc', 's_medical'], desc: 'Field chelation and stem-cell kits: infantry are fully protected from fallout.', mods: { radProtectInf: 0.3 } },
+  { id: 'm_armor3', name: 'Alien-Alloy Plating', branch: 'military', cost: 220, resCost: { salvage: 40 }, prereqs: ['m_armor2', 'm_veh2', 'x_alloys'], desc: 'Vharr alloys in every plate: +30% infantry and vehicle defense.', mods: { infantryArmor: 0.3, vehicleArmor: 0.3 } },
+  { id: 'r_drones', name: 'Combat Drones', branch: 'military', cost: 70, resCost: { components: 10 }, prereqs: ['s_fab'], desc: 'Unlocks Combat Drone Swarms: cheap, fast, powered robots.' },
+  { id: 'r_robots', name: 'Robotic Infantry', branch: 'military', cost: 180, resCost: { components: 30 }, prereqs: ['r_drones', 's_automation'], desc: 'Unlocks Robot Infantry: tough, radiation-proof, run on power instead of food.' },
+  { id: 'r_ai', name: 'Autonomous Combat AI', branch: 'military', cost: 260, resCost: { components: 40 }, prereqs: ['r_robots'], desc: '+40% attack for all robotic units.', mods: { robotMult: 0.4 } },
+  { id: 'r_mech', name: 'Battle Mechs', branch: 'military', cost: 400, resCost: { components: 80, rare: 30 }, prereqs: ['r_ai', 'x_alloys'], desc: 'Unlocks the Battle Mech: a walking fortress.' },
+
   // ---- Power ----
   { id: 'e_solar', name: 'Photovoltaic Restoration', branch: 'energy', cost: 15, prereqs: [], desc: '+50% solar output. Engineers can lay Solar Fields on open ground.', mods: { solarMult: 0.5 } },
   { id: 'e_fission', name: 'Fission Recommissioning', branch: 'energy', cost: 45, prereqs: ['e_solar'], desc: 'Unlocks Fission Plants.' },
@@ -118,4 +136,5 @@ export const TECHS: TechDef[] = [
   { id: 'c_exo', name: 'Exo-Colony Protocols', branch: 'colonization', cost: 500, prereqs: ['p_ftl'], desc: 'Unlocks Fold Colony Ships to settle other star systems.' },
 ];
 
+for (const t of TECHS) t.cost = Math.round(t.cost * RESEARCH_PACE);   // slower research (data/balance.ts)
 export const TECH_MAP: Record<string, TechDef> = Object.fromEntries(TECHS.map(t => [t.id, t]));

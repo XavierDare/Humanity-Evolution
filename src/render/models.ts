@@ -218,14 +218,15 @@ function soldierGeometries() {
   return soldierGeo;
 }
 /** One soldier: skinned meshes on his own 15-bone skeleton, so the engine can swing his legs and arms. */
-function trooper(team: string, x: number, z: number, yaw: number, phase: number) {
-  let mats = soldierMats.get(team);
+function trooper(team: string, x: number, z: number, yaw: number, phase: number, suit?: string) {
+  let mats = soldierMats.get(team + (suit ?? ''));
   if (!mats) {
-    const base = { vertexColors: true, flatShading: true, roughness: 0.8, metalness: 0.05, color: new THREE.Color(1.35, 1.35, 1.35) };
+    const tint = suit ? new THREE.Color(suit).multiplyScalar(1.9) : new THREE.Color(1.35, 1.35, 1.35);
+    const base = { vertexColors: true, flatShading: true, roughness: 0.8, metalness: 0.05, color: tint };
     mats = [new THREE.MeshStandardMaterial(base),
       new THREE.MeshStandardMaterial({ ...base, color: new THREE.Color('#ffffff').lerp(new THREE.Color(team), 0.55).multiplyScalar(1.35) }),   // tops in the owner's colour
       new THREE.MeshStandardMaterial({ ...base, roughness: 0.5, metalness: 0.4 })];
-    soldierMats.set(team, mats);
+    soldierMats.set(team + (suit ?? ''), mats);
   }
   const g = new THREE.Group();
   const bones = SOLDIER.bones.map(b => { const bone = new THREE.Bone(); bone.name = b.name; return bone; });
@@ -248,6 +249,12 @@ function trooper(team: string, x: number, z: number, yaw: number, phase: number)
   g.userData.bones = Object.fromEntries(bones.map(b => [b.name, b]));
   return g;
 }
+/** Smaller teams of the same soldiers. */
+function fireTeam(team: string, slots: [number, number][], suit?: string, extra?: (g: THREE.Group) => void) {
+  const g = G(...slots.map(([x, z], i) => trooper(team, x, z, (i % 2 ? 0.12 : -0.1) * (i ? 1 : 0.3), i * 1.37, suit)));
+  extra?.(g);
+  return g;
+}
 /** A squad of five in a loose wedge, point man ahead. */
 function marineSquad(team: string) {
   const slots: [number, number][] = [[0.2, 0], [0.04, 0.19], [0.04, -0.19], [-0.15, 0.09], [-0.15, -0.11]];
@@ -260,6 +267,28 @@ export function unitModel(key: string, color: string): THREE.Group {
   switch (key) {
     // ---------- infantry
     case 'infantry': return marineSquad(c);
+    case 'sniper': return fireTeam(c, [[0.1, 0.1], [-0.06, -0.12]], undefined, g => g.add(P(rbox(0.3), M.oliveDark(), [0.02, 0.01, 0], [0.22, 0.012, 0.16])));   // ghillie mat
+    case 'heavyteam': return fireTeam(c, [[0.14, 0.12], [0.1, -0.14], [-0.12, 0]], undefined, g => {
+      // tripod machine gun and a launcher crate
+      g.add(at(G(P(cyl(6), M.gun(), [0, 0.06, 0], [0.02, 0.12, 0.02]), ...[0, 1, 2].map(i => P(cyl(4), M.gun(), [Math.cos(i * 2.1) * 0.04, 0.03, Math.sin(i * 2.1) * 0.04], [0.012, 0.08, 0.012], { r: [Math.sin(i * 2.1) * 0.5, 0, -Math.cos(i * 2.1) * 0.5] })),
+        P(rbox(0.2), M.gun(), [0.05, 0.13, 0], [0.16, 0.03, 0.03]), P(rbox(0.2), M.olive(), [-0.01, 0.13, 0.03], [0.05, 0.04, 0.03])), 0.3, 0, 0));
+      g.add(P(rbox(0.15), M.olive(), [-0.02, 0.03, 0.2], [0.12, 0.05, 0.06]));
+    });
+    case 'hazmat': return fireTeam(c, [[0.16, 0], [0.02, 0.17], [0.02, -0.17], [-0.14, 0]], '#e0b830');
+    case 'robots': {
+      const bot = (x: number, z: number, ph: number) => {
+        const metal = mat('#8a9098', { metal: 0.7, rough: 0.35 }), joint = M.gun();
+        const g = G(P(taper(0.75, 1), metal, [0, 0.27, 0], [0.11, 0.13, 0.13]), P(rbox(0.2), M.team(c), [0.056, 0.28, 0], [0.01, 0.06, 0.09]),
+          P(rbox(0.3), metal, [0.01, 0.38, 0], [0.07, 0.06, 0.07]), pulse(P(rbox(0.2), mat('#ff4a3a', { emissive: '#ff4a3a', glow: 3 }), [0.047, 0.385, 0], [0.008, 0.015, 0.05]), 2),
+          P(rbox(0.2), joint, [0, 0.19, 0], [0.08, 0.04, 0.1]),
+          ...[-1, 1].map(sd => P(capsule(), joint, [0, 0.1, sd * 0.035], [0.05, 0.19, 0.05])),
+          ...[-1, 1].map(sd => P(capsule(), metal, [0.03, 0.25, sd * 0.085], [0.04, 0.14, 0.04], { r: [0, 0, -0.9] })),
+          P(rbox(0.2), M.gun(), [0.11, 0.24, 0.07], [0.14, 0.025, 0.025]), at(antenna(0.08, true), -0.02, 0.4, 0));
+        g.position.set(x, 0, z); g.userData.trooper = { phase: ph };
+        return g;
+      };
+      return G(bot(0.14, 0.06, 0), bot(-0.08, 0.15, 1.3), bot(-0.06, -0.14, 2.6));
+    }
     case 'recon': { const g = G(soldier(c, 0.08, 0.06, { pack: true }), soldier(c, -0.09, -0.07, { rifle: false })); g.add(at(antenna(0.22, true), -0.13, 0.25, -0.07)); return g; }
     case 'exo': {
       const trooper = (x: number, z: number) => {
@@ -339,6 +368,61 @@ export function unitModel(key: string, color: string): THREE.Group {
         P(cyl(6), M.gun(), [-0.06, 0.06, 0.05], [0.05, 0.04, 0.05]));
       g.add(at(tur, -0.03, 0.23, 0));
       g.add(at(antenna(0.18, false), -0.12, 0.27, -0.07));
+      return g;
+    }
+    case 'apc': {
+      const g = G(P(taper(0.8, 0.7), M.olive(), [0, 0.15, 0], [0.5, 0.13, 0.25]), P(rbox(0.2), M.team(c), [-0.02, 0.22, 0], [0.32, 0.012, 0.2]),
+        P(taper(0.5, 0.6), M.oliveLight(), [-0.05, 0.25, 0], [0.12, 0.06, 0.12]), P(cyl(8), M.gun(), [0.06, 0.26, 0], [0.025, 0.2, 0.025], { r: [0, 0, H] }),
+        P(rbox(0.3), M.glassLit(), [0.25, 0.19, 0.06], [0.01, 0.025, 0.05]), P(rbox(0.3), M.glassLit(), [0.25, 0.19, -0.06], [0.01, 0.025, 0.05]),
+        P(rbox(0.2), M.dark(), [-0.25, 0.15, 0], [0.01, 0.09, 0.12]), at(antenna(0.16, true), -0.18, 0.22, 0.09));
+      wheels(g, 0.42, 0.27, 4, 0.05, 0.05);
+      return g;
+    }
+    case 'howitzer': {
+      const g = G(P(taper(0.75, 0.8), M.olive(), [0, 0.12, 0], [0.48, 0.09, 0.27]), P(rbox(0.2), M.team(c), [0.08, 0.17, 0], [0.2, 0.01, 0.2]));
+      treads(g, 0.48, 0.3, 0.08);
+      const barrel = G(P(cyl(10), M.gun(), [0.21, 0, 0], [0.045, 0.42, 0.045], { r: [0, 0, H] }), P(cyl(10), M.steel(), [0.43, 0, 0], [0.065, 0.05, 0.065], { r: [0, 0, H] }),
+        P(cyl(10), M.steel(), [0.06, 0, 0], [0.07, 0.06, 0.07], { r: [0, 0, H] }));
+      barrel.position.set(0.1, 0.03, 0); barrel.rotation.z = 0.35;   // elevated gun
+      g.add(at(G(P(rbox(0.25), M.oliveLight(), [0, 0, 0], [0.24, 0.12, 0.2]), barrel, P(rbox(0.2), M.gun(), [-0.1, 0.07, 0.07], [0.05, 0.04, 0.05])), -0.04, 0.22, 0));
+      return g;
+    }
+    case 'heli': {
+      const body = mat('#4b5446', { metal: 0.3, rough: 0.6 });
+      const g = G(P(capsule(), body, [0, 0.3, 0], [0.12, 0.38, 0.12], { r: [0, 0, H] }), P(taper(0.6, 0.5), body, [0.13, 0.3, 0], [0.1, 0.08, 0.09]),
+        P(rbox(0.3), mat('#1c2a33', { metal: 0.7, rough: 0.12, emissive: '#2a4a5a', glow: 0.4 }), [0.15, 0.34, 0], [0.07, 0.04, 0.07]),
+        P(cyl(6, 0.5), body, [-0.27, 0.32, 0], [0.04, 0.26, 0.04], { r: [0, 0, H] }), P(taper(0.3, 1), body, [-0.39, 0.36, 0], [0.06, 0.08, 0.012]),
+        P(rbox(0.2), M.team(c), [0, 0.37, 0], [0.12, 0.01, 0.06]),
+        ...[-1, 1].map(sd => G(P(rbox(0.2), M.gun(), [0, 0.27, sd * 0.1], [0.12, 0.01, 0.06]), P(cyl(8), M.gun(), [0.02, 0.25, sd * 0.14], [0.03, 0.12, 0.03], { r: [0, 0, H] }))),
+        ...[-1, 1].map(sd => P(rbox(0.2), M.steel(), [0, 0.16, sd * 0.06], [0.24, 0.012, 0.012])),
+        P(cyl(8), M.gun(), [0, 0.41, 0], [0.03, 0.05, 0.03]),
+        spin(at(G(...[0, 1, 2, 3].map(i => P(rbox(0.1), M.dark(), [0, 0, 0], [0.62, 0.008, 0.035], { r: [0, i * H / 2 * 2 / 2 + i * 0.785, 0] }))), 0, 0.44, 0), 22),
+        spin(at(G(P(rbox(0.1), M.dark(), [0, 0, 0], [0.012, 0.14, 0.02]), P(rbox(0.1), M.dark(), [0, 0, 0], [0.012, 0.02, 0.14])), -0.4, 0.37, 0.02), 30, 'z'),
+        at(beacon(PAL.red, 0.015, 1.2), -0.4, 0.41, 0));
+      return bob(G(g), 0.02, 1.2);
+    }
+    case 'quadbots': {
+      const bot = (x: number, z: number) => {
+        const shell = mat('#6b737d', { metal: 0.6, rough: 0.4 });
+        const g = G(P(taper(0.8, 0.8), shell, [0, 0.11, 0], [0.14, 0.05, 0.08]), P(rbox(0.2), M.team(c), [0, 0.14, 0], [0.08, 0.008, 0.05]),
+          pulse(P(sph(6, 4), mat('#3ef0c0', { emissive: '#3ef0c0', glow: 3 }), [0.075, 0.12, 0], 0.014), 2.5),
+          P(rbox(0.2), M.gun(), [0.04, 0.15, 0], [0.09, 0.015, 0.015]),
+          ...[[0.05, 0.04], [0.05, -0.04], [-0.05, 0.04], [-0.05, -0.04]].map(([lx, lz]) => P(capsule(), M.gun(), [lx * 1.2, 0.05, lz * 1.4], [0.02, 0.1, 0.02], { r: [lz * 4, 0, -lx * 4] })));
+        g.position.set(x, 0, z); g.userData.trooper = { phase: x * 7 + z * 3 };
+        return g;
+      };
+      return G(bot(0.15, 0), bot(0, 0.15), bot(0, -0.15), bot(-0.15, 0.05));
+    }
+    case 'mech': {
+      const armor = mat('#5d6650', { metal: 0.5, rough: 0.5 });
+      const leg = (sd: number) => G(P(capsule(), M.gun(), [0, 0.3, sd * 0.09], [0.07, 0.2, 0.07], { r: [0, 0, 0.3] }), P(sph(8, 6), M.dark(), [0.03, 0.2, sd * 0.09], 0.06),
+        P(capsule(), armor, [-0.01, 0.1, sd * 0.09], [0.07, 0.2, 0.07], { r: [0, 0, -0.25] }), P(taper(0.6, 1), M.gun(), [0.03, 0.015, sd * 0.09], [0.14, 0.03, 0.08]));
+      const g = G(leg(-1), leg(1), P(taper(0.7, 0.75), armor, [0, 0.47, 0], [0.24, 0.16, 0.24]), P(rbox(0.2), M.team(c), [0, 0.56, 0], [0.18, 0.012, 0.18]),
+        P(rbox(0.3), M.glassLit(), [0.12, 0.49, 0], [0.012, 0.03, 0.12]),
+        at(G(P(cyl(8), M.gun(), [0.12, 0, 0], [0.05, 0.26, 0.05], { r: [0, 0, H] }), ...[0, 1, 2, 3, 4, 5].map(i => P(cyl(4), M.steel(), [0.26, Math.cos(i) * 0.015, Math.sin(i) * 0.015], [0.008, 0.08, 0.008], { r: [0, 0, H] }))), 0, 0.42, 0.16),
+        at(G(P(rbox(0.2), armor, [0, 0, 0], [0.1, 0.1, 0.07]), ...[0, 1, 2, 3].map(i => P(cyl(6), M.red(), [0.051, -0.025 + (i >> 1) * 0.05, -0.017 + (i & 1) * 0.034], [0.012, 0.01, 0.012], { r: [0, 0, H] }))), 0, 0.57, -0.15),
+        at(antenna(0.14), -0.08, 0.55, 0.06));
+      g.userData.trooper = { phase: 0 };
       return g;
     }
     case 'hover': {

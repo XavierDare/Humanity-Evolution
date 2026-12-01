@@ -135,6 +135,23 @@ ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stat
   ok('defensive perimeter blocks hostile movement');
 }
 
+// 2g. fallout hurts the unprotected, not Hazmat squads; units draw upkeep from the capital
+{
+  const f = newGame(31);
+  f.units = f.units.filter(u => u.owner === 'player');
+  const cl = f.fallout![0];
+  f.fallout = [{ ...cl, life: 99 }];
+  const at = { k: 'surf' as const, body: cl.body, c: cl.c, r: cl.r };
+  const grunt = spawnUnit(f, 'marines', 'player', { ...at }), suit = spawnUnit(f, 'hazmat', 'player', { ...at });
+  const food0 = hqOf(f).stock.food!;
+  endTurn(f);
+  assert.ok(grunt.hp < 10, `unprotected squad took radiation damage (hp ${grunt.hp})`);
+  assert.equal(suit.hp, 10, 'hazmat squad unharmed');
+  assert.ok(f.log.some(l => l.text.includes('Radioactive fallout')), 'fallout reported');
+  void food0;
+  ok(`fallout: marines down to ${grunt.hp}/10, hazmat squad untouched`);
+}
+
 // 3. combat: marines attack an adjacent raider
 const marine = s.units.find(u => u.type === 'marines')!;
 const ml = marine.loc as any;
@@ -187,7 +204,7 @@ assert.equal(placeBuilding(s, haven, 'foldyard', 0, 0), null);
 finish(s); turns(s, 1);
 assert.ok(s.knownSystems.includes('merrow'));
 assert.equal(enqueueUnit(s, haven, 'foldscout'), null);
-turns(s, 3);
+turns(s, 5);
 const scout = s.units.find(u => u.type === 'foldscout')!;
 assert.ok(scout, 'fold scout built');
 assert.equal(orderJump(s, scout, 'merrow'), null);

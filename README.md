@@ -67,6 +67,13 @@ on the two ends: ground, sea, lift (surface↔station), tether (instant, unraida
 interstellar. Raiders, beasts and hostile fleets attack convoys and steal cargo, so clear the camps, guard
 the roads with troops and research convoy armor. A destroyed convoy is rebuilt when the origin can afford it.
 
+**Supply networks.** Settlements linked by a supply route whose convoy is on the road share one stockpile and
+power grid. Losing the convoy splits the network until it is rebuilt. Units and buildings have upkeep (food and
+water for soldiers, spare parts for vehicles and military buildings, fuel for aircraft and ships, power for robots).
+
+**Wasteland.** Terra is a scorched desert of ash, dead cities and glassed craters, with drifting radioactive
+fallout clouds that damage units lacking NBC protection, sealed cabins or a radiation-proof design.
+
 **Sound.** Everything is synthesized live with the Web Audio API (no audio files): a soundscape and generative
 score per environment (galaxy, system, orbit, and each world type), with calm and combat arrangements that
 crossfade on fighting, nearby threats or war; positional weapon, impact, engine and footstep sounds; and

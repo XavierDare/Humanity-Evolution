@@ -8,13 +8,14 @@ import {
   type GameState, type Settlement,
 } from './state';
 import { getSurface } from '../world/gen';
-import { tickSettlement, newSettlement, footprint, improvementSpots, poolNetworks, settlePools } from './economy';
+import { tickSettlement, newSettlement, footprint, improvementSpots, poolNetworks, settlePools, unitUpkeep } from './economy';
 import { aiTurn, populateWorld, turretFire } from './ai';
 import { tickRoutes, continueFtlConvoys } from './logistics';
 import { advanceSpace, autoExplore, continueOrders, emit, moveCost, spawnUnit } from './units';
 import { hexesInRange } from '../world/hex';
 import { refreshExplored } from './fog';
 import { checkContacts, tickDiplomacy, discoverSystem } from './diplomacy';
+import { initFallout, tickFallout } from './fallout';
 
 // ------------------------------------------------------------ new game
 export function newGame(seed = (Date.now() % 2147483647) || 7): GameState {
@@ -42,6 +43,7 @@ export function newGame(seed = (Date.now() % 2147483647) || 7): GameState {
   };
   for (const t of ['recon', 'rover', 'marines', 'marines', 'guntruck', 'settler', 'engineer']) sp(t);
   populateWorld(s);
+  initFallout(s);
   refreshExplored(s);
   for (const st of s.settlements) tickSettlement(s, st);
   log(s, 'Turn 1. The Vharr fleet is gone, but Terra is a graveyard. 12,000 survivors hold out in Cheyenne Deep. Scout the wasteland, find what you need, and keep them alive.', 'story');
@@ -145,9 +147,11 @@ function upkeep(s: GameState) {
   continueFtlConvoys(s);
   tickRoutes(s);
   poolNetworks(s);
+  unitUpkeep(s);
   for (const st of [...s.settlements]) tickSettlement(s, st);
   settlePools(s);
   turretFire(s);
+  tickFallout(s);
   tickResearch(s);
   // orbital surveys
   for (const u of s.units) {

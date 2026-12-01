@@ -48,6 +48,88 @@ const GradeShader = {
       c.rgb = c.rgb * v + lift; gl_FragColor = c; }`,
 };
 
+/** Terrain texture id per terrain type (see terrainMaterial). */
+const TERRAIN_KIND: Partial<Record<string, number>> = {
+  desert: 1, plains: 2, tundra: 2, ash: 3, ruins: 4, rock: 5, hills: 5, mountains: 5, crater: 5,
+  grass: 6, forest: 6, jungle: 6, glass: 7, ice: 8, toxic: 9, crystal: 10, lava: 11,
+};
+/**
+ * Hex tiles with procedural surface detail computed in world space, so no textures are shipped: wind-rippled dunes,
+ * sun-cracked flats, ash streaks, city-block rubble, rock strata, scrub, glassed craters with glowing veins...
+ */
+function terrainMaterial() {
+  const m = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.92, metalness: 0.04 });
+  m.onBeforeCompile = sh => {
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aKind; varying float vKind; varying vec3 vTW;')
+      .replace('#include <worldpos_vertex>', '#include <worldpos_vertex>\nvKind = aKind; vTW = (modelMatrix * instanceMatrix * vec4(transformed, 1.0)).xyz;');
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
+      varying float vKind; varying vec3 vTW;
+      float tdM = 1.0; float tdR = -1.0; vec3 tdE = vec3(0.0);
+      float h21(vec2 p) { p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+      float vn(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+        return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+      float fbm(vec2 p) { float a = 0.5, s = 0.0; for (int i = 0; i < 4; i++) { s += a * vn(p); p *= 2.03; a *= 0.5; } return s; }
+      vec3 vor(vec2 p) { vec2 i = floor(p), f = fract(p); float d1 = 8.0, d2 = 8.0, id = 0.0;
+        for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 g = vec2(float(x), float(y)); vec2 o = vec2(h21(i + g), h21(i + g + 17.3));
+          float d = length(g + o - f); if (d < d1) { d2 = d1; d1 = d; id = h21(i + g + 3.1); } else if (d < d2) d2 = d; }
+        return vec3(d1, d2, id); }
+      void terrainDetail() {
+        int k = int(vKind + 0.5); vec2 p = vTW.xz;
+        if (k == 1) {            // dunes: long wind ripples over big soft swells, fine grain
+          float rip = sin(dot(p, vec2(0.8, 0.6)) * 13.0 + fbm(p * 1.3) * 7.0);
+          tdM = 0.86 + 0.1 * rip + 0.18 * (fbm(p * 0.45) - 0.5) + (vn(p * 55.0) - 0.5) * 0.08;
+        } else if (k == 2) {     // sun-cracked flats
+          vec3 v = vor(p * 2.6); float edge = smoothstep(0.0, 0.07, v.y - v.x);
+          tdM = mix(0.5, 1.0, edge) * (0.9 + 0.18 * fbm(p * 3.0));
+        } else if (k == 3) {     // ash: streaked, cinder-specked
+          tdM = 0.7 + 0.38 * fbm(vec2(p.x * 2.0, p.y * 0.7)) - step(0.86, vn(p * 34.0)) * 0.28;
+        } else if (k == 4) {     // dead city blocks and rubble
+          vec2 g = fract(p * 1.9); float lines = step(0.88, max(g.x, g.y));
+          tdM = (0.72 + 0.35 * h21(floor(p * 1.9))) * (1.0 - 0.45 * lines) * (0.85 + 0.25 * vn(p * 22.0));
+        } else if (k == 5) {     // rock strata
+          tdM = 0.75 + 0.32 * fbm(vec2(p.x * 0.6, p.y * 3.2 + fbm(p * 0.8) * 2.5));
+        } else if (k == 6) {     // scrub and grass
+          tdM = 0.78 + 0.4 * vn(p * 16.0) * fbm(p * 1.7);
+        } else if (k == 7) {     // glassed crater: smooth fused cells with hot veins
+          vec3 v = vor(p * 2.8); float vein = 1.0 - smoothstep(0.0, 0.035, v.y - v.x);
+          tdM = (0.7 + 0.35 * (1.0 - v.x) + v.z * 0.1) * mix(1.0, 0.55, vein); tdR = 0.16; tdE = vec3(0.03, 0.3, 0.24) * vein * 0.22;
+        } else if (k == 8) {     // ice: smooth with hairline cracks
+          vec3 v = vor(p * 1.2); tdM = (0.94 + 0.08 * fbm(p * 2.0)) * mix(0.82, 1.0, smoothstep(0.0, 0.03, v.y - v.x)); tdR = 0.35;
+        } else if (k == 9) {     // toxic pools
+          float b = smoothstep(0.45, 0.62, fbm(p * 1.6)); tdM = 0.78 + 0.3 * b; tdE = vec3(0.18, 0.22, 0.02) * b;
+        } else if (k == 10) {    // crystal facets
+          vec3 v = vor(p * 2.2); tdM = 0.7 + 0.55 * v.z; tdR = 0.2;
+        } else if (k == 11) {    // lava: crust with glowing seams
+          vec3 v = vor(p * 1.5); float seam = 1.0 - smoothstep(0.0, 0.09, v.y - v.x); tdM = 0.45 + 0.2 * fbm(p * 3.0); tdE = vec3(1.0, 0.35, 0.05) * seam * 1.5;
+        }
+      }`)
+      .replace('#include <color_fragment>', '#include <color_fragment>\nterrainDetail(); diffuseColor.rgb *= tdM;')
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nif (tdR >= 0.0) roughnessFactor = tdR;')
+      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\ntotalEmissiveRadiance += tdE;');
+  };
+  return m;
+}
+
+/** Soft, lumpy puff for fallout clouds (generated once). */
+let puffTex: THREE.Texture | null = null;
+function falloutPuff() {
+  if (puffTex) return puffTex;
+  const N = 128, cv = document.createElement('canvas'); cv.width = cv.height = N;
+  const g = cv.getContext('2d')!, img = g.createImageData(N, N);
+  const h = (x: number, y: number) => { const s = Math.sin(x * 127.1 + y * 311.7) * 43758.5453; return s - Math.floor(s); };
+  const vn = (x: number, y: number) => { const i = Math.floor(x), j = Math.floor(y), fx = x - i, fy = y - j, u = fx * fx * (3 - 2 * fx), v = fy * fy * (3 - 2 * fy);
+    return (h(i, j) * (1 - u) + h(i + 1, j) * u) * (1 - v) + (h(i, j + 1) * (1 - u) + h(i + 1, j + 1) * u) * v; };
+  for (let y = 0; y < N; y++) for (let x = 0; x < N; x++) {
+    const dx = x / N - 0.5, dy = y / N - 0.5, r = Math.sqrt(dx * dx + dy * dy) * 2;
+    const n = vn(x / 14, y / 14) * 0.55 + vn(x / 6, y / 6) * 0.3 + vn(x / 3, y / 3) * 0.15;
+    const a = Math.max(0, 1 - r) ** 1.5 * (0.45 + 0.75 * n);
+    const o = (y * N + x) * 4; img.data[o] = 255; img.data[o + 1] = 255; img.data[o + 2] = 255; img.data[o + 3] = Math.min(255, a * 255);
+  }
+  g.putImageData(img, 0, 0);
+  puffTex = new THREE.CanvasTexture(cv); puffTex.colorSpace = THREE.SRGBColorSpace;
+  return puffTex;
+}
+
 /** Water surface material: standard lighting plus a moving ripple pattern in world space. */
 function waterMaterial() {
   const m = new THREE.MeshStandardMaterial({ color: '#2a7fb0', roughness: 0.18, metalness: 0.2, transparent: true, opacity: 0.78, flatShading: false });
@@ -192,7 +274,7 @@ export class Engine {
     for (const f of this.flags.values()) f.remove();
     this.flags.clear();
     this.clearGroup(this.lensGroup);
-    this.pickables = []; this.tileMesh = null; this.capMesh = null; this.waterMesh = null; this.animScan = 0; this.anims = []; this.clearRoute('path'); this.clearRoute('orders'); this.reachSig = ''; this.pathSig = ''; this.ordersSig = ''; this.fogSig = ''; this.buildSig = '';
+    this.pickables = []; this.tileMesh = null; this.capMesh = null; this.waterMesh = null; this.animScan = 0; this.anims = []; this.clearRoute('path'); this.clearRoute('orders'); for (const l of this.falloutLabels) l.el.remove(); this.falloutLabels = []; this.falloutSig = ''; this.reachSig = ''; this.pathSig = ''; this.ordersSig = ''; this.fogSig = ''; this.buildSig = '';
     this.setLabels([]);
     const c = this.controls;
     c.mouseButtons = { LEFT: THREE.MOUSE.ROTATE, MIDDLE: THREE.MOUSE.DOLLY, RIGHT: THREE.MOUSE.PAN };
@@ -405,9 +487,10 @@ export class Engine {
     sc.left = -50; sc.right = 50; sc.top = 50; sc.bottom = -50; sc.far = 200; sc.updateProjectionMatrix();
     const b = U.bodies[bodyId];
     this.scene.fog = new THREE.Fog(b.kind === 'ruined' ? 0x3a2e26 : b.kind === 'ice' ? 0x1c2836 : 0x141a24, 55, 140);
-    const tileMat = new THREE.MeshStandardMaterial({ flatShading: true, roughness: 0.92, metalness: 0.04 });
+    const tileMat = terrainMaterial();
     const geo = new THREE.CylinderGeometry(HEX_SIZE * 0.985, HEX_SIZE * 0.985, 1, 6);
     geo.translate(0, 0.5, 0);
+    geo.setAttribute('aKind', new THREE.InstancedBufferAttribute(new Float32Array(w * h), 1));
     const im = new THREE.InstancedMesh(geo, tileMat, w * h);
     im.receiveShadow = true;
     im.userData.pickHex = bodyId;
@@ -415,6 +498,7 @@ export class Engine {
     // bevelled cap: a short frustum on top of each prism, unscaled so every tile gets the same chamfer
     const capGeo = new THREE.CylinderGeometry(HEX_SIZE * 0.9, HEX_SIZE * 0.985, BEVEL, 6);
     capGeo.translate(0, BEVEL / 2, 0);
+    capGeo.setAttribute('aKind', geo.getAttribute('aKind'));
     const cap = new THREE.InstancedMesh(capGeo, tileMat, w * h);
     cap.receiveShadow = true; cap.userData.pickHex = bodyId;
     this.capMesh = cap;
@@ -428,6 +512,56 @@ export class Engine {
   }
 
   private decorations = new THREE.Group();
+  // ------------------------------------------------------------ radioactive fallout clouds
+  private falloutGroup = new THREE.Group();
+  private falloutSig = '';
+  private refreshFallout() {
+    const s = this.s, body = this.view.id;
+    const clouds = (s.fallout ?? []).filter(c => c.body === body);
+    const sig = JSON.stringify(clouds.map(c => [c.id, c.c, c.r, c.rad])) + (s.explored[body] ?? '').length + (s.explored[body] ?? '').split('1').length;
+    if (sig === this.falloutSig && this.falloutGroup.parent) return;
+    this.falloutSig = sig;
+    this.root.remove(this.falloutGroup);
+    this.falloutGroup = new THREE.Group();
+    for (const l of this.falloutLabels) { l.el.remove(); this.labels = this.labels.filter(x => x !== l); }
+    this.falloutLabels = [];
+    const tex = falloutPuff();
+    const groundMat = new THREE.MeshBasicMaterial({ color: '#7a9a28', transparent: true, opacity: 0.12, depthWrite: false });
+    const disc = new THREE.CircleGeometry(0.92, 6); disc.rotateX(-Math.PI / 2); disc.rotateY(Math.PI / 6);
+    const b = this.U.bodies[body];
+    for (const cl of clouds) {
+      const hexes = [...Array(0)] as { c: number; r: number }[];
+      for (let r = Math.max(0, cl.r - cl.rad); r <= Math.min(b.h - 1, cl.r + cl.rad); r++) for (let c = Math.max(0, cl.c - cl.rad - 1); c <= Math.min(b.w - 1, cl.c + cl.rad + 1); c++)
+        if (this.hexDistance(cl, { c, r }) <= cl.rad && isExplored(s, body, c, r)) hexes.push({ c, r });
+      if (!hexes.length) continue;
+      for (const h of hexes) {
+        const p = this.hexPos(body, h);
+        const d = new THREE.Mesh(disc, groundMat); d.position.set(p.x, p.y + 0.04, p.z); d.userData.glow = { phase: h.c * 0.7 + h.r };
+        this.falloutGroup.add(d);
+        // billowing puffs over every hex of the cloud
+        for (let k = 0; k < 3; k++) {
+          const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: tex, color: k ? '#9cb048' : '#c8d468', transparent: true, opacity: 0.5, depthWrite: false }));
+          const ox = (Math.sin(cl.id * 3 + h.c * 1.7 + k * 2.1)) * 0.45, oz = Math.cos(cl.id * 5 + h.r * 1.3 + k * 1.7) * 0.45;
+          sp.position.set(p.x + ox, p.y + 0.7 + k * 0.35, p.z + oz);
+          const sc = 1.6 + ((h.c * 13 + h.r * 7 + k * 5) % 7) * 0.12; sp.scale.set(sc, sc * 0.7, 1);
+          sp.userData.puff = { base: sp.position.clone(), phase: cl.id + h.c * 0.9 + h.r * 0.4 + k, sc };
+          this.falloutGroup.add(sp);
+        }
+      }
+      const cp = this.hexPos(body, cl);
+      const el = document.createElement('div'); el.className = 'lbl radmark'; el.innerHTML = icon('radiation', '', 16);
+      el.title = 'Radioactive fallout'; this.labelsEl.appendChild(el);
+      const entry = { el, pos: cp.clone().add(new THREE.Vector3(0, 1.9, 0)) }; this.falloutLabels.push(entry); this.labels.push(entry);
+    }
+    this.root.add(this.falloutGroup);
+  }
+  private falloutLabels: { el: HTMLElement; pos: THREE.Vector3 }[] = [];
+  private hexDistance(a: Hex, b: Hex) {
+    const cube = (h: Hex) => { const x = h.c - (h.r - (h.r & 1)) / 2; return [x, h.r, -x - h.r]; };
+    const A = cube(a), B = cube(b);
+    return Math.max(Math.abs(A[0] - B[0]), Math.abs(A[1] - B[1]), Math.abs(A[2] - B[2]));
+  }
+
   private refreshTiles() {
     const s = this.s, U = this.U, bodyId = this.view.id;
     const surf = getSurface(U, bodyId);
@@ -435,6 +569,7 @@ export class Engine {
     if (sig === this.fogSig) return;
     this.fogSig = sig;
     const im = this.tileMesh!, cap = this.capMesh!, water = this.waterMesh!;
+    const kinds = im.geometry.getAttribute('aKind') as THREE.InstancedBufferAttribute;
     let nWater = 0;
     const m = new THREE.Matrix4(), col = new THREE.Color();
     const r = mulberry(hashStr(bodyId + 'tint'));
@@ -457,6 +592,7 @@ export class Engine {
       else { col.set(T.color).multiplyScalar(0.88 + r() * 0.24); if (T.water) col.multiplyScalar(0.55); if (!vis) col.multiplyScalar(0.5); }
       im.setColorAt(i, col.clone().multiplyScalar(0.82));
       cap.setColorAt(i, col);
+      kinds.setX(i, exp ? TERRAIN_KIND[t.t] ?? 0 : 0);
       if (exp && T.water) { m.makeTranslation(p.x, Math.max(WATER_Y, top + 0.012), p.z); water.setMatrixAt(nWater, m); water.setColorAt(nWater, col.set(vis ? (t.t === 'deep' ? '#1f6a9a' : '#3a9ac0') : '#1a3a50')); nWater++; }
       if (!exp) continue;
       const y = top;
@@ -471,6 +607,8 @@ export class Engine {
       }
     }
     for (const x of [im, cap, water]) { x.instanceMatrix.needsUpdate = true; if (x.instanceColor) x.instanceColor.needsUpdate = true; }
+    kinds.needsUpdate = true;
+    this.refreshFallout();
     water.count = nWater;
     this.animScan = 0;
     const inst = (geo: THREE.BufferGeometry, material: THREE.Material, list: THREE.Vector3[], scale: (i: number) => THREE.Vector3) => {
@@ -1176,6 +1314,15 @@ export class Engine {
         }
       });
       scan(this.root); scan(this.unitLayer);
+    }
+    // fallout: puffs roll and swell slowly, the ground glow breathes
+    for (const o of this.falloutGroup.children) {
+      const pf = o.userData.puff;
+      if (pf) {
+        o.position.set(pf.base.x + Math.sin(t * 0.3 + pf.phase) * 0.12, pf.base.y + Math.sin(t * 0.5 + pf.phase * 1.3) * 0.06, pf.base.z + Math.cos(t * 0.25 + pf.phase) * 0.12);
+        const k = 1 + Math.sin(t * 0.4 + pf.phase) * 0.08; o.scale.set(pf.sc * k, pf.sc * 0.7 * k, 1);
+        ((o as THREE.Sprite).material as THREE.SpriteMaterial).rotation = t * 0.05 + pf.phase;
+      } else if (o.userData.glow) ((o as THREE.Mesh).material as THREE.MeshBasicMaterial).opacity = 0.1 + Math.sin(t * 1.2) * 0.04;
     }
     const wm = this.waterMesh?.material as THREE.MeshStandardMaterial | undefined;
     if (wm?.userData.uTime) wm.userData.uTime.value = t;

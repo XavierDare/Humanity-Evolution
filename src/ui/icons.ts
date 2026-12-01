@@ -35,6 +35,7 @@ const P: Record<string, string> = {
   logistics: '<path d="M2 6h11v10H2zM13 9h4l4 4v3h-8z" fill="currentColor" fill-opacity=".25"/><circle cx="6" cy="18" r="2"/><circle cx="17" cy="18" r="2"/>',
   diplomacy: '<path d="M2 12l4-4 4 2 3-3 3 1 6 4-3 3-4 4c-1 1-2 1-3 0l-5-4-2 1z" fill="currentColor" fill-opacity=".25"/><path d="M10 10l4 3"/>',
   log: '<path d="M6 3h10l3 3v15H6z" fill="currentColor" fill-opacity=".2"/><path d="M9 9h7M9 13h7M9 17h5"/>',
+  radiation: '<circle cx="12" cy="12" r="10" fill="currentColor" fill-opacity=".18"/><circle cx="12" cy="12" r="1.8" fill="currentColor"/><path d="M12 10.2 8.6 4.3A8 8 0 0 1 15.4 4.3zM13.6 12.9l6.8 0a8 8 0 0 1-3.4 5.9zM10.4 12.9l-3.4 5.9a8 8 0 0 1-3.4-5.9z" fill="currentColor"/>',
   sound: '<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" fill-opacity=".3"/><path d="M16 9a4 4 0 0 1 0 6M18.5 6.5a7.5 7.5 0 0 1 0 11"/>',
   mute: '<path d="M4 9h4l5-4v14l-5-4H4z" fill="currentColor" fill-opacity=".3"/><path d="M16 9l5 6M21 9l-5 6"/>',
   help: '<circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6V14"/><circle cx="12" cy="17.5" r=".8" fill="currentColor"/>',
