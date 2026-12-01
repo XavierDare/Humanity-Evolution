@@ -20,7 +20,8 @@ export type SimEvent =
   | { k: 'battle'; body: string | null; c: number; r: number; orbit: string | null; attacker: number; defender: number | null; dmgA: number; dmgD: number; killed: number[]; attType?: string; defType?: string; defOwner?: string; attEnergy?: boolean; defEnergy?: boolean }
   | { k: 'spawn'; unit: number }
   | { k: 'shot'; body: string; from: Hex; to: Hex; target: number; dmg: number; killed: boolean; heavy: boolean }
-  | { k: 'heal'; unit: number; amount: number };
+  | { k: 'heal'; unit: number; amount: number }
+  | { k: 'crash'; body: string; c: number; r: number };
 export const EVENTS: SimEvent[] = [];
 export const emit = (e: SimEvent) => { EVENTS.push(e); if (EVENTS.length > 3000) EVENTS.splice(0, 1000); };
 
@@ -525,6 +526,7 @@ function settlementFalls(s: GameState, st: Settlement, by: Owner) {
 // ------------------------------------------------------------ space movement
 export function orderTransit(s: GameState, u: Unit, toBody: string): string | null {
   if (u.loc.k !== 'orbit') return 'Ship must be in orbit';
+  if (u.orbitSat) return 'A parked satellite cannot leave its orbit';
   const from = u.loc.body;
   const U = uni(s);
   if (U.bodies[from].system !== U.bodies[toBody].system) return 'Different system';

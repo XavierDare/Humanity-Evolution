@@ -46,5 +46,8 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Xeno flora, Xeno-Orchard | [Hollow Bloom - Alien Plant](https://sketchfab.com/3d-models/hollow-bloom-alien-plant-02f7d024ebee4bc6b690b92af6bec66a) | [Varvara](https://sketchfab.com/krauchankavarvara) |
 | Deep Well | [Well](https://sketchfab.com/3d-models/well-dfd08012affe4fcdb4300a22fed31836) | [Owlish Media](https://sketchfab.com/nataliekirk) |
 | Hydroponics Farm | [Low Poly Green House Habitat](https://sketchfab.com/3d-models/low-poly-green-house-habitat-d480e6ba2f76437297a1a80dbe086fc3) | [Jason_Phillips](https://sketchfab.com/Jason_Phillips) |
+| Solar Collector Satellite | [Simple Satellite Low Poly Free](https://sketchfab.com/3d-models/simple-satellite-low-poly-free-f23b484cda664f1cb91b4f62ea5ef8bf) | [DjalalxJay](https://sketchfab.com/djalalxjay) |
+| Communications and Weather Satellites | [Satellite low poly](https://sketchfab.com/3d-models/satellite-low-poly-da8cdc75c1414c0a9f16b1ec1289cd8a) | [Spacebar](https://sketchfab.com/spacebar) |
+| Reconnaissance and Navigation Satellites | [Low-poly 3D satellite model FREE](https://sketchfab.com/3d-models/low-poly-3d-satellite-model-free-f19c32762a094448bd9e810d1c41114d) | [dominikfonta25](https://sketchfab.com/dominikfonta25) |
 
 Other models, music and textures were supplied by the project owner.

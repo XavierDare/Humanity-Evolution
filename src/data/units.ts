@@ -2,7 +2,8 @@ import type { Stock } from './types';
 import { BUILD_PACE } from './balance';
 
 export type UnitCat = 'infantry' | 'land' | 'water' | 'space' | 'ftl';
-export type UnitRole = 'combat' | 'scout' | 'transport' | 'colony' | 'probe' | 'worker';
+export type UnitRole = 'combat' | 'scout' | 'transport' | 'colony' | 'probe' | 'worker' | 'satellite';
+export type SatKind = 'solar' | 'comms' | 'spy' | 'weather' | 'nav';
 export type Facility = 'barracks' | 'vehiclebay' | 'naval' | 'launch' | 'orbitalyard' | 'foldyard' | 'none';
 
 export interface UnitDef {
@@ -40,6 +41,8 @@ export interface UnitDef {
   radProof?: boolean;
   /** attack reach in hexes (default 1). Targets further than 1 hex cannot shoot back unless they reach as far. */
   range?: number;
+  /** satellite: parked over a hex, it affects the area beneath it until its fuel runs out */
+  sat?: SatKind;
   /** aircraft: flies over water, mountains and everything else at cost 1 */
   air?: boolean;
   /** path-exclusive unit: needs this doctrine enacted (data/progression DOCTRINES) */
@@ -113,6 +116,17 @@ export const UNITS: UnitDef[] = [
     cost: { alloys: 45, components: 10 }, turns: 2, facility: 'naval', tech: 's_hover', mp: 4, sight: 2, atk: 6, nrg: 2, def: 6, shield: 0, amphib: true, model: 'hover', human: true, upkeep: { scrap: 0.3, fuel: 0.2 } },
 
   // ---------------- Sub-light spacecraft (in-system only)
+  // ---- satellites: launched to orbit, parked over a hex, they work on the area beneath until their fuel runs out and they fall
+  { id: 'sat_solar', name: 'Solar Collector Satellite', cat: 'space', role: 'satellite', sat: 'solar', desc: 'Huge mirrored arrays beam power down: every one of our settlements beneath it gets +6 energy.',
+    cost: { alloys: 30, components: 10, fuel: 5 }, turns: 2, facility: 'launch', tech: 'o_sats', mp: 6, sight: 0, atk: 0, nrg: 0, def: 1, shield: 0, model: 'sat_solar', human: true },
+  { id: 'sat_comms', name: 'Communications Satellite', cat: 'space', role: 'satellite', sat: 'comms', desc: 'Relays data and traffic: settlements beneath it get +15% research and +2 credits a turn; supply routes from or to them carry 30% more.',
+    cost: { alloys: 25, components: 12, fuel: 5 }, turns: 2, facility: 'launch', tech: 'o_sats', mp: 6, sight: 0, atk: 0, nrg: 0, def: 1, shield: 0, model: 'sat_comms', human: true },
+  { id: 'sat_weather', name: 'Weather Satellite', cat: 'space', role: 'satellite', sat: 'weather', desc: 'Tracks storms and fallout: fallout beneath it does no harm (early warning), and settlements there get +15% food and water.',
+    cost: { alloys: 20, components: 8, fuel: 5 }, turns: 2, facility: 'launch', tech: 'o_sats', mp: 6, sight: 0, atk: 0, nrg: 0, def: 1, shield: 0, model: 'sat_weather', human: true },
+  { id: 'sat_spy', name: 'Reconnaissance Satellite', cat: 'space', role: 'satellite', sat: 'spy', desc: 'High-resolution optics: we see everything beneath it, every hex and every hostile, as long as it stays up.',
+    cost: { alloys: 25, components: 15, fuel: 5 }, turns: 2, facility: 'launch', tech: 'o_spy', mp: 6, sight: 0, atk: 0, nrg: 0, def: 1, shield: 0, model: 'sat_spy', human: true },
+  { id: 'sat_nav', name: 'Navigation Satellite', cat: 'space', role: 'satellite', sat: 'nav', desc: 'Precision positioning: our ground units that start their turn beneath it get +1 movement.',
+    cost: { alloys: 25, components: 12, fuel: 5 }, turns: 2, facility: 'launch', tech: 'o_nav', mp: 6, sight: 0, atk: 0, nrg: 0, def: 1, shield: 0, model: 'sat_nav', human: true },
   { id: 'probe', name: 'Survey Probe', cat: 'space', role: 'probe', desc: 'Uncrewed probe. Orbit a world for a turn to map its whole surface.',
     cost: { alloys: 20, components: 5, fuel: 5 }, turns: 1, facility: 'launch', tech: 'p_thrusters', mp: 18, sight: 1, atk: 0, nrg: 0, def: 1, shield: 0, survey: true, model: 'probe', human: true },
   { id: 'lifter', name: 'Orbital Lifter', cat: 'space', role: 'transport', desc: 'Heavy-lift shuttle: surface ↔ orbit and between worlds in a system.',

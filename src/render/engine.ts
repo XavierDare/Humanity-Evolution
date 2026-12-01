@@ -18,6 +18,7 @@ import { mulberry, hashStr } from '../world/rng';
 import { uni, type GameState, type Unit } from '../sim/state';
 import { EVENTS, type SimEvent } from '../sim/units';
 import { pathStyle } from '../sim/progression';
+import { SAT_INFO, satKind, satellitesOver } from '../sim/satellites';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
 import { sandbagRing, applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
@@ -321,7 +322,7 @@ export class Engine {
     this.unitVis.clear();
     for (const f of this.flags.values()) f.remove();
     this.flags.clear();
-    this.clearLens(); this.clearGroup(this.resLens); this.clearGroup(this.influence); this.influenceSig = '';
+    this.clearLens(); this.clearGroup(this.resLens); this.clearGroup(this.satGroup); this.satSig = ''; this.clearGroup(this.influence); this.influenceSig = '';
     this.pickables = []; this.tileMesh = null; this.capMesh = null; this.waterMesh = null; this.animScan = 0; this.anims = []; this.clearRoute('path'); this.clearRoute('orders'); for (const l of this.falloutLabels) l.el.remove(); this.falloutLabels = []; this.falloutSig = ''; this.reachSig = ''; this.pathSig = ''; this.ordersSig = ''; this.fogSig = ''; this.buildSig = '';
     this.setLabels([]);
     const c = this.controls;
@@ -1029,6 +1030,7 @@ export class Engine {
         else this.pendingSegs.push({ unit: e.unit, seg: { phase, pts } });
       }
       if (e.k === 'heal') { const u = this.s.units.find(x => x.id === e.unit); if (u && unitVisible(this.s, u)) this.fxQueue.push({ phase, e }); continue; }
+      if (e.k === 'crash') { if (this.view.kind === 'surface' && this.view.id === e.body) this.satCrash(e.c, e.r); continue; }
       if (e.k === 'battle' || e.k === 'shot') {
         this.fxQueue.push({ phase, e });
         for (const id of e.k === 'battle' ? e.killed : e.killed ? [e.target] : []) this.pendingDeath.add(id);
@@ -1111,6 +1113,47 @@ export class Engine {
     });
   }
   /** Expanding flash + debris at a point. */
+  // ---- satellites parked over the surface: the craft high above its hex, a beam and the area it covers
+  private satGroup = new THREE.Group();
+  private satSig = '';
+  private drawSatellites() {
+    const body = this.view.id, sats = satellitesOver(this.s, body);
+    const sig = body + sats.map(u => `${u.id}:${u.orbitSat!.c},${u.orbitSat!.r}:${u.orbitSat!.fuel <= 3}:${this.selectedUnit === u.id}`).join('|');
+    if (sig === this.satSig && this.satGroup.parent) return;
+    this.satSig = sig;
+    this.clearGroup(this.satGroup); this.scene.add(this.satGroup);
+    this.pickables = this.pickables.filter(p => !p.userData.isSat);
+    for (const u of sats) {
+      const kind = satKind(u)!, info = SAT_INFO[kind], o = u.orbitSat!, p = this.hexPos(body, o), sel = this.selectedUnit === u.id;
+      const craft = unitModel(UNIT_MAP[u.type].model, '#4fe3ff'); craft.scale.setScalar(1.6);
+      const holder = new THREE.Group(); holder.add(craft); holder.position.set(p.x, p.y + 4.2, p.z);
+      holder.userData.spin = { speed: 0.25, axis: 'y' }; holder.userData.bob = { amp: 0.12, speed: 0.6, base: p.y + 4.2 };
+      holder.userData.pick = { kind: 'unit', id: u.id }; holder.userData.isSat = true;
+      this.satGroup.add(holder); this.pickables.push(holder);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.5, 4.1, 10, 1, true), new THREE.MeshBasicMaterial({ color: info.color, transparent: true, opacity: sel ? 0.22 : 0.1, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+      beam.position.set(p.x, p.y + 2.1, p.z); this.satGroup.add(beam);
+      // the covered area: a glowing ring at the radius, faint fill when selected
+      const rad = info.radius * HEX_SIZE * 1.73 + 0.4;
+      const ring = new THREE.Mesh(new THREE.RingGeometry(rad - 0.08, rad, 64), new THREE.MeshBasicMaterial({ color: o.fuel <= 3 ? '#ff6b5e' : info.color, transparent: true, opacity: sel ? 0.8 : 0.4, depthWrite: false, side: THREE.DoubleSide }));
+      ring.rotation.x = -Math.PI / 2; ring.position.set(p.x, 0.9, p.z); this.satGroup.add(ring);
+      if (sel) { const fill = new THREE.Mesh(new THREE.CircleGeometry(rad, 64), new THREE.MeshBasicMaterial({ color: info.color, transparent: true, opacity: 0.07, depthWrite: false })); fill.rotation.x = -Math.PI / 2; fill.position.set(p.x, 0.88, p.z); this.satGroup.add(fill); }
+    }
+    this.animScan = 0;
+  }
+  /** A spent satellite burns in: a streak from the sky and an impact on its hex. */
+  private satCrash(c: number, r: number) {
+    const p = this.hexPos(this.view.id, { c, r });
+    const ball = new THREE.Mesh(new THREE.SphereGeometry(0.12, 8, 6), mat('#ffd9a0', { emissive: '#ff8a30', glow: 3 }));
+    const top = p.clone().add(new THREE.Vector3(-3, 7, -2)); ball.position.copy(top); this.fx.add(ball);
+    let t = 0;
+    this.anims.push(dt => {
+      t += dt / 1.1;
+      ball.position.lerpVectors(top, p, Math.min(1, t * t));
+      if (Math.random() < 0.7) this.burst(ball.position.clone(), '#ff9a40', 0.25, 0);
+      if (t >= 1) { this.fx.remove(ball); this.burst(p.clone().add(new THREE.Vector3(0, 0.2, 0)), '#ff7a30', 2.6, 18); audio.play('explosion'); return false; }
+      return true;
+    });
+  }
   private burst(p: THREE.Vector3, color: string, size: number, debris = 0) {
     const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTexture(), color, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
     sp.position.copy(p); this.fx.add(sp);
@@ -1362,7 +1405,7 @@ export class Engine {
   // ------------------------------------------------------------ per-frame
   sync(s: GameState) {
     this.s = s;
-    if (this.view.kind === 'surface') { this.refreshTiles(); this.refreshBuildings(); }
+    if (this.view.kind === 'surface') { this.refreshTiles(); this.refreshBuildings(); this.drawSatellites(); }
     this.ingestEvents();   // first: units killed in these events must stay on screen until their fight has played
     this.syncUnits();
     for (const p of [...this.pendingSegs]) { const uv = this.unitVis.get(p.unit); if (uv) { uv.segs.push(p.seg); this.pendingSegs.splice(this.pendingSegs.indexOf(p), 1); } }
@@ -1452,7 +1495,7 @@ export class Engine {
           this.animNodes.push(o);
         }
       });
-      scan(this.root); scan(this.unitLayer); scan(this.lensGroup);
+      scan(this.root); scan(this.unitLayer); scan(this.lensGroup); scan(this.satGroup);
     }
     // fallout: puffs roll and swell slowly, the ground glow breathes
     for (const o of this.falloutGroup.children) {

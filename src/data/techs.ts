@@ -65,6 +65,10 @@ export const TECHS: TechDef[] = [
   // ---- Propulsion ----
   { id: 'p_thrusters', name: 'Sub-Light Thrusters', branch: 'propulsion', cost: 100, resCost: { salvage: 40, components: 20 }, prereqs: ['x_drive'],
     desc: 'Unlocks the Launch Complex, Survey Probes, Orbital Lifters, Corvettes and the Electrolysis Refinery.' },
+  { id: 'o_sats', name: 'Orbital Satellites', branch: 'propulsion', cost: 90, resCost: { components: 15 }, prereqs: ['p_thrusters'], desc: 'Unlocks Solar Collector, Communications and Weather satellites, built at a Launch Complex and parked over any hex.' },
+  { id: 'o_spy', name: 'Orbital Reconnaissance', branch: 'propulsion', cost: 110, prereqs: ['o_sats'], desc: 'Unlocks the Reconnaissance Satellite: full vision of the area beneath it.' },
+  { id: 'o_nav', name: 'Satellite Navigation', branch: 'propulsion', cost: 110, prereqs: ['o_sats'], desc: 'Unlocks the Navigation Satellite: +1 movement for ground units beneath it.' },
+  { id: 'o_station', name: 'Station-Keeping Thrusters', branch: 'propulsion', cost: 140, prereqs: ['o_sats'], desc: 'Satellites carry 50% more fuel and stay up longer.' },
   { id: 'p_orbital', name: 'Orbital Construction', branch: 'propulsion', cost: 115, resCost: { components: 30 }, prereqs: ['p_thrusters'],
     desc: 'Found orbital stations above any world where you have a Launch Complex.' },
   { id: 'p_torch', name: 'Fusion Torch Drives', branch: 'propulsion', cost: 235, resCost: { components: 60, fuel: 40 }, prereqs: ['p_thrusters', 'e_fusion'],

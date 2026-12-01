@@ -3,6 +3,9 @@ import assert from 'node:assert/strict';
 import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw, researchable as researchableT } from '../src/sim/turn';
 import { addAffinity as addAffinityT, choosePerk as choosePerkT, enactDoctrine as enactDoctrineT, excavate as excavateT, excavateError as excavateErrorT, gainXp as gainXpT, resolveEvent as resolveEventT, tickEvents as tickEventsT } from '../src/sim/progression';
 import { getMods as getModsT } from '../src/sim/state';
+import { deploySatellite as deploySatT } from '../src/sim/satellites';
+import { orderTransit as orderTransitT } from '../src/sim/units';
+import { tileVisible as tileVisibleT } from '../src/sim/fog';
 import { defensePower as defensePowerT } from '../src/sim/units';
 import { overwatch as overwatchT } from '../src/sim/ai';
 import { footprint as footprintT } from '../src/sim/economy';
@@ -352,6 +355,39 @@ ok(`marines hit raider (raider HP ${s.units.includes(raider) ? raider.hp : 'dead
   assert.equal(UNIT_MAP.howitzer.range, 4); assert.equal(UNIT_MAP.sniper.range, 2); assert.ok(!UNIT_MAP.recon.range && UNIT_MAP.recon.mp >= 4);
   assert.ok(UNIT_MAP.rover.tech && UNIT_MAP.apc.tech && UNIT_MAP.guntruck.tech, 'vehicles need research');
   ok(`fortify +${Math.round((d1 / d0 - 1) * 100)}% def, overwatch, entrenchment, ${flat ? 'regreening, ' : ''}aircraft over water`);
+}
+
+// 3e. satellites: each type works on the area beneath it; out of fuel, it falls on its hex
+{
+  const g = newGame(97), cap = hqOf(g);
+  grant(g, 'p_thrusters', 'o_sats', 'o_spy', 'o_nav');
+  const sat = (t: string) => spawnUnit(g, t, 'player', { k: 'orbit', body: 'sol:terra' }, { mp: 6 });
+  endTurn(g);
+  const e0 = cap.stats.energyProd, r0 = cap.stats.research;
+  const solar = sat('sat_solar'), comms = sat('sat_comms');
+  assert.equal(deploySatT(g, solar, cap), null); assert.equal(deploySatT(g, comms, cap), null);
+  assert.ok(orderTransitT(g, solar, 'sol:luna'), 'parked satellites stay put');
+  const credits0 = g.credits;
+  endTurn(g);
+  assert.ok(cap.stats.energyProd >= e0 + 5.9, `solar collector beams energy (${e0} -> ${cap.stats.energyProd})`);
+  assert.ok(cap.stats.research > r0 * 1.1, 'comms boosts research');
+  assert.ok(g.credits > credits0 + 1.5, 'comms earns credits');
+  // spy: reveals a far corner of the map
+  const gt = getSurface(uni(g), 'sol:terra'), far = { c: gt.w - 8, r: gt.h - 8 };
+  const spy = sat('sat_spy'); assert.equal(deploySatT(g, spy, far), null); refreshExploredT(g);
+  assert.ok(tileVisibleT(g, 'sol:terra', far.c, far.r) && isExplored(g, 'sol:terra', far.c + 3, far.r), 'recon satellite reveals the area');
+  // nav: +1 move for ground units beneath
+  const nav = sat('sat_nav'); const m = g.units.find(u => u.type === 'marines')!; const ml = m.loc as any;
+  assert.equal(deploySatT(g, nav, { c: ml.c, r: ml.r }), null);
+  endTurn(g);
+  if (g.units.includes(m)) assert.equal(m.mp, UNIT_MAP.marines.mp + 1, 'navigation satellite adds a move');
+  // fuel runs out: it falls and hurts what is on its hex
+  const victim = spawnUnit(g, 'raiders', 'raiders', { k: 'surf', body: 'sol:terra', c: far.c, r: far.r });
+  spy.orbitSat!.fuel = 1;
+  endTurn(g);
+  assert.ok(!g.units.includes(spy), 'spent satellite is gone');
+  assert.ok(!g.units.includes(victim) || victim.hp <= 5, 'the crash hit the unit beneath');
+  ok(`satellites: solar +${(cap.stats.energyProd - e0).toFixed(1)} energy, comms research and credits, recon vision, nav +1 move, crash`);
 }
 
 // 3b. ranged fire: a sniper team hits from 2 hexes and takes no return fire; a howitzer reaches 3

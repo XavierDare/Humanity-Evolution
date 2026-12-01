@@ -5,6 +5,7 @@ import { getSurface, tileAt } from '../world/gen';
 import { hexDist, hexesInRange } from '../world/hex';
 import { getMods, log, rand, uni, type GameState, type Unit } from './state';
 import { killUnit } from './units';
+import { coverage } from './satellites';
 
 export interface Cloud { id: number; body: string; c: number; r: number; rad: number; dc: number; dr: number; life: number }
 
@@ -72,6 +73,7 @@ export function tickFallout(s: GameState) {
     if (u.loc.k !== 'surf') continue;
     const f = falloutAt(s, u.loc.body, u.loc.c, u.loc.r);
     if (!f) continue;
+    if (u.owner === 'player' && coverage(s, 'weather', u.loc.body, u.loc.c, u.loc.r)) continue;   // weather satellite warned them in time
     const l = u.loc;
     if (s.settlements.some(x => !x.orbital && x.body === l.body && x.c === l.c && x.r === l.r)) continue;   // sheltered
     const prot = radProtection(s, u);

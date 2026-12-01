@@ -23,6 +23,7 @@ import {
 import { icon } from './ui/icons';
 import { menuHtml, type MenuPage, type MenuState } from './ui/menu';
 import { EVENT_MAP, PATHS, PERKS, type EventEffect } from './data/progression';
+import { SAT_INFO, coverage, deploySatellite } from './sim/satellites';
 import { DEFAULT_LEADER, eventChoiceError, resolveEvent, choosePerk, enactDoctrine, ensureProgression, excavate, excavateError } from './sim/progression';
 import { RouteDialog } from './ui/routeDialog';
 import { audio, type Env } from './audio/audio';
@@ -40,6 +41,8 @@ let cityId: number | null = null;
 let cityTab = 'build';
 let placing: { st: number; b: string } | null = null;
 let landing: number | null = null;
+/** satellite being positioned: the next hex clicked on its world parks it there */
+let satPlacing: number | null = null;
 const collapsed = new Set<string>(['cv']);
 const popups: PopupData[] = [];
 let logCursor = s.turn === 1 ? 0 : s.log.length;
@@ -167,7 +170,7 @@ function askConfirm(text: string, okLabel: string, onOk: () => void) {
 }
 
 // ------------------------------------------------------------ views
-function setView(v: ViewRef) { engine.setView(s, v); placing = null; landing = null; audio.setEnvironment(envFor(v)); refresh(); }
+function setView(v: ViewRef) { engine.setView(s, v); placing = null; landing = null; if (satPlacing != null && (v.kind !== 'surface' || v.id !== (unitById(s, satPlacing)?.loc as any)?.body)) satPlacing = null; audio.setEnvironment(envFor(v)); refresh(); }
 
 // ------------------------------------------------------------ sound
 function envFor(v: ViewRef): Env {
@@ -370,6 +373,12 @@ engine.onPick = (p: Pick | null, button: number, shift = false) => {
     else placing = null;
     return refresh();
   }
+  if (satPlacing != null) {
+    const h = hexOf(p), u = unitById(s, satPlacing);
+    if (h && u) { const err = deploySatellite(s, u, h); if (err) toast(err, false); else { toast(`${UNIT_MAP[u.type].name} parked over ${h.c},${h.r}.`); audio.play('launch'); sel = { kind: 'unit', id: u.id }; } }
+    satPlacing = null;
+    return refresh();
+  }
   if (landing != null) {
     const h = hexOf(p); const u = unitById(s, landing);
     if (h && u) { const err = foundSettlement(s, u, h.body, h.c, h.r, nextName()); if (err) toast(err, false); else { landing = null; const st = s.settlements[s.settlements.length - 1]; openCity(st.id); return; } }
@@ -432,7 +441,8 @@ engine.onHover = p => {
       const us = s.units.filter(u => u.loc.k === 'surf' && u.loc.body === p.body && u.loc.c === p.c && u.loc.r === p.r && unitVisible(s, u));
       const fo = falloutAt(s, p.body, p.c, p.r);
       const yl = yieldText(t.t), site = s.sites?.some(x => x.body === p.body && x.c === p.c && x.r === p.r);
-      html = `<h4>${TERRAIN[t.t].name}</h4>${yl ? `<div class="dim small">Yield ${yl}</div>` : ''}${site ? '<div style="color:#ffd166">Expedition site: send a scout to excavate</div>' : ''}${fo ? `<div style="color:#c6e85a">${fo >= 1 ? 'Heavy radioactive fallout' : 'Radioactive fallout'}</div>` : ''}${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
+      const cov = (['solar', 'comms', 'weather', 'spy', 'nav'] as const).filter(k => coverage(s, k, p.body, p.c, p.r)).map(k => `<span style="color:${SAT_INFO[k].color}">${k}</span>`).join(', ');
+      html = `<h4>${TERRAIN[t.t].name}</h4>${cov ? `<div class="small">Satellite cover: ${cov}</div>` : ''}${yl ? `<div class="dim small">Yield ${yl}</div>` : ''}${site ? '<div style="color:#ffd166">Expedition site: send a scout to excavate</div>' : ''}${fo ? `<div style="color:#c6e85a">${fo >= 1 ? 'Heavy radioactive fallout' : 'Radioactive fallout'}</div>` : ''}${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
     }
     const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
     if (!(u && u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === p.body && !placing && u.route == null)) engine.showPath(null, '');
@@ -609,6 +619,8 @@ document.addEventListener('click', e => {
     case 'improve': res(startImprovement(s, un(), arg), `${BUILDING_MAP[arg].name}: the crew starts work.`); break;
     case 'findconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { screen = null; gotoUnit(r.convoy); } break; }
     case 'disband': { const u = un(); askConfirm(`Disband ${UNIT_MAP[u.type].name}?`, 'Disband', () => { killUnit(s, u); sel = null; }); return; }
+    case 'satmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); satPlacing = u.id; sel = { kind: 'unit', id: u.id }; toast('Click the hex to park the satellite over.'); } break; }
+    case 'satover': { const u = un(), st = settlementById(s, Number(arg)); if (st) res(deploySatellite(s, u, st), `${UNIT_MAP[u.type].name} parked over ${st.name}.`); break; }
     case 'landmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; toast('Choose a landing site: click a green hex.'); } break; }
     case 'flyto': res(orderTransit(s, un(), arg)); break;
     case 'jumpto': res(orderJump(s, un(), arg)); break;
@@ -702,7 +714,7 @@ window.addEventListener('keydown', e => {
     else { const p = endTurnPrompt(s, engine.busy, idleUnits()); if (p.act === 'endturn') doEndTurn(); else if (p.act === 'nextunit') nextUnit(); else if (p.act.startsWith('screen:')) screen = p.act.slice(7); }
   } else if (e.key === 'Escape' && menu) { if (menu.page !== 'main') menu.page = 'main'; else if (menu.inGame) menu = null; renderMenu(); return;
   } else if (menu) { return;
-  } else if (e.key === 'Escape') { if (popups.length) { popups.shift(); popupShown = null; } else if (screen) screen = null; else if (placing || landing != null) { placing = null; landing = null; } else if (cityId != null) cityId = null; else sel = null; dialog.close(); }
+  } else if (e.key === 'Escape') { if (popups.length) { popups.shift(); popupShown = null; } else if (screen) screen = null; else if (placing || landing != null || satPlacing != null) { placing = null; landing = null; satPlacing = null; } else if (cityId != null) cityId = null; else sel = null; dialog.close(); }
   else if (e.key === ' ' && engine.busy) { engine.skipAnimations(); e.preventDefault(); }
   else if (k === 't') screen = screen === 'tech' ? null : 'tech';
   else if (k === 'l') { if (u && UNIT_MAP[u.type].role === 'colony' && u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; } else screen = screen === 'logistics' ? null : 'logistics'; }
@@ -748,7 +760,7 @@ function refresh() {
   put('modes', modesHtml());
   put('lenses', lensesHtml());
   put('endturn', endTurnCluster(endTurnPrompt(s, engine.busy, idleUnits()), engine.busy));
-  const mode = placing ? `Placing ${BUILDING_MAP[placing.b].name}: click a green hex inside the footprint · Esc cancels` : landing != null ? 'Choose a landing site: click a green hex · Esc cancels' : '';
+  const mode = placing ? `Placing ${BUILDING_MAP[placing.b].name}: click a green hex inside the footprint · Esc cancels` : landing != null ? 'Choose a landing site: click a green hex · Esc cancels' : satPlacing != null ? 'Click the hex to park the satellite over · Esc cancels' : '';
   $('modebar').textContent = mode; $('modebar').style.display = mode ? 'block' : 'none';
   $('screen').classList.toggle('show', !!screen);
   audio.setTension(tension());

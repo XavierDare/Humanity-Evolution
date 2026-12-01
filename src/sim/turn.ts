@@ -16,6 +16,7 @@ import { hexesInRange } from '../world/hex';
 import { refreshExplored } from './fog';
 import { checkContacts, tickDiplomacy, discoverSystem } from './diplomacy';
 import { initFallout, tickFallout } from './fallout';
+import { coverage, tickSatellites } from './satellites';
 import { addSites, gainXp, initProgression, onTechDone, tickEvents, type LeaderSetup } from './progression';
 
 // ------------------------------------------------------------ new game
@@ -182,6 +183,7 @@ function upkeep(s: GameState) {
   settlePools(s);
   turretFire(s);
   overwatch(s);
+  tickSatellites(s);
   tickFallout(s);
   tickResearch(s);
   // orbital surveys
@@ -210,6 +212,8 @@ function upkeep(s: GameState) {
       if (u.hp > before && u.loc.k === 'surf') emit({ k: 'heal', unit: u.id, amount: Math.round((u.hp - before) * 10) / 10 });
     }
     u.mp = UNIT_MAP[u.type].mp; u.acted = false;
+    if (u.orbitSat) u.mp = 0;   // parked satellites stay put
+    if (u.loc.k === 'surf' && UNIT_MAP[u.type].cat !== 'space' && coverage(s, 'nav', u.loc.body, u.loc.c, u.loc.r)) u.mp += 1;   // satellite navigation
     if (u.route != null) { u.mp = 0; continue; }
     if (u.loc.k !== 'surf') continue;
     if (u.auto === 'explore') autoExplore(s, u);

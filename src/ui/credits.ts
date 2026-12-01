@@ -239,5 +239,23 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "title": "Low Poly Green House Habitat",
   "url": "https://sketchfab.com/3d-models/low-poly-green-house-habitat-d480e6ba2f76437297a1a80dbe086fc3",
   "author": "Jason_Phillips"
+ },
+ {
+  "use": "Solar Collector Satellite",
+  "title": "Simple Satellite Low Poly Free",
+  "url": "https://sketchfab.com/3d-models/simple-satellite-low-poly-free-f23b484cda664f1cb91b4f62ea5ef8bf",
+  "author": "DjalalxJay"
+ },
+ {
+  "use": "Communications and Weather Satellites",
+  "title": "Satellite low poly",
+  "url": "https://sketchfab.com/3d-models/satellite-low-poly-da8cdc75c1414c0a9f16b1ec1289cd8a",
+  "author": "Spacebar"
+ },
+ {
+  "use": "Reconnaissance and Navigation Satellites",
+  "title": "Low-poly 3D satellite model FREE",
+  "url": "https://sketchfab.com/3d-models/low-poly-3d-satellite-model-free-f19c32762a094448bd9e810d1c41114d",
+  "author": "dominikfonta25"
  }
 ];

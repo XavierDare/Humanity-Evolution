@@ -21,6 +21,7 @@ import { REFIT_COST, refitError, lairFor, razeError, boardError, carriersFor, pa
 import { buildingPortrait, unitPortrait } from './portraits';
 import { BACKGROUNDS, DOCTRINES, LEADER_XP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
 import { doctrineError, excavateError, siteAt } from '../sim/progression';
+import { REPOSITION_FUEL, SAT_INFO, deployError, maxFuel } from '../sim/satellites';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export const fmt = (n: number | null | undefined, d = 0) => {
@@ -124,9 +125,10 @@ export function outliner(s: GameState, sel: Sel, collapsed: Set<string>) {
   const mil = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'combat');
   const armies = mil.filter(u => u.loc.k === 'surf' || u.loc.k === 'aboard').map(unitRow);
   const fleets = mil.filter(u => u.loc.k !== 'surf' && u.loc.k !== 'aboard').map(unitRow);
-  const civ = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role !== 'combat' && u.route == null).map(unitRow);
+  const civ = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role !== 'combat' && UNIT_MAP[u.type].role !== 'satellite' && u.route == null).map(unitRow);
+  const sats = s.units.filter(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'satellite').map(u => unitRow(u).replace('<span class="hpb">', u.orbitSat ? `<span class="r ${u.orbitSat.fuel <= 3 ? 'bad' : ''}" style="margin-left:4px">${u.orbitSat.fuel}t</span><span class="hpb">` : '<span class="r warn" style="margin-left:4px">idle</span><span class="hpb">'));
   const convoys = s.routes.map(r => { const c = unitById(s, r.convoy); return `<div class="oi" data-act="${c ? 'findconvoy' : 'screen'}" data-id="${c ? r.id : 'logistics'}">${icon('route', '', 14)}${esc(r.name)}<span class="r ${c ? '' : 'bad'}">${c ? (r.phase === 'out' ? 'outbound' : 'returning') : 'no convoy'}</span></div>`; });
-  return `<div class="head">${icon('menu', '', 14)} Outliner</div><div class="scroll">${group('st', 'city', 'Settlements', sts)}${group('ar', 'infantry', 'Armies', armies)}${group('fl', 'ftl', 'Fleets', fleets)}${group('cv', 'transport', 'Civilian units', civ)}${group('rt', 'route', 'Supply routes', convoys)}</div>`;
+  return `<div class="head">${icon('menu', '', 14)} Outliner</div><div class="scroll">${group('st', 'city', 'Settlements', sts)}${group('ar', 'infantry', 'Armies', armies)}${group('fl', 'ftl', 'Fleets', fleets)}${sats.length ? group('sat', 'space', 'Satellites', sats) : ''}${group('cv', 'transport', 'Civilian units', civ)}${group('rt', 'route', 'Supply routes', convoys)}</div>`;
 }
 
 export function catIcon(u: Unit) {
@@ -171,6 +173,7 @@ function unitPanel(s: GameState, u: Unit) {
     stat('sight', `${d.sight}`, '<h4>Sight</h4>', '#c8d4e0'),
     d.cargo ? stat('cargo', `${d.cargo * u.count}`, '<h4>Cargo capacity</h4>', '#f4d995') : '',
     own && upkeepText(d) ? stat('workers', upkeepText(d).replace(/ (food|water|scrap|fuel|power|components)/g, (_, w) => ' ' + w.slice(0, 4)), `<h4>Upkeep per turn</h4>${esc(upkeepText(d))}, paid by the capital's network. Shortages wear the unit down.`, '#f4d995') : '',
+    d.sat ? stat('fuel', u.orbitSat ? `${u.orbitSat.fuel}/${u.orbitSat.max}` : `${maxFuel(s, d.sat)}`, `<h4>Station-keeping fuel</h4>Turns until the satellite falls. ${esc(SAT_INFO[d.sat].short)}, radius ${SAT_INFO[d.sat].radius}.`, u.orbitSat && u.orbitSat.fuel <= 3 ? '#ff6b5e' : '#ffb070') : '',
     d.radProof ? stat('warning', 'rad-proof', '<h4>Radiation proof</h4>Takes no damage in fallout.', '#c6e85a') : '',
   ].join('');
   const cargo = Object.entries(u.cargo).filter(([, v]) => v).map(([k, v]) => `<span class="stat">${resIco(k as Res, 13)}${fmt(v as number)}</span>`).join('');
@@ -214,6 +217,14 @@ function unitPanel(s: GameState, u: Unit) {
     } else if (l.k === 'orbit') {
       const b = U.bodies[l.body], sys = U.systems[b.system];
       hint = `In orbit of ${esc(b.name)}.${d.survey && b.w ? (s.surveyed.includes(b.id) ? ' This world is mapped.' : ' Stay one turn to map it from orbit.') : ''}`;
+      if (d.sat && b.w) {
+        const info = SAT_INFO[d.sat], o = u.orbitSat;
+        hint = o ? `Parked over hex ${o.c},${o.r} of ${esc(b.name)}: ${esc(info.short)} (radius ${info.radius}). <b class="${o.fuel <= 3 ? 'bad' : ''}">${o.fuel} turns of fuel left</b>, then it falls on that hex.`
+          : `In orbit of ${esc(b.name)}. Park it over a hex to start working: ${esc(info.short)} within ${info.radius} hexes. Fuel lasts ${maxFuel(s, d.sat)} turns.`;
+        actions += act('satmode', 'move', o ? `Reposition (costs ${REPOSITION_FUEL} fuel)` : 'Choose a hex to park over', '', { id: u.id, cls: 'gold', dis: deployError(s, u, { c: 0, r: 0 }) });
+        const mine = s.settlements.filter(x => x.owner === 'player' && !x.orbital && x.body === b.id);
+        if (mine.length) hint += `<div class="stats" style="margin-top:6px">${mine.map(st => btn('satover', `${icon('city', '', 13)} Over ${esc(st.name)}`, { id: u.id, arg: String(st.id), cls: 'sm', dis: o && o.c === st.c && o.r === st.r ? 'Already there' : deployError(s, u, st) })).join('')}</div>`;
+      }
       if (d.role === 'colony' && b.w) { const t = colonyTechFor(s, b.id); actions += act('landmode', 'landing', 'Choose landing site', 'L', { id: u.id, cls: 'gold', dis: t && !hasTech(s, t) ? `Requires ${TECH_MAP[t].name}` : null }); }
       actions += act('fortify', 'fortify', u.fortified ? 'On station (click to wake)' : 'Hold station: stop asking for orders', 'H', { id: u.id, cls: u.fortified ? 'on' : '' });
       actions += act('disband', 'disband', 'Scrap ship', 'Del', { id: u.id, cls: 'red' });

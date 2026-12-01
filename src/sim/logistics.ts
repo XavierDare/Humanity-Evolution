@@ -1,4 +1,5 @@
 import type { Res, Stock } from '../data/types';
+import { settlementCovered } from './satellites';
 import { UNIT_MAP } from '../data/units';
 import { FACTION_MAP } from '../data/factions';
 import { TERRAIN } from '../world/terrain';
@@ -137,7 +138,9 @@ export function reassignConvoy(s: GameState, r: Route, n: number): string | null
 function amountAt(st: Settlement, r: Res) { return r === 'colonists' ? st.pop : (st.stock[r] ?? 0); }
 
 function loadAt(s: GameState, route: Route, c: Unit, origin: Settlement, dest: Settlement, manifest: ManifestItem[]) {
-  let cap = Math.floor(c.count * (UNIT_MAP[c.type].cargo ?? 0) * getMods(s).cargoMult);
+  // communications satellites over either end speed up loading and paperwork: +30% cargo
+  const comms = settlementCovered(s, 'comms', origin) || settlementCovered(s, 'comms', dest) ? 1.3 : 1;
+  let cap = Math.floor(c.count * (UNIT_MAP[c.type].cargo ?? 0) * getMods(s).cargoMult * comms);
   const m = getMods(s);
   if (!isForeign(origin) && !isForeign(dest)) {
     // our own network shares one stockpile: the convoy simply carries a slice of it (which is what raiders can steal)

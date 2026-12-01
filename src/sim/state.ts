@@ -37,6 +37,8 @@ export interface Unit {
   refit?: 'energy';    // re-armed with energy weapons (Marine Squads after Pulse Lasers)
   surveyed?: string;   // body surveyed last turn
   fortified?: boolean; // player sentry: don't ask for orders
+  /** a deployed satellite: the hex it is parked over and the fuel (turns) it has left */
+  orbitSat?: { c: number; r: number; fuel: number; max: number };
   name?: string;
 }
 

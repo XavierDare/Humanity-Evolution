@@ -9,6 +9,7 @@ import {
   type GameState, type Owner, type Settlement, type Unit,
 } from './state';
 import { spawnUnit, moveCost, killUnit, moveUnitTo } from './units';
+import { settlementCovered } from './satellites';
 import { isExplored, refreshExplored } from './fog';
 
 const RES_MULT: Partial<Record<Res, keyof Mods>> = {
@@ -267,6 +268,8 @@ export function tickSettlement(s: GameState, st: Settlement) {
     }
   }
   eProd += (tileYield.energy ?? 0);
+  if (isPlayer && !st.orbital) eProd += 6 * settlementCovered(s, 'solar', st);   // beamed down by solar collector satellites
+  const weather = isPlayer ? settlementCovered(s, 'weather', st) : 0;
   eProd *= mm('energyMult');
   stats.energyProd = eProd; stats.energyCons = eCons;
   stats.energyRatio = eCons > 0 ? Math.min(1, eProd / eCons) : 1;
@@ -288,7 +291,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
     const ground = tile ? TILE_YIELD[tile.t] ?? {} : {};
     if (d.outputs) for (const [r, v] of Object.entries(d.outputs) as [Res, number][]) {
       // an improvement on ground that yields the same resource works 25% better
-      const amt = v * eff * bonus * (ground[r as YieldKey] ? 1.25 : 1) * (RES_MULT[r] ? mm(RES_MULT[r]!) : 1);
+      const amt = v * eff * bonus * (ground[r as YieldKey] ? 1.25 : 1) * (RES_MULT[r] ? mm(RES_MULT[r]!) : 1) * (weather && (r === 'food' || r === 'water') ? 1.15 : 1);
       add(st.stock, r, amt); add(net, r, amt);
     }
     // Salvage yards on the exotic anomaly also recover exotic matter once drive cores are understood
@@ -300,7 +303,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
     if (b.type === 'scavyard' && tile?.t === 'ruins') { add(st.stock, 'salvage', 0.8 * eff); add(net, 'salvage', 0.8 * eff); }
     if (d.research) stats.research += d.research * eff;
   }
-  stats.research *= mm('researchMult');
+  stats.research *= mm('researchMult') * (isPlayer && settlementCovered(s, 'comms', st) ? 1.15 : 1);
   for (const [k, v] of Object.entries(tileYield) as [YieldKey, number][]) {
     if (k === 'energy' || !v) continue;
     const amt = v * (RES_MULT[k as Res] ? mm(RES_MULT[k as Res]!) : 1);

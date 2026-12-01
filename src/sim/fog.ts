@@ -33,7 +33,7 @@ function sightAt(s: GameState, body: string, c: number, r: number, base: number)
 
 /** Tiles currently in player line of sight on a body. */
 export function visibleTiles(s: GameState, body: string): Set<number> {
-  const key = `${s.turn}:${s.units.length}:${s.settlements.length}`;
+  const key = `${s.turn}:${s.units.length}:${s.settlements.length}:${s.units.filter(u => u.orbitSat).map(u => u.orbitSat!.c * 1000 + u.orbitSat!.r).join(',')}`;
   if (key !== visKey) { visCache.clear(); visKey = key; }
   const hit = visCache.get(body);
   if (hit) return hit;
@@ -51,6 +51,8 @@ export function visibleTiles(s: GameState, body: string): Set<number> {
     for (const bl of st.buildings) if (!bl.left && BUILDING_MAP[bl.type].sight) sight = Math.max(sight, BUILDING_MAP[bl.type].sight! + (BUILDING_MAP[bl.type].facility === 'hq' ? st.radius : 0));
     addRange(st.c, st.r, sight + getMods(s).sightBonus);
   }
+  // reconnaissance satellites see everything beneath them
+  for (const u of s.units) if (u.owner === 'player' && u.orbitSat && u.loc.k === 'orbit' && u.loc.body === body && UNIT_MAP[u.type].sat === 'spy') addRange(u.orbitSat.c, u.orbitSat.r, 6);
   visCache.set(body, set);
   return set;
 }
@@ -60,6 +62,7 @@ export function refreshExplored(s: GameState) {
   const bodies = new Set<string>();
   for (const u of s.units) if (u.owner === 'player' && u.loc.k === 'surf') bodies.add(u.loc.body);
   for (const st of s.settlements) if (st.owner === 'player' && !st.orbital) bodies.add(st.body);
+  for (const u of s.units) if (u.owner === 'player' && u.orbitSat && u.loc.k === 'orbit') bodies.add(u.loc.body);
   for (const b of bodies) markExplored(s, b, visibleTiles(s, b));
 }
 

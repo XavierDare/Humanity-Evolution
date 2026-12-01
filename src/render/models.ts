@@ -396,6 +396,12 @@ function importedUnit(key: string, c: string): THREE.Group | null {
     case 'rover': case 'guntruck': case 'settler': case 'tank': case 'hover': case 'howitzer': return vehicle(key, c);
     case 'apc': { const m = vehicle('apc', c); m.rotation.y = Math.PI; return G(m); }   // the BTR was baked nose-back
     case 'mech': { const g = vehicle('mech', c); g.userData.trooper = { phase: 0 }; return g; }
+    // satellites (Sketchfab models, docs/CREDITS.md), each type with its own look
+    case 'sat_solar': return G(worldModel('sat1', '#a8c8ff', 1.5));
+    case 'sat_comms': return G(worldModel('sat2', '#ffffff', 1.4));
+    case 'sat_weather': return G(worldModel('sat2', '#c8f0c0', 1.4));
+    case 'sat_spy': return G(worldModel('sat3', '#9098a0', 1.2));
+    case 'sat_nav': return G(worldModel('sat3', '#ffe8a0', 1.4));
     case 'uav': { const d = worldModel('uav', '#9aa4ac', 1.5); d.position.y = 0.45; return G(bob(d, 0.03, 1.1)); }
     case 'tiltrotor': { const d = worldModel('tiltrotor'); d.position.y = 0.35; return G(bob(d, 0.025, 1.3)); }
     case 'quadbots': {
