@@ -9,7 +9,7 @@ function createWindow() {
     minWidth: 1100,
     minHeight: 650,
     backgroundColor: '#070b12',
-    title: 'Terra Ascendant',
+    title: 'Humanity Evolution',
     autoHideMenuBar: true,
     webPreferences: { contextIsolation: true, nodeIntegration: false },
   });

@@ -1,199 +1,126 @@
 import { RES_INFO, RESOURCES, type Res } from '../data/types';
 import { UNIT_MAP } from '../data/units';
-import { FACTION_MAP } from '../data/galaxy';
-import { ALL_SITES, REGION_MAP, SITE_MAP, getMods, unitsFree, type GameState, type ManifestItem, type Route } from '../sim/state';
-import {
-  canRouteTo, computeLegs, createRoute, legDays, siteDocksUsed, tripDays, validEscortsFor, validTransportsFor,
-} from '../sim/logistics';
-import { groupPower } from '../sim/combat';
+import { FACTION_MAP } from '../data/factions';
+import { canAfford, settlementById, uni, type GameState, type ManifestItem, type RouteKind } from '../sim/state';
+import { convoyCost, createRoute, routeKind, transportsFor } from '../sim/logistics';
+import { esc } from './hud';
 
-interface Draft {
-  editId: number | null;
-  from: string; to: string; transport: string; transports: number;
-  escorts: Record<string, number>;
-  out: ManifestItem[]; back: ManifestItem[];
-}
-
-const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/"/g, '&quot;');
+interface Draft { edit: number | null; from: number; to: number; water: boolean; transport: string; n: number; escorts: number[]; out: ManifestItem[]; back: ManifestItem[] }
 
 export class RouteDialog {
-  el: HTMLElement;
-  draft: Draft | null = null;
-  constructor(private getState: () => GameState, private onDone: (msg: string, ok: boolean) => void) {
-    this.el = document.getElementById('modal')!;
-    this.el.addEventListener('input', e => this.onInput(e));
-    this.el.addEventListener('change', e => this.onInput(e, true));
-    this.el.addEventListener('click', e => this.onClick(e));
+  el = document.getElementById('modal')!;
+  d: Draft | null = null;
+  constructor(private S: () => GameState, private done: (msg: string) => void) {
+    this.el.addEventListener('change', e => this.input(e as any, true));
+    this.el.addEventListener('input', e => this.input(e as any, false));
+    this.el.addEventListener('click', e => this.click(e));
   }
 
-  open(opts: { to?: string; from?: string; edit?: Route } = {}) {
-    const s = this.getState();
-    const owned = ALL_SITES.filter(d => s.sites[d.id].owned);
-    if (opts.edit) {
-      const r = opts.edit;
-      this.draft = { editId: r.id, from: r.from, to: r.to, transport: r.transport, transports: r.transports,
-        escorts: { ...r.escorts }, out: r.out.map(x => ({ ...x })), back: r.back.map(x => ({ ...x })) };
+  open(o: { from?: number; to?: number; edit?: number } = {}) {
+    const s = this.S();
+    const mine = s.settlements.filter(x => x.owner === 'player');
+    if (o.edit != null) {
+      const r = s.routes.find(x => x.id === o.edit)!;
+      this.d = { edit: r.id, from: r.from, to: r.to, water: r.kind === 'water', transport: r.transport, n: r.n, escorts: [], out: r.out.map(x => ({ ...x })), back: r.back.map(x => ({ ...x })) };
     } else {
-      const from = opts.from ?? s.hq;
-      const to = opts.to ?? owned.find(d => d.id !== from)?.id ?? from;
-      const isFaction = !!SITE_MAP[to]?.faction;
-      this.draft = { editId: null, from, to, transport: '', transports: 1, escorts: {},
-        out: [{ res: isFaction ? FACTION_MAP[SITE_MAP[to].faction!].wants[0] : 'food', target: isFaction ? 50 : 100, reserve: isFaction ? 50 : 40 }], back: [] };
-      // If the destination is a faction homeworld, default from = nearest owned site in same view or HQ
+      const to = o.to ?? mine.find(x => x.id !== (o.from ?? s.hq))?.id ?? s.hq;
+      const foreign = settlementById(s, to)?.owner !== 'player';
+      const f = foreign ? FACTION_MAP[settlementById(s, to)!.owner] : null;
+      this.d = { edit: null, from: o.from ?? s.hq, to, water: false, transport: '', n: 1, escorts: [],
+        out: [{ res: f ? f.wants[0] : 'food', target: f ? 40 : 80, reserve: f ? 40 : 40 }], back: [] };
       this.pickTransport();
     }
     this.el.classList.add('open');
     this.render();
   }
+  close() { this.el.classList.remove('open'); this.el.innerHTML = ''; this.d = null; }
 
-  close() { this.el.classList.remove('open'); this.draft = null; this.el.innerHTML = ''; }
-
-  private freeFor(unit: string) {
-    const s = this.getState();
-    let n = unitsFree(s, unit);
-    if (this.draft?.editId != null) {
-      const r = s.routes.find(x => x.id === this.draft!.editId);
-      if (r) { if (r.transport === unit) n += r.transports; n += r.escorts[unit] ?? 0; }
-    }
-    return n;
+  private kind(): RouteKind | string {
+    const s = this.S(), d = this.d!;
+    const a = settlementById(s, d.from), b = settlementById(s, d.to);
+    if (!a || !b) return 'Choose settlements';
+    return routeKind(s, a, b, d.water);
   }
-
   private pickTransport() {
-    const s = this.getState(), d = this.draft!;
-    const legs = computeLegs(s, d.from, d.to);
-    if (typeof legs === 'string') return;
-    const valid = validTransportsFor(legs).filter(u => (s.units[u] ?? 0) > 0);
-    if (!valid.includes(d.transport)) d.transport = valid.sort((a, b) => this.freeFor(b) - this.freeFor(a))[0] ?? '';
-    d.transports = Math.max(1, Math.min(d.transports, this.freeFor(d.transport) || 1));
-    const esc = validEscortsFor(legs);
-    for (const k of Object.keys(d.escorts)) if (!esc.includes(k)) delete d.escorts[k];
+    const s = this.S(), d = this.d!;
+    const k = this.kind();
+    if (!['ground', 'water', 'lift', 'tether', 'space', 'ftl'].includes(k)) return;
+    const opts = transportsFor(k as RouteKind);
+    if (!opts.includes(d.transport)) d.transport = opts[0];
   }
 
-  private onInput(e: Event, structural = false) {
-    const t = e.target as HTMLInputElement | HTMLSelectElement;
-    const d = this.draft; if (!d) return;
-    const f = t.dataset.f;
-    if (!f) return;
-    const num = Math.max(0, Math.floor(Number(t.value) || 0));
-    if (f === 'from' || f === 'to') { (d as any)[f] = t.value; this.pickTransport(); this.render(); return; }
-    if (f === 'transport') { d.transport = t.value; this.pickTransport(); this.render(); return; }
-    if (f === 'transports') d.transports = Math.max(1, num);
-    if (f === 'escort') d.escorts[t.dataset.u!] = num;
-    if (f === 'mres' || f === 'mtarget' || f === 'mreserve') {
-      const list = t.dataset.dir === 'back' ? d.back : d.out;
-      const item = list[Number(t.dataset.i)];
-      if (f === 'mres') item.res = t.value as Res;
-      if (f === 'mtarget') item.target = num;
-      if (f === 'mreserve') item.reserve = num;
+  private input(e: Event & { target: HTMLInputElement }, structural: boolean) {
+    const t = e.target, d = this.d; if (!d || !t.dataset.f) return;
+    const f = t.dataset.f, num = Math.max(0, Math.floor(Number(t.value) || 0));
+    if (f === 'from' || f === 'to') { (d as any)[f] = Number(t.value); this.pickTransport(); this.render(); return; }
+    if (f === 'water') { d.water = t.checked; this.pickTransport(); this.render(); return; }
+    if (f === 'transport') { d.transport = t.value; this.render(); return; }
+    if (f === 'n') d.n = Math.max(1, Math.min(10, num));
+    if (f.startsWith('m')) {
+      const it = (t.dataset.dir === 'back' ? d.back : d.out)[Number(t.dataset.i)];
+      if (f === 'mres') it.res = t.value as Res; if (f === 'mt') it.target = num; if (f === 'mr') it.reserve = num;
     }
-    if (structural) this.render(); else this.renderSummary();
+    if (structural && f === 'n') this.render();
   }
-
-  private onClick(e: Event) {
+  private click(e: Event) {
     const b = (e.target as HTMLElement).closest('[data-a]') as HTMLElement | null;
-    if (!b || !this.draft) return;
-    const d = this.draft;
-    const a = b.dataset.a;
-    if (a === 'cancel') return this.close();
-    if (a === 'addm') { (b.dataset.dir === 'back' ? d.back : d.out).push({ res: 'alloys', target: 100, reserve: 0 }); this.render(); }
-    if (a === 'delm') { (b.dataset.dir === 'back' ? d.back : d.out).splice(Number(b.dataset.i), 1); this.render(); }
+    if (!b || !this.d) return;
+    const d = this.d, a = b.dataset.a;
+    if (a === 'cancel') this.close();
+    if (a === 'add') { (b.dataset.dir === 'back' ? d.back : d.out).push({ res: 'alloys', target: 80, reserve: 0 }); this.render(); }
+    if (a === 'del') { (b.dataset.dir === 'back' ? d.back : d.out).splice(Number(b.dataset.i), 1); this.render(); }
     if (a === 'swap') { [d.from, d.to] = [d.to, d.from]; this.pickTransport(); this.render(); }
     if (a === 'ok') this.submit();
   }
-
   private submit() {
-    const s = this.getState(), d = this.draft!;
-    let old: Route | undefined;
-    if (d.editId != null) {
-      old = s.routes.find(r => r.id === d.editId);
-      s.routes = s.routes.filter(r => r.id !== d.editId);
+    const s = this.S(), d = this.d!;
+    if (d.edit != null) {
+      const r = s.routes.find(x => x.id === d.edit)!;
+      r.out = d.out.filter(m => m.target > 0); r.back = d.back.filter(m => m.target > 0);
+      this.close(); this.done('Route updated.'); return;
     }
-    const res = createRoute(s, d.from, d.to, d.transport, d.transports, d.escorts, d.out.filter(m => m.target > 0), d.back.filter(m => m.target > 0));
-    if (typeof res === 'string') {
-      if (old) s.routes.push(old);
-      const err = this.el.querySelector('.rd-error');
-      if (err) err.textContent = res;
-      return;
-    }
-    if (old) {
-      res.stats = old.stats;
-      // keep convoy in motion if possible, else returned cargo goes home
-      if (old.from === res.from && old.to === res.to) res.convoy = old.convoy;
-      else for (const [k, v] of Object.entries(old.convoy.cargo)) {
-        if (k === 'colonists') s.sites[old.from].pop += v ?? 0; else s.sites[old.from].stock[k as Res] = (s.sites[old.from].stock[k as Res] ?? 0) + (v ?? 0);
-      }
-      res.id = old.id; s.nextId--;
-    }
-    this.close();
-    this.onDone(old ? 'Route updated.' : 'Route established.', true);
+    const res = createRoute(s, d.from, d.to, { water: d.water, transport: d.transport, n: d.n, escorts: d.escorts, out: d.out.filter(m => m.target > 0), back: d.back.filter(m => m.target > 0) });
+    if (typeof res === 'string') { this.el.querySelector('.err')!.textContent = res; return; }
+    this.close(); this.done('Route established. The convoy departs at the end of the turn.');
   }
 
-  private manifestRows(list: ManifestItem[], dir: 'out' | 'back', toFaction: boolean, fromFaction: boolean) {
-    return list.map((m, i) => `<div class="mrow">
-      <select data-f="mres" data-dir="${dir}" data-i="${i}">${RESOURCES.map(r => `<option value="${r}"${r === m.res ? ' selected' : ''}>${RES_INFO[r].icon} ${RES_INFO[r].name}</option>`).join('')}</select>
-      <label>${toFaction ? 'per trip' : 'fill dest. to'} <input type="number" min="0" step="10" value="${m.target}" data-f="mtarget" data-dir="${dir}" data-i="${i}"></label>
-      ${fromFaction ? '<span class="small muted">(bought with ₡)</span>' : `<label>keep at origin <input type="number" min="0" step="10" value="${m.reserve}" data-f="mreserve" data-dir="${dir}" data-i="${i}"></label>`}
-      <button data-a="delm" data-dir="${dir}" data-i="${i}" class="tiny">✕</button></div>`).join('');
+  private rows(list: ManifestItem[], dir: string, foreignTo: boolean, foreignFrom: boolean) {
+    return list.map((m, i) => `<div class="mrow2"><select data-f="mres" data-dir="${dir}" data-i="${i}">${RESOURCES.map(r => `<option value="${r}"${r === m.res ? ' selected' : ''}>${RES_INFO[r].name}</option>`).join('')}</select>
+      <label>${foreignTo || foreignFrom ? 'per trip' : 'fill destination to'} <input type="number" min="0" step="10" value="${m.target}" data-f="mt" data-dir="${dir}" data-i="${i}"></label>
+      ${foreignFrom ? '<small class="muted">bought with ₡</small>' : `<label>keep at origin <input type="number" min="0" step="10" value="${m.reserve}" data-f="mr" data-dir="${dir}" data-i="${i}"></label>`}
+      <button data-a="del" data-dir="${dir}" data-i="${i}" class="btn sm">✕</button></div>`).join('');
   }
 
   render() {
-    const s = this.getState(), d = this.draft; if (!d) return;
-    const owned = ALL_SITES.filter(x => s.sites[x.id].owned);
-    const dests = ALL_SITES.filter(x => x.id !== d.from && !canRouteTo(s, x.id));
-    const legs = computeLegs(s, d.from, d.to);
-    const legErr = typeof legs === 'string' ? legs : null;
-    const transports = typeof legs === 'string' ? [] : validTransportsFor(legs);
-    const escorts = typeof legs === 'string' ? [] : validEscortsFor(legs);
-    const toFaction = !!SITE_MAP[d.to]?.faction && !s.sites[d.to].owned;
-    const fac = toFaction ? FACTION_MAP[SITE_MAP[d.to].faction!] : null;
-    const opt = (x: typeof ALL_SITES[number], sel: string) => `<option value="${x.id}"${x.id === sel ? ' selected' : ''}>${esc(x.name)}${x.faction && !s.sites[x.id].owned ? ' (xeno)' : ''} — ${x.view === 'terra' ? 'Terra' : x.view === 'sol' ? 'Sol' : x.view}</option>`;
-    this.el.innerHTML = `<div class="dialog">
-      <h2>${d.editId != null ? 'Edit' : 'New'} Supply Route</h2>
-      <div class="row">
-        <label>From <select data-f="from">${owned.map(x => opt(x, d.from)).join('')}</select></label>
-        <button data-a="swap" class="tiny" title="Swap">⇄</button>
-        <label>To <select data-f="to">${dests.map(x => opt(x, d.to)).join('')}${dests.some(x => x.id === d.to) ? '' : `<option selected value="${d.to}">${esc(SITE_MAP[d.to]?.name ?? '?')}</option>`}</select></label>
-      </div>
-      ${fac ? `<p class="small">Trading with the <b style="color:${fac.color}">${esc(fac.name)}</b>. They want ${fac.wants.map(r => RES_INFO[r].name).join(', ')} (premium price, raises relations & knowledge) and sell ${fac.offers.map(r => RES_INFO[r].name).join(', ')}.</p>` : ''}
-      <div class="rd-path small">${legErr ? `<span class="bad">${esc(legErr)}</span>` : (legs as any[]).map(l => `<span class="leg">${l.type}${l.region ? ` · ${esc(REGION_MAP[l.region].name)} (threat ${Math.round(s.regions[l.region].threat)})` : ''}</span>`).join(' → ')}</div>
-      ${legErr ? '' : `
-      <h3>Transports</h3>
-      <div class="row">
-        <select data-f="transport">${transports.map(u => `<option value="${u}"${u === d.transport ? ' selected' : ''}>${UNIT_MAP[u].name} (idle ${this.freeFor(u)}, cap ${UNIT_MAP[u].cargo})</option>`).join('') || '<option value="">— none can travel this route —</option>'}</select>
-        <label>× <input type="number" min="1" value="${d.transports}" data-f="transports"></label>
-      </div>
-      ${transports.length && !transports.some(u => (s.units[u] ?? 0) > 0) ? `<p class="warn small">You own no ${transports.map(u => UNIT_MAP[u].name).join(' / ')}. Build one first.</p>` : ''}
-      <h3>Escorts</h3>
-      <div class="row">${escorts.map(u => `<label>${UNIT_MAP[u].name} (idle ${this.freeFor(u)}) <input type="number" min="0" value="${d.escorts[u] ?? 0}" data-f="escort" data-u="${u}"></label>`).join('') || '<span class="muted">No escort types can travel this route.</span>'}</div>
-      <h3>Outbound cargo <button data-a="addm" data-dir="out" class="tiny">+ add</button></h3>
-      ${this.manifestRows(d.out, 'out', toFaction, false)}
-      <h3>Return cargo <button data-a="addm" data-dir="back" class="tiny">+ add</button></h3>
-      ${this.manifestRows(d.back, 'back', false, toFaction)}
-      <div class="rd-summary small"></div>`}
-      <div class="rd-error bad"></div>
-      <div class="row end"><button data-a="cancel">Cancel</button><button data-a="ok" class="primary"${legErr ? ' disabled' : ''}>${d.editId != null ? 'Save' : 'Establish route'}</button></div>
-    </div>`;
-    this.renderSummary();
-  }
-
-  private renderSummary() {
-    const s = this.getState(), d = this.draft; if (!d) return;
-    const el = this.el.querySelector('.rd-summary'); if (!el) return;
-    const legs = computeLegs(s, d.from, d.to);
-    if (typeof legs === 'string' || !d.transport) { el.innerHTML = ''; return; }
-    const days = tripDays(s, legs, d.transport);
-    const cap = Math.floor(d.transports * (UNIT_MAP[d.transport].cargo ?? 0) * getMods(s).cargoMult);
-    const risks = legs.filter(l => l.region).map(l => {
-      const reg = REGION_MAP[l.region!], th = s.regions[l.region!].threat;
-      const pow = groupPower(s, d.escorts, reg.shield, true);
-      const raider = th * reg.scale;
-      const chance = Math.min(0.85, th / 100 * (0.25 + legDays(s, l, d.transport) / 25)) * Math.max(0.1, getMods(s).raidChanceMult);
-      return `${esc(reg.name)}: ambush ${Math.round(chance * 100)}%/leg, raiders ≈${Math.round(raider)} vs escort ${Math.round(pow)} ${pow >= raider * 1.4 ? '<span class="good">safe</span>' : pow >= raider * 0.8 ? '<span class="warn">contested</span>' : '<span class="bad">vulnerable</span>'}`;
-    });
-    const docks = [d.from, d.to].filter(x => !(SITE_MAP[x].faction && !s.sites[x].owned)).map(x => {
-      const used = siteDocksUsed(s, x, d.editId ?? undefined);
-      return `${esc(SITE_MAP[x].name)} docks ${used}/${s.sites[x].stats.docks}`;
-    }).join(' · ');
-    el.innerHTML = `Capacity ${cap}/trip · ${days.toFixed(1)} days each way · ${docks}<br>${risks.join('<br>') || '<span class="good">No raid risk on this route.</span>'}`;
+    const s = this.S(), d = this.d; if (!d) return;
+    const U = uni(s);
+    const mine = s.settlements.filter(x => x.owner === 'player');
+    const dests = s.settlements.filter(x => x.id !== d.from && (x.owner === 'player' || (s.factions[x.owner]?.contacted && !x.orbital)));
+    const name = (x: typeof mine[number]) => `${x.name} — ${U.bodies[x.body].name}${x.orbital ? ' orbit' : ''}${x.owner !== 'player' ? ' (xeno)' : ''}`;
+    const k = this.kind();
+    const ok = ['ground', 'water', 'lift', 'tether', 'space', 'ftl'].includes(k);
+    const a = settlementById(s, d.from)!;
+    const to = settlementById(s, d.to);
+    const foreignTo = !!to && to.owner !== 'player';
+    const edit = d.edit != null;
+    const cost = ok && d.transport ? convoyCost(d.transport, d.n) : {};
+    const afford = canAfford(a.stock, cost);
+    const costTxt = Object.entries(cost).map(([r, v]) => `<span class="${(a.stock[r as Res] ?? 0) >= (v as number) ? '' : 'bad'}">${v} ${RES_INFO[r as Res].name.toLowerCase()}</span>`).join(', ');
+    this.el.innerHTML = `<div class="dialog frame"><div class="head">${edit ? 'Edit' : 'New'} supply route</div><div class="body">
+      <div class="row"><label>From <select data-f="from"${edit ? ' disabled' : ''}>${mine.map(x => `<option value="${x.id}"${x.id === d.from ? ' selected' : ''}>${esc(name(x))}</option>`).join('')}</select></label>
+      ${edit ? '' : '<button class="btn sm" data-a="swap">⇄</button>'}
+      <label>To <select data-f="to"${edit ? ' disabled' : ''}>${dests.map(x => `<option value="${x.id}"${x.id === d.to ? ' selected' : ''}>${esc(name(x))}</option>`).join('')}</select></label>
+      ${!edit ? `<label title="Use boats between coastal settlements"><input type="checkbox" data-f="water"${d.water ? ' checked' : ''}> by sea</label>` : ''}</div>
+      <p class="small">${ok ? `Route type: <b>${k}</b>${k === 'tether' ? ' (instant, cannot be raided)' : ''}` : `<span class="bad">${esc(k)}</span>`}</p>
+      ${foreignTo && to ? `<p class="small">Trading with the <b style="color:${FACTION_MAP[to.owner].color}">${FACTION_MAP[to.owner].name}</b>: they want ${FACTION_MAP[to.owner].wants.map(r => RES_INFO[r].name).join(', ')} and sell ${FACTION_MAP[to.owner].offers.map(r => RES_INFO[r].name).join(', ')}.</p>` : ''}
+      ${ok && !edit ? `<h3>Convoy</h3><div class="row"><select data-f="transport">${transportsFor(k as RouteKind).map(t => `<option value="${t}"${t === d.transport ? ' selected' : ''}>${UNIT_MAP[t].name} (cap ${UNIT_MAP[t].cargo})</option>`).join('')}</select>
+        <label>× <input type="number" min="1" max="10" value="${d.n}" data-f="n"></label></div>
+        <p class="small">${esc(a.name)} builds and runs the vehicles: ${costTxt || 'free'}${afford ? '' : ' <span class="bad">(not enough stored)</span>'}.
+        The convoy drives itself and shows on the map. Raiders and beasts can ambush it: clear their camps, guard the road with troops and research convoy armor. A destroyed convoy is rebuilt automatically when ${esc(a.name)} can afford it.</p>` : ''}
+      ${ok && foreignTo ? `<h3>Sell to them <button class="btn sm" data-a="add" data-dir="out">+ add</button></h3>${this.rows(d.out, 'out', foreignTo, false)}
+      <h3>Buy from them <button class="btn sm" data-a="add" data-dir="back">+ add</button></h3>${this.rows(d.back, 'back', false, foreignTo)}` : ''}
+      ${ok && !foreignTo ? '<p class="small">Once the convoy is on the road, both settlements share one stockpile and power grid: no cargo lists to manage. Keep the convoy alive and the link holds.</p>' : ''}
+      <div class="err bad"></div>
+      <div class="row end"><button class="btn" data-a="cancel">Cancel</button><button class="btn gold" data-a="ok"${ok ? '' : ' disabled'}>${edit ? 'Save' : 'Establish route'}</button></div></div></div>`;
   }
 }

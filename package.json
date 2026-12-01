@@ -1,13 +1,13 @@
 {
-  "name": "terra-ascendant",
-  "version": "0.1.0",
-  "description": "A post-apocalyptic space logistics strategy game.",
+  "name": "humanity-evolution",
+  "version": "0.2.0",
+  "description": "Turn-based 3D space strategy: rebuild a ruined Earth, scout procedural worlds, run raid-prone supply lines and meet fifteen alien civilizations.",
   "main": "electron/main.cjs",
   "scripts": {
     "dev": "vite",
     "build": "tsc -p . && vite build",
     "preview": "vite preview",
-    "test": "tsx tests/smoke.ts && tsx tests/bot.ts",
+    "test": "tsx tests/mechanics.ts && tsx tests/sim-check.ts",
     "desktop": "npm run build && electron .",
     "dist:win": "npm run build && electron-builder --win zip --x64",
     "dist:linux": "npm run build && electron-builder --linux AppImage --x64"
@@ -22,10 +22,10 @@
     "vite": "^5.4.11"
   },
   "type": "module",
-  "productName": "Terra Ascendant",
+  "productName": "Humanity Evolution",
   "build": {
-    "appId": "com.terraascendant.game",
-    "productName": "Terra Ascendant",
+    "appId": "com.humanityevolution.game",
+    "productName": "Humanity Evolution",
     "files": [
       "dist/**/*",
       "electron/**/*",
@@ -42,5 +42,11 @@
       "target": "AppImage",
       "category": "Game"
     }
+  },
+  "dependencies": {
+    "@fontsource/exo-2": "^5.1.0",
+    "@fontsource/rajdhani": "^5.1.0",
+    "@types/three": "^0.170.0",
+    "three": "^0.170.0"
   }
 }
