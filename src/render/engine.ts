@@ -20,7 +20,7 @@ import { EVENTS, type SimEvent } from '../sim/units';
 import { pathStyle } from '../sim/progression';
 import { SAT_INFO, satKind, satellitesOver } from '../sim/satellites';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { sandbagRing, applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
+import { satWreck, sandbagRing, applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
 import { findPath, neighbors } from '../world/hex';
@@ -614,7 +614,7 @@ export class Engine {
   private refreshTiles() {
     const s = this.s, U = this.U, bodyId = this.view.id;
     const surf = getSurface(U, bodyId);
-    const sig = (s.explored[bodyId] ?? '') + '|' + s.surveyed.includes(bodyId) + '|' + s.turn + '|' + s.units.length + '|' + s.cleared.length + '|' + (s.sites?.length ?? 0);
+    const sig = (s.explored[bodyId] ?? '') + '|' + s.surveyed.includes(bodyId) + '|' + s.turn + '|' + s.units.length + '|' + s.cleared.length + '|' + (s.sites?.length ?? 0) + '|' + (s.debris?.length ?? 0);
     if (sig === this.fogSig) return;
     this.fogSig = sig;
     const im = this.tileMesh!, cap = this.capMesh!, water = this.waterMesh!;
@@ -698,6 +698,12 @@ export class Engine {
     scatter('mountain', peaks, kind === 'ice' ? '#ffffff' : '#c8b8a8', 2.3);
     scatter('hillrock', hills, rockTint);
     for (let v = 0; v < 3; v++) scatter('rock' + v, stones.filter((_, i) => i % 3 === v), rockTint);
+    // fallen satellites: a scorched wreck with a smoking crater
+    for (const d of s.debris ?? []) {
+      if (d.body !== bodyId || !isExplored(s, bodyId, d.c, d.r)) continue;
+      const p = this.hexPos(bodyId, d), g = satWreck();
+      g.position.copy(p).add(new THREE.Vector3(0.42, 0, -0.32)); g.scale.setScalar(1.3); g.rotation.y = (d.id * 1.7) % 6.28; this.decorations.add(g);   // off to the side so units on the hex don't hide it
+    }
     // expedition sites: an excavation among old ruins, marked by a golden beacon
     for (const site of s.sites ?? []) {
       if (site.body !== bodyId || !isExplored(s, bodyId, site.c, site.r)) continue;

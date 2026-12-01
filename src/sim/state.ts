@@ -143,6 +143,8 @@ export interface GameState {
   pendingEvent?: string | null;
   nextEvent?: number;
   eventsSeen?: string[];
+  /** fallen satellites waiting for an engineer crew to salvage them */
+  debris?: { id: number; body: string; c: number; r: number; name: string; loot: Partial<Record<import('../data/types').Res, number>> }[];
   /** terraformed hexes: "body:c:r" -> terrain */
   terraformed?: Record<string, import('../world/terrain').Terrain>;
   /** expedition sites excavated so far */

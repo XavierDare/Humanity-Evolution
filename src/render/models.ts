@@ -1018,3 +1018,14 @@ export function sandbagRing(radius: number): THREE.Group {
   }
   return g;
 }
+
+/** A satellite that came down: a crumpled craft tipped in a scorched crater, still smoking. */
+export function satWreck(): THREE.Group {
+  const crater = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.28, 0.02, 16), mat('#3a302a', { rough: 1, opacity: 0.8 }));
+  crater.position.y = 0.015;
+  const craft = worldModel(['sat1', 'sat2', 'sat3'][Math.floor(Math.random() * 3)], '#8a8278', 1.3);
+  craft.scale.setScalar(0.7); craft.rotation.set(0.9, 0.4, 0.6); craft.position.set(0, 0.08, 0);
+  const smoke = new THREE.Mesh(new THREE.SphereGeometry(0.14, 8, 6), new THREE.MeshBasicMaterial({ color: '#4a4440', transparent: true, opacity: 0.45, depthWrite: false }));
+  smoke.position.y = 0.4; smoke.userData.pulse = { speed: 0.7 };
+  return G(crater, craft, at3(worldModel('junkpile', '#5a5048'), 0.22, 0, 0.12, 1, 0.35), smoke);
+}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw, researchable as researchableT } from '../src/sim/turn';
 import { addAffinity as addAffinityT, choosePerk as choosePerkT, enactDoctrine as enactDoctrineT, excavate as excavateT, excavateError as excavateErrorT, gainXp as gainXpT, resolveEvent as resolveEventT, tickEvents as tickEventsT } from '../src/sim/progression';
 import { getMods as getModsT } from '../src/sim/state';
-import { deploySatellite as deploySatT } from '../src/sim/satellites';
+import { deploySatellite as deploySatT, salvageWreck as salvageWreckT } from '../src/sim/satellites';
 import { canTrain as canTrainT, deployUnit as deployUnitT } from '../src/sim/economy';
 import { orderTransit as orderTransitT } from '../src/sim/units';
 import { tileVisible as tileVisibleT } from '../src/sim/fog';
@@ -393,6 +393,14 @@ ok(`marines hit raider (raider HP ${s.units.includes(raider) ? raider.hp : 'dead
   endTurn(g);
   assert.ok(!g.units.includes(spy), 'spent satellite is gone');
   assert.ok(!g.units.includes(victim) || victim.hp <= 5, 'the crash hit the unit beneath');
+  // the wreck stays on the hex for an engineer crew to strip
+  const wreck = g.debris?.find(d => d.c === far.c && d.r === far.r);
+  assert.ok(wreck && (wreck.loot.alloys ?? 0) > 0, 'crash leaves a salvageable wreck');
+  g.units = g.units.filter(u => !(u.loc.k === 'surf' && u.loc.c === far.c && u.loc.r === far.r && u.owner !== 'player'));
+  const eng = g.units.find(u => u.type === 'engineer')!; eng.loc = { k: 'surf', body: 'sol:terra', c: far.c, r: far.r }; eng.mp = 2; eng.acted = false;
+  const al0 = cap.stock.alloys ?? 0;
+  assert.equal(salvageWreckT(g, eng), null);
+  assert.ok((cap.stock.alloys ?? 0) > al0 && !g.debris!.includes(wreck!), 'engineers recovered the materials');
   ok(`satellites: solar +${(cap.stats.energyProd - e0).toFixed(1)} energy, comms research and credits, recon vision, nav +1 move, crash`);
 }
 

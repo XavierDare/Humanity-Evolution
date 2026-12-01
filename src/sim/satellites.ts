@@ -1,8 +1,9 @@
 // Satellites: launched to orbit, parked over a hex, they act on the area beneath them until their fuel runs out
 // and they fall out of the sky onto that hex.
 import { UNIT_MAP, type SatKind } from '../data/units';
+import type { Res } from '../data/types';
 import { hexDist, hexesInRange, type Hex } from '../world/hex';
-import { hasTech, log, settlementAt, uni, unitsAt, type GameState, type Settlement, type Unit } from './state';
+import { add, hasTech, log, settlementAt, uni, unitsAt, type GameState, type Settlement, type Unit } from './state';
 import { emit, killUnit } from './units';
 import { refreshExplored } from './fog';
 
@@ -64,6 +65,10 @@ export function tickSatellites(s: GameState) {
 /** Out of fuel: the satellite burns in and strikes the hex it was parked over. */
 function crash(s: GameState, u: Unit, body: string, c: number, r: number) {
   const name = UNIT_MAP[u.type].name;
+  // about half of what it cost survives the fall as recoverable wreckage
+  const loot: Partial<Record<Res, number>> = {};
+  for (const [r, v] of Object.entries(UNIT_MAP[u.type].cost) as [Res, number][]) if (r !== 'fuel') loot[r] = Math.round(v * 0.5);
+  (s.debris ??= []).push({ id: s.nextId++, body, c, r, name, loot });
   killUnit(s, u);
   const b = uni(s).bodies[body];
   let hurt = 0;
@@ -74,5 +79,29 @@ function crash(s: GameState, u: Unit, body: string, c: number, r: number) {
   const st = settlementAt(s, body, c, r);
   if (st) st.integrity = Math.max(1, st.integrity - 10);
   emit({ k: 'crash', body, c, r });
-  log(s, `☄ ${name} ran out of fuel and fell on ${b.name}${st ? `, hitting ${st.name}` : ''}${hurt ? `: ${hurt} unit${hurt > 1 ? 's' : ''} caught in the impact` : ''}.`, 'bad', { body, c, r });
+  log(s, `☄ ${name} ran out of fuel and fell on ${b.name}${st ? `, hitting ${st.name}` : ''}${hurt ? `: ${hurt} unit${hurt > 1 ? 's' : ''} caught in the impact` : ''}. Send an engineer crew to salvage the wreck.`, 'bad', { body, c, r });
+}
+
+// ------------------------------------------------------------ satellite wrecks
+export const debrisAt = (s: GameState, body: string, c: number, r: number) => s.debris?.find(d => d.body === body && d.c === c && d.r === r);
+export function salvageError(s: GameState, u: Unit): string | null {
+  if (u.loc.k !== 'surf') return 'Must be on a planet surface';
+  if (UNIT_MAP[u.type].role !== 'worker') return 'Only engineer crews can salvage a satellite wreck';
+  if (!debrisAt(s, u.loc.body, u.loc.c, u.loc.r)) return 'No satellite wreck here';
+  if (u.mp <= 0 || u.acted) return 'No action left this turn';
+  if (!s.settlements.some(x => x.owner === 'player')) return 'No settlement to send the salvage to';
+  return null;
+}
+/** An engineer crew strips a fallen satellite: its materials go to the nearest of our settlements on that world (else the capital). */
+export function salvageWreck(s: GameState, u: Unit): string | null {
+  const err = salvageError(s, u); if (err) return err;
+  const l = u.loc as Extract<Unit['loc'], { k: 'surf' }>;
+  const d = debrisAt(s, l.body, l.c, l.r)!;
+  const mine = s.settlements.filter(x => x.owner === 'player');
+  const dest = mine.filter(x => !x.orbital && x.body === l.body).sort((a, b) => hexDist(a, l) - hexDist(b, l))[0] ?? mine.find(x => x.id === s.hq) ?? mine[0];
+  for (const [r, v] of Object.entries(d.loot) as [Res, number][]) add(dest.stock, r, v);
+  s.debris = s.debris!.filter(x => x !== d);
+  u.mp = 0; u.acted = true;
+  log(s, `Engineers salvaged the ${d.name} wreck: ${Object.entries(d.loot).map(([r, v]) => `${v} ${r}`).join(', ')} sent to ${dest.name}.`, 'good', { body: l.body, c: l.c, r: l.r });
+  return null;
 }

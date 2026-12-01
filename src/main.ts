@@ -23,7 +23,7 @@ import {
 import { icon } from './ui/icons';
 import { menuHtml, type MenuPage, type MenuState } from './ui/menu';
 import { EVENT_MAP, PATHS, PERKS, type EventEffect } from './data/progression';
-import { SAT_INFO, coverage, deploySatellite } from './sim/satellites';
+import { SAT_INFO, coverage, debrisAt, deploySatellite, salvageWreck } from './sim/satellites';
 import { DEFAULT_LEADER, eventChoiceError, resolveEvent, choosePerk, enactDoctrine, ensureProgression, excavate, excavateError } from './sim/progression';
 import { RouteDialog } from './ui/routeDialog';
 import { audio, type Env } from './audio/audio';
@@ -442,7 +442,7 @@ engine.onHover = p => {
       const fo = falloutAt(s, p.body, p.c, p.r);
       const yl = yieldText(t.t), site = s.sites?.some(x => x.body === p.body && x.c === p.c && x.r === p.r);
       const cov = (['solar', 'comms', 'weather', 'spy', 'nav'] as const).filter(k => coverage(s, k, p.body, p.c, p.r)).map(k => `<span style="color:${SAT_INFO[k].color}">${k}</span>`).join(', ');
-      html = `<h4>${TERRAIN[t.t].name}</h4>${cov ? `<div class="small">Satellite cover: ${cov}</div>` : ''}${yl ? `<div class="dim small">Yield ${yl}</div>` : ''}${site ? '<div style="color:#ffd166">Expedition site: send a scout to excavate</div>' : ''}${fo ? `<div style="color:#c6e85a">${fo >= 1 ? 'Heavy radioactive fallout' : 'Radioactive fallout'}</div>` : ''}${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
+      html = `<h4>${TERRAIN[t.t].name}</h4>${cov ? `<div class="small">Satellite cover: ${cov}</div>` : ''}${yl ? `<div class="dim small">Yield ${yl}</div>` : ''}${site ? '<div style="color:#ffd166">Expedition site: send a scout to excavate</div>' : ''}${debrisAt(s, p.body, p.c, p.r) ? `<div style="color:#ffb070">Fallen ${esc(debrisAt(s, p.body, p.c, p.r)!.name)}: engineers can salvage it</div>` : ''}${fo ? `<div style="color:#c6e85a">${fo >= 1 ? 'Heavy radioactive fallout' : 'Radioactive fallout'}</div>` : ''}${feat ? `<div style="color:${feat.color}">${feat.name}</div>` : ''}${us.map(u => `<div class="kv"><span>${esc(unitLabel(s, u))}</span><span style="color:${u.owner === 'player' ? '#5fd3e6' : '#ff9a8a'}">${esc(OWNER_NAME(s, u.owner))} · ${u.hp}/10</span></div>`).join('')}`;
     }
     const u = sel?.kind === 'unit' ? unitById(s, sel.id) : undefined;
     if (!(u && u.owner === 'player' && u.loc.k === 'surf' && u.loc.body === p.body && !placing && u.route == null)) engine.showPath(null, '');
@@ -620,6 +620,7 @@ document.addEventListener('click', e => {
     case 'findconvoy': { const r = s.routes.find(x => x.id === Number(id)); if (r?.convoy != null) { screen = null; gotoUnit(r.convoy); } break; }
     case 'disband': { const u = un(); askConfirm(`Disband ${UNIT_MAP[u.type].name}?`, 'Disband', () => { killUnit(s, u); sel = null; }); return; }
     case 'satmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); satPlacing = u.id; sel = { kind: 'unit', id: u.id }; toast('Click the hex to park the satellite over.'); } break; }
+    case 'salvage': res(salvageWreck(s, un())); break;
     case 'satover': { const u = un(), st = settlementById(s, Number(arg)); if (st) res(deploySatellite(s, u, st), `${UNIT_MAP[u.type].name} parked over ${st.name}.`); break; }
     case 'landmode': { const u = un(); if (u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; toast('Choose a landing site: click a green hex.'); } break; }
     case 'flyto': res(orderTransit(s, un(), arg)); break;
@@ -729,6 +730,7 @@ window.addEventListener('keydown', e => {
   else if (k === 'm') toggleMute();
   else if (k === 'e' && u?.owner === 'player' && u.loc.k === 'surf' && u.route == null) toggleExplore(u);
   else if (k === 'c' && u?.owner === 'player') clearOrders(u);
+  else if (k === 'v' && u?.owner === 'player') { const err = salvageWreck(s, u); if (err) toast(err, false); }
   else if (k === 'q' && u?.owner === 'player') { queueMode = !queueMode; setQueueMode(queueMode); }
   else if (k === 'z' && u?.owner === 'player') { const err = razeLair(s, u); if (err) toast(err, false); }
   else if (k === 'u' && u?.owner === 'player') { const c = u.loc.k === 'aboard' ? unitById(s, u.loc.carrier) : u; if (c && UNIT_MAP[c.type].troops) { const err = unloadCarrier(s, c); toast(err ?? 'Troops deployed.', !err); } }

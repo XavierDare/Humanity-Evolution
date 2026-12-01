@@ -21,7 +21,7 @@ import { REFIT_COST, refitError, lairFor, razeError, boardError, carriersFor, pa
 import { buildingPortrait, unitPortrait } from './portraits';
 import { BACKGROUNDS, DOCTRINES, LEADER_XP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
 import { doctrineError, excavateError, siteAt } from '../sim/progression';
-import { REPOSITION_FUEL, SAT_INFO, deployError, maxFuel } from '../sim/satellites';
+import { REPOSITION_FUEL, SAT_INFO, debrisAt, deployError, maxFuel, salvageError } from '../sim/satellites';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export const fmt = (n: number | null | undefined, d = 0) => {
@@ -190,6 +190,7 @@ function unitPanel(s: GameState, u: Unit) {
         : u.mp > 0 ? 'Click a hex to move, a red hex to attack. Shift+click queues waypoints.' : 'No movement left this turn. Orders given now start next turn.');
       if (d.role === 'colony') actions += act('found', 'found', s.settlements.some(x => x.owner === 'player') ? 'Found outpost here' : 'Found the capital here (the survivors settle for good)', 'F', { id: u.id, cls: 'gold', dis: canFoundAt(s, l.body, l.c, l.r) });
       if (u.type === 'marines' && !u.refit && hasTech(s, 'w_laser')) actions += act('refit', 'energy', `Refit with M13 Gauss rifles: damage becomes energy (${Object.entries(REFIT_COST).map(([r, v]) => `${v} ${r}`).join(', ')}, inside a settlement)`, '', { id: u.id, cls: 'gold', dis: refitError(s, u) });
+      if (debrisAt(s, l.body, l.c, l.r)) { const dw = debrisAt(s, l.body, l.c, l.r)!; actions += act('salvage', 'scrap', `Salvage the ${dw.name} wreck: ${Object.entries(dw.loot).map(([r, v]) => `${v} ${r}`).join(', ')} (engineers)`, 'V', { id: u.id, cls: 'gold', dis: salvageError(s, u) }); }
       if (siteAt(s, l.body, l.c, l.r)) actions += act('excavate', 'search', 'Excavate this expedition site: research, artifacts, supplies... or an ambush (scouts only)', 'X', { id: u.id, cls: 'gold', dis: excavateError(s, u) });
       if (lairFor(s, u)) actions += act('raze', 'fire', 'Raze and pillage this lair: nothing spawns here again (raider camps yield their loot)', 'Z', { id: u.id, cls: 'red', dis: razeError(s, u) });
       for (const c of carriersFor(s, u)) actions += act('board', 'vehicle', `Board the ${UNIT_MAP[c.type].name} (${passengers(s, c).length}/${UNIT_MAP[c.type].troops} aboard)`, '', { id: u.id, arg: String(c.id), cls: 'gold', dis: boardError(s, u, c) });
