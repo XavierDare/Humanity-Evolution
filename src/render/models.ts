@@ -324,9 +324,9 @@ function importedUnit(key: string, c: string): THREE.Group | null {
     case 'robots': return fireTeam(c, [[0.14, 0.06], [-0.08, 0.15], [-0.06, -0.14]], 'robot');
     case 'heavyteam': {
       // one gunner kneeling on the tripod machine gun, two support troops (ammo bearer and rifleman) beside him
-      const g = fireTeam(c, [[-0.06, 0.17], [-0.1, -0.16]], ['heavy_lmg', 'marine_r1']);
-      const mg = staticModel(VEHICLES, 'mgturret'); mg.scale.setScalar(0.44); mg.position.set(0.13, 0, 0); g.add(mg);
-      const gunner = trooper(c, 0.04, 0, 0, 0.7, undefined, 'soldier');
+      const g = fireTeam(c, [[-0.1, 0.17], [-0.14, -0.16]], ['heavy_lmg', 'marine_r1']);
+      const mg = staticModel(VEHICLES, 'mgturret'); mg.scale.setScalar(0.44); mg.rotation.y = Math.PI / 2; mg.position.set(0.15, 0, 0); g.add(mg);   // model's barrel runs along +z: turn it to the squad's front (+x)
+      const gunner = trooper(c, -0.06, 0, 0, 0.7, undefined, 'soldier');
       for (const m of [...gunner.children]) if (m.userData.tag === 2) gunner.remove(m);   // both hands on the gun, rifle slung out of sight
       gunner.userData.trooper.pose = 'kneel';
       g.add(gunner);

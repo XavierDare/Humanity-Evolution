@@ -13,7 +13,7 @@ import { BUILDING_MAP, bkind } from '../data/buildings';
 import { FACTION_MAP, laneId } from '../data/factions';
 import { TERRAIN, FEATURE_INFO } from '../world/terrain';
 import { bodyPos, getSurface, tileAt, type Universe } from '../world/gen';
-import { HEX_SIZE, hexToWorld, type Hex } from '../world/hex';
+import { HEX_SIZE, hexToWorld, hexesInRange as hexesInRangeW, type Hex } from '../world/hex';
 import { mulberry, hashStr } from '../world/rng';
 import { uni, type GameState, type Unit } from '../sim/state';
 import { EVENTS, type SimEvent } from '../sim/units';
@@ -834,15 +834,22 @@ export class Engine {
   }
 
   /** Civilians (the owner's PSX civilian pack) and forklifts going about a settlement. */
-  private spawnCitizens(st: GameState['settlements'][number], spots: THREE.Vector3[]) {
+  private spawnCitizens(st: GameState['settlements'][number], allSpots: THREE.Vector3[]) {
+    // walkers stay on dry land: only spots joined by a straight line over land are connected
+    const surf = getSurface(this.U, st.body);
+    const near = hexesInRangeW(st, st.radius + 2, surf.w, surf.h).map(h => ({ h, p: hexToWorld(h.c, h.r) }));
+    const dry = (x: number, z: number) => { let best = near[0], bd = Infinity; for (const n of near) { const d = (n.p.x - x) ** 2 + (n.p.z - z) ** 2; if (d < bd) { bd = d; best = n; } } return !!best && !TERRAIN[tileAt(surf, best.h.c, best.h.r).t].water; };
+    const spots = allSpots.filter(p => dry(p.x, p.z));
     if (spots.length < 2) return;
+    const links = spots.map((a, i) => spots.map((b, j) => j).filter(j => j !== i && [0.2, 0.35, 0.5, 0.65, 0.8].every(k => dry(a.x + (spots[j].x - a.x) * k, a.z + (spots[j].z - a.z) * k))));
     const n = Math.min(24, Math.round(st.pop * 0.8) + 2);
     const r = mulberry(st.id * 7919);
     for (let i = 0; i < n; i++) {
       const cart = i % 6 === 5;
       const m = cart ? forkliftModel() : civilianModel(Math.floor(r() * 6));
       m.traverse(o => { o.castShadow = false; });
-      m.userData.walk = { a: Math.floor(r() * spots.length), b: Math.floor(r() * spots.length), t: r(), speed: (cart ? 0.18 : 0.1) * (0.7 + r() * 0.6), spots, cart, off: new THREE.Vector3((r() - 0.5) * 0.5, 0, (r() - 0.5) * 0.5) };
+      const a = Math.floor(r() * spots.length), b = links[a].length ? links[a][Math.floor(r() * links[a].length)] : a;
+      m.userData.walk = { a, b, t: r(), speed: (cart ? 0.18 : 0.1) * (0.7 + r() * 0.6), spots, links, cart, off: new THREE.Vector3((r() - 0.5) * 0.16, 0, (r() - 0.5) * 0.16) };
       this.ambient.add(m);
     }
   }
@@ -1520,7 +1527,7 @@ export class Engine {
     for (const m of this.ambient.children) {
       const w = m.userData.walk; if (!w) continue;
       w.t += dt * w.speed;
-      if (w.t >= 1) { w.t = 0; w.a = w.b; w.b = Math.floor(Math.random() * w.spots.length); }
+      if (w.t >= 1) { w.t = 0; w.a = w.b; const l = w.links?.[w.a] ?? []; w.b = l.length ? l[Math.floor(Math.random() * l.length)] : w.a; }
       const A = w.spots[w.a] as THREE.Vector3, B = w.spots[w.b] as THREE.Vector3;
       m.position.lerpVectors(A, B, w.t).add(w.off);
       m.position.y = Math.min(A.y, B.y) + 0.005 + (w.cart ? 0 : Math.abs(Math.sin(w.t * 40)) * 0.008);   // models stand on their feet/wheels
@@ -1721,6 +1728,15 @@ export class Engine {
   }
 
   // ------------------------------------------------------------ picking
+  /** The terrain hex under the cursor among a ray's hits, if any. */
+  private groundHex(hits: THREE.Intersection[]): Extract<Pick, { kind: 'hex' }> | null {
+    for (const hit of hits) {
+      let o: THREE.Object3D | null = hit.object;
+      while (o && !o.userData.pickHex) o = o.parent;
+      if (o && hit.instanceId !== undefined) { const surf = getSurface(this.U, o.userData.pickHex); return { kind: 'hex', body: o.userData.pickHex, c: hit.instanceId % surf.w, r: Math.floor(hit.instanceId / surf.w) }; }
+    }
+    return null;
+  }
   pickAt(cx: number, cy: number): Pick | null {
     const rect = this.renderer.domElement.getBoundingClientRect();
     const ndc = new THREE.Vector2(((cx - rect.left) / rect.width) * 2 - 1, -((cy - rect.top) / rect.height) * 2 + 1);
@@ -1736,7 +1752,12 @@ export class Engine {
       }
       if (o.userData.pick) {
         const p = o.userData.pick as Pick;
-        // clicking a building/unit on the surface also identifies its hex
+        // a settlement's improvements and defenses stand on other hexes: clicking one means that hex, not the city centre
+        if (p.kind === 'settlement') {
+          const st = this.s.settlements.find(x => x.id === p.id);
+          const ground = this.groundHex(hits);
+          if (st && ground && (ground.c !== st.c || ground.r !== st.r)) return ground;
+        }
         return p;
       }
     }
