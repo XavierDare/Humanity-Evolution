@@ -126,7 +126,7 @@ export const UNITS: UnitDef[] = [
   { id: 'raiders', name: 'Scavenger Band', cat: 'land', role: 'combat', desc: 'Wasteland raiders. They hunt convoys and steal cargo.',
     cost: {}, turns: 0, facility: 'none', mp: 4, sight: 3, atk: 4, nrg: 0, def: 3, shield: 0, model: 'technical', radProof: true },
   { id: 'stalker', name: 'Ash Stalker', cat: 'land', role: 'combat', desc: 'Mutated pack predator of the fallout zones.',
-    cost: {}, turns: 0, facility: 'none', mp: 3, sight: 2, atk: 4, nrg: 0, def: 3, shield: 0, model: 'beast', radProof: true },
+    cost: {}, turns: 0, facility: 'none', mp: 3, sight: 2, atk: 4, nrg: 0, def: 3, shield: 0, model: 'stalker', radProof: true },
   { id: 'drone', name: 'Vharr Sentinel Drone', cat: 'land', role: 'combat', desc: 'Derelict alien guardian, still defending its wreck.',
     cost: {}, turns: 0, facility: 'none', mp: 2, sight: 2, atk: 6, nrg: 4, def: 6, shield: 0.5, model: 'drone', robot: true, radProof: true },
   { id: 'xenobeast', name: 'Xeno Beast', cat: 'land', role: 'combat', desc: 'Territorial alien megafauna.',

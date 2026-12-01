@@ -1,8 +1,11 @@
-# Convert .blend / .fbx to .usdc with Blender (textures exported alongside).
+# Convert .blend / .fbx / .obj / .gltf to .usdc with Blender (textures exported alongside).
 import sys, bpy, os
 src, dst = sys.argv[1], sys.argv[2]
 if src.endswith('.blend'):
     bpy.ops.wm.open_mainfile(filepath=src)
+elif src.lower().endswith(('.gltf', '.glb')):
+    bpy.ops.wm.read_factory_settings(use_empty=True)
+    bpy.ops.import_scene.gltf(filepath=src)
 elif src.lower().endswith('.obj'):
     bpy.ops.wm.read_factory_settings(use_empty=True)
     bpy.ops.wm.obj_import(filepath=src)

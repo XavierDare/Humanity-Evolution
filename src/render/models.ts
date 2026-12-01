@@ -18,6 +18,7 @@ import { CHAR_RECON_C } from './assets/char_recon_c';
 import { CHAR_HAZMAT_F } from './assets/char_hazmat_f';
 import { VEHICLES } from './assets/vehicles';
 import { PROPS } from './assets/props';
+import { SKETCHFAB } from './assets/sketchfab';
 
 // ------------------------------------------------------------ materials
 const matCache = new Map<string, THREE.MeshStandardMaterial>();
@@ -315,6 +316,62 @@ export const ruinGeometries = (i: number) => staticGeometries(PROPS, `ruin${i}`)
 export const civilianModel = (i: number) => staticModel(PROPS, `civ${i % 6}`, 1.25);
 export const forkliftModel = () => staticModel(PROPS, 'forklift', 1.3);
 
+// ------------------------------------------------------------ Sketchfab models (CC BY, see docs/CREDITS.md)
+const sf = (key: string, scale = 1, bright = 1.35) => { const g = staticModel(SKETCHFAB, key, bright); g.scale.setScalar(scale); return g; };
+/**
+ * The construction-worker model comes in a T-pose: swing each arm down around its shoulder once, when the
+ * geometry is first built, so the crew stands naturally.
+ */
+function relaxedWorker() {
+  const key = 'engineer_relaxed';
+  if (!staticGeo.has(key)) {
+    const src = staticGeometries(SKETCHFAB, 'engineer');
+    const box = new THREE.Box3();
+    for (const g of src) { g.computeBoundingBox(); box.union(g.boundingBox!); }
+    const H = box.max.y - box.min.y, lateralX = box.max.x - box.min.x > box.max.z - box.min.z;
+    const cx = (box.max.x + box.min.x) / 2, cz = (box.max.z + box.min.z) / 2;
+    const ys = box.min.y + 0.8 * H, so = 0.1 * H, ang = 1.25;
+    staticGeo.set(key, src.map(g => {
+      const out = g.clone(), p = out.getAttribute('position') as THREE.BufferAttribute;
+      for (let i = 0; i < p.count; i++) {
+        const lat = lateralX ? p.getX(i) - cx : p.getZ(i) - cz, y = p.getY(i);
+        if (Math.abs(lat) < so || y < box.min.y + 0.55 * H) continue;
+        const sg = Math.sign(lat), dl = lat - sg * so, dy = y - ys;
+        const a = -sg * ang, c = Math.cos(a), sn = Math.sin(a);
+        const nl = sg * so + dl * c - dy * sn, ny = ys + dl * sn + dy * c;
+        if (lateralX) p.setX(i, nl + cx); else p.setZ(i, nl + cz);
+        p.setY(i, ny);
+      }
+      p.needsUpdate = true; out.computeVertexNormals(); out.userData.tag = g.userData.tag;
+      return out;
+    }));
+  }
+  const m = staticMat.get('1.35') ?? staticModel(SKETCHFAB, 'engineer').children.map(c => (c as THREE.Mesh).material)[0] as THREE.Material;
+  const g = new THREE.Group();
+  for (const geo of staticGeo.get(key)!) { const mesh = new THREE.Mesh(geo, m); mesh.castShadow = true; g.add(mesh); }
+  return g;
+}
+function sfUnit(key: string, c: string): THREE.Group | null {
+  switch (key) {
+    case 'engineer': return G(...[[0.07, 0.07, 0.3], [-0.08, -0.06, -0.5]].map(([x, z, yaw], i) => { const w = relaxedWorker(); w.position.set(x, 0, z); w.rotation.y = yaw; w.userData.trooper = undefined; return bob(w, 0.004, 3 + i); }));
+    case 'heli': { const h = sf('heli'); h.position.y = 0.28; return G(bob(h, 0.025, 1.4)); }
+    case 'boat': return bob(G(sf('boat')), 0.012, 1.1);
+    case 'barge': return bob(G(sf('barge')), 0.01, 0.9);
+    case 'stalker': return G(sf('stalker'));
+    case 'beast': return G(sf('xbeast', 1, 2.2));   // the source texture is very dark
+    case 'xinfantry': return G(...[[0.09, 0.08], [-0.09, -0.08]].map(([x, z]) => { const a = sf('xinf'); a.position.set(x, 0, z); return a; }));
+    case 'probe': return G(sf('ship3', 0.7));
+    case 'lifter': return G(sf('freighter2', 0.8));
+    case 'lander': return G(sf('lander'));
+    case 'corvette': return G(sf('fighter2'));
+    case 'gunship': return G(sf('fighter'));
+    case 'freighter': return G(sf('freighter'));
+    case 'foldfreighter': return G(sf('freighter', 1.15));
+  }
+  void c;
+  return null;
+}
+
 // ------------------------------------------------------------ units
 /** Units built from the owner's imported models. */
 function importedUnit(key: string, c: string): THREE.Group | null {
@@ -352,7 +409,7 @@ function importedUnit(key: string, c: string): THREE.Group | null {
 
 export function unitModel(key: string, color: string): THREE.Group {
   const c = color;
-  const imported = importedUnit(key, c);
+  const imported = importedUnit(key, c) ?? sfUnit(key, c);
   if (imported) return imported;
   switch (key) {
     // ---------- infantry

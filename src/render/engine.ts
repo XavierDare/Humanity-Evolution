@@ -1102,7 +1102,7 @@ export class Engine {
       const A = auv ? auv.obj.position.clone() : D.clone().add(new THREE.Vector3(0.8, 0, 0));
       const atk = this.s.units.find(u => u.id === e.attacker);
       const ad = e.attType ? UNIT_MAP[e.attType] : atk ? UNIT_MAP[atk.type] : null;
-      const melee = !!ad && ad.model === 'beast' || ad?.model === 'leviathan';
+      const melee = !!ad && (ad.model === 'beast' || ad.model === 'stalker') || ad?.model === 'leviathan';
       const energy = e.attEnergy ?? (!!ad && ad.nrg > ad.atk);
       const dir = D.clone().sub(A).setY(0);
       if (auv) { auv.lunge = { dir: dir.clone().normalize(), t: 0, dist: melee ? Math.min(0.75, dir.length() * 0.6) : 0.18 }; auv.yaw = Math.atan2(-dir.z, dir.x); }

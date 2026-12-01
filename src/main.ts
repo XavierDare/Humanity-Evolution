@@ -97,6 +97,7 @@ function handleMenu(a: string, id: string) {
   switch (a) {
     case 'menu-new': menu.page = 'new'; break;
     case 'menu-settings': menu.page = 'settings'; break;
+    case 'menu-credits': menu.page = 'credits'; break;
     case 'menu-back': menu.page = 'main'; break;
     case 'menu-diff': menu.difficulty = id as Difficulty; break;
     case 'menu-pace': menu.pace = id as Pace; break;

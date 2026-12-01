@@ -2,8 +2,9 @@
 // continue / load the saved game, and settings (sound, interface layout).
 import { DIFFICULTY, PACE, type Difficulty, type Pace } from '../sim/state';
 import { icon } from './icons';
+import { CREDITS } from './credits';
 
-export type MenuPage = 'main' | 'new' | 'settings';
+export type MenuPage = 'main' | 'new' | 'settings' | 'credits';
 export interface MenuState {
   page: MenuPage;
   difficulty: Difficulty;
@@ -30,6 +31,13 @@ export function menuHtml(m: MenuState, settingsBody: string) {
       <input id="mm-seed" class="mm-input" inputmode="numeric" placeholder="random" value="${esc(m.seed)}">
       <div class="mm-row">${btnM('menu-back', 'Back')}${btnM('menu-start', `${icon('newgame', '', 18)} Start`, 'gold big')}</div></div>`;
   }
+  if (m.page === 'credits') {
+    return `<div class="mm-panel">${title}<h2>Credits</h2>
+      <p class="mm-note">3D models from Sketchfab, licensed under <a href="http://creativecommons.org/licenses/by/4.0/" target="_blank" rel="noopener">CC BY 4.0</a>. They were converted to flat-shaded low-poly meshes (decimated, recoloured, rescaled and reoriented).</p>
+      <table class="mm-credits">${CREDITS.map(c => `<tr><td>${esc(c.use)}</td><td><a href="${esc(c.url)}" target="_blank" rel="noopener">${esc(c.title)}</a></td><td>${esc(c.author)}</td></tr>`).join('')}</table>
+      <p class="mm-note">Other models, music and textures were supplied by the project owner.</p>
+      <div class="mm-row">${btnM('menu-back', 'Back', 'gold')}</div></div>`;
+  }
   if (m.page === 'settings') {
     return `<div class="mm-panel">${title}<h2>Settings</h2>${settingsBody}<div class="mm-row">${btnM('menu-back', 'Back', 'gold')}</div></div>`;
   }
@@ -42,7 +50,7 @@ export function menuHtml(m: MenuState, settingsBody: string) {
       ${m.inGame ? btnM('menu-save', `${icon('save', '', 18)} Save game`, 'big') : ''}
       ${btnM('menu-settings', `${icon('settings', '', 18)} Settings`, 'big')}
     </div>
-    <p class="mm-foot">Turn-based strategy · saves stay in this browser</p></div>`;
+    <p class="mm-foot">Turn-based strategy · saves stay in this browser · <a href="#" data-act="menu-credits">Credits</a></p></div>`;
 }
 
 function btnM(act: string, label: string, cls = '', dis: string | null = null) {
