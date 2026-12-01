@@ -10,7 +10,7 @@ import { GROUND } from './assets/ground';
 import { audio, type SfxName } from '../audio/audio';
 import { UNIT_MAP } from '../data/units';
 import { BUILDING_MAP, bkind } from '../data/buildings';
-import { FACTION_MAP, laneId } from '../data/factions';
+import { FACTION_HOME, FACTION_MAP, laneId } from '../data/factions';
 import { TERRAIN, FEATURE_INFO } from '../world/terrain';
 import { bodyPos, getSurface, tileAt, type Universe } from '../world/gen';
 import { HEX_SIZE, hexToWorld, hexesInRange as hexesInRangeW, type Hex } from '../world/hex';
@@ -20,7 +20,7 @@ import { EVENTS, type SimEvent } from '../sim/units';
 import { pathStyle } from '../sim/progression';
 import { SAT_INFO, satKind, satellitesOver } from '../sim/satellites';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { satWreck, sandbagRing, tintModel, applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, unitModelKey, worldGeometries } from './models';
+import { alienCityModel, satWreck, sandbagRing, tintModel, applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, unitModelKey, worldGeometries } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
 import { findPath, neighbors } from '../world/hex';
@@ -809,6 +809,10 @@ export class Engine {
         model.traverse(o => { o.userData.pick = { kind: 'settlement', id: st.id }; });
         this.root.add(model); this.pickables.push(model);
       };
+      if (FACTION_MAP[st.owner] && !st.orbital) {   // alien civilizations build in their own style (models.ts alienCityModel)
+        const city = alienCityModel(st.owner, FACTION_HOME[st.owner]?.capital === st.name, st.id);
+        city.scale.setScalar(0.56); city.position.set(centre.x, cy, centre.z); add(city);
+      } else
       for (const bl of st.buildings) {
         const def = BUILDING_MAP[bl.type];
         const kind = bkind(bl.type);

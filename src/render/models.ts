@@ -1106,3 +1106,71 @@ export function tintModel<T extends THREE.Object3D>(model: T, color: string, amo
   model.traverse(o => { const m = o as THREE.Mesh; if (!m.isMesh || !m.material) return; const mat2 = (m.material as THREE.MeshStandardMaterial).clone(); mat2.color = mat2.color.clone().lerp(c, amount); if (mat2.emissive) { mat2.emissive = c.clone().multiplyScalar(0.15); } m.material = mat2; });
   return model;
 }
+
+// ------------------------------------------------------------ alien cities: one architecture per civilization
+type CityStyle = 'crystal' | 'hive' | 'grove' | 'coral' | 'fortress' | 'bazaar' | 'machine' | 'precursor' | 'ethereal' | 'lumen' | 'nomad' | 'warren' | 'titan';
+const CITY_STYLE: Record<string, { style: CityStyle; base: string; accent: string }> = {
+  vharr: { style: 'fortress', base: '#4a2626', accent: '#ff4a3a' }, ossuan: { style: 'crystal', base: '#a8c0ff', accent: '#d8f0ff' },
+  talkesh: { style: 'bazaar', base: '#b89a5a', accent: '#ffd27a' }, drenn: { style: 'hive', base: '#5a4a2a', accent: '#c8ff4a' },
+  aelith: { style: 'ethereal', base: '#c8b8e8', accent: '#f0c0ff' }, korrgan: { style: 'fortress', base: '#45454e', accent: '#ffb070' },
+  synthari: { style: 'machine', base: '#33443f', accent: '#80ffc0' }, myrrhani: { style: 'grove', base: '#4a3a24', accent: '#c8ff9a' },
+  ghultar: { style: 'warren', base: '#6a5040', accent: '#ff9a6a' }, pelagi: { style: 'coral', base: '#2a6a8a', accent: '#ff9a8a' },
+  quorr: { style: 'crystal', base: '#4a4a5a', accent: '#5fe8ff' }, veyru: { style: 'nomad', base: '#7a5a48', accent: '#ff7a7a' },
+  lumen: { style: 'lumen', base: '#22303e', accent: '#fff6a0' }, hruun: { style: 'titan', base: '#6a6250', accent: '#d0c090' },
+  sere: { style: 'precursor', base: '#8a9aa0', accent: '#a0ffff' },
+};
+/** One structure of a civilization's architecture; `big` for the landmark at the centre. */
+function cityPiece(style: CityStyle, B: string, A: string, big: boolean, i: number): THREE.Group {
+  const k = big ? 1.8 : 1, base = mat(B, { rough: 0.7 }), glow = M.teamGlow(A, 2.2), metal = mat(B, { metal: 0.55, rough: 0.35 });
+  switch (style) {
+    case 'crystal': return G(...[[0, 0, 1], [0.08, 0.06, 0.65], [-0.07, 0.05, 0.55], [0.02, -0.08, 0.5]].map(([x, z, h], j) =>
+      P(oct(), mat(j ? A : B, { metal: 0.3, rough: 0.15, emissive: A, glow: j ? 0.9 : 0.4 }), [x * k, h * 0.42 * k, z * k], [0.16 * k, h * 0.85 * k, 0.16 * k], { r: [0, j, 0.15 * j] })));
+    case 'hive': return G(P(sph(10, 8), base, [0, 0.16 * k, 0], [0.42 * k, 0.36 * k, 0.42 * k]), P(sph(8, 6), base, [0.12 * k, 0.32 * k, 0], [0.2 * k, 0.26 * k, 0.2 * k]),
+      ...[0, 1, 2].map(j => P(sph(6, 4), glow, [Math.cos(j * 2.1) * 0.19 * k, 0.12 * k, Math.sin(j * 2.1) * 0.19 * k], 0.05 * k)));
+    case 'grove': return G(P(cyl(7, 0.6), base, [0, 0.2 * k, 0], [0.09 * k, 0.4 * k, 0.09 * k]),
+      ...[[0, 0.48, 0, 0.42], [0.12, 0.38, 0.08, 0.28], [-0.1, 0.36, -0.08, 0.26]].map(([x, y, z, r]) => P(sph(8, 6), mat(A, { rough: 0.8 }), [x * k, y * k, z * k], [r * k, r * 0.7 * k, r * k])),
+      pulse(P(sph(6, 4), M.teamGlow('#ffe08a', 2), [0.06 * k, 0.3 * k, 0.1 * k], 0.04 * k), 1.1));
+    case 'coral': return G(...[[0, 0, 0.55], [0.1, 0.06, 0.38], [-0.08, -0.05, 0.42], [0.05, -0.1, 0.3]].map(([x, z, h], j) =>
+      P(cyl(7, 0.35), mat(j % 2 ? A : B, { rough: 0.6, emissive: A, glow: 0.3 }), [x * k, h * 0.5 * k, z * k], [0.1 * k, h * k, 0.1 * k], { r: [0.2 * j, 0, -0.15 * j] })),
+      P(torus(0.12, 16), mat(B, { rough: 0.5 }), [0, 0.04 * k, 0], [0.34 * k, 0.34 * k, 0.34 * k], { r: [H, 0, 0] }));
+    case 'fortress': return G(P(rbox(0.05), metal, [0, 0.16 * k, 0], [0.4 * k, 0.32 * k, 0.4 * k]),
+      P(taper(0.5, 1), metal, [0, 0.42 * k, 0], [0.22 * k, 0.22 * k, 0.22 * k]), P(cone(4), mat(B, { metal: 0.6 }), [0, 0.64 * k, 0], [0.08 * k, 0.24 * k, 0.08 * k]),
+      ...[-1, 1].map(sx => P(cone(4), metal, [sx * 0.22 * k, 0.36 * k, 0.2 * k], [0.05 * k, 0.22 * k, 0.05 * k])), P(rbox(0.05), glow, [0.21 * k, 0.24 * k, 0], [0.01, 0.06 * k, 0.12 * k]));
+    case 'bazaar': return G(P(cyl(10), base, [0, 0.1 * k, 0], [0.38 * k, 0.2 * k, 0.38 * k]), P(sph(10, 6), mat(A, { rough: 0.4 }), [0, 0.22 * k, 0], [0.36 * k, 0.24 * k, 0.36 * k]),
+      ...[0, 1].map(j => P(rbox(0.04), mat(['#8a6a3a', '#5a7a8a'][j], { rough: 0.6 }), [(j ? -0.26 : 0.28) * k, 0.06 * k, (j ? 0.16 : -0.12) * k], [0.16 * k, 0.12 * k, 0.1 * k], { r: [0, j, 0] })));
+    case 'machine': return G(P(rbox(0.02), metal, [0, 0.24 * k, 0], [0.26 * k, 0.48 * k, 0.26 * k]),
+      ...[0.12, 0.26, 0.4].map(y => P(rbox(0.01), glow, [0, y * k, 0.135 * k], [0.2 * k, 0.015, 0.01])), P(rbox(0.02), metal, [0.2 * k, 0.1 * k, 0.1 * k], [0.14 * k, 0.2 * k, 0.14 * k]));
+    case 'precursor': return G(P(taper(0.3, 1), mat(B, { metal: 0.4, rough: 0.3 }), [0, 0.32 * k, 0], [0.18 * k, 0.64 * k, 0.18 * k]),
+      spin(at(P(torus(0.05, 28), glow, [0, 0, 0], 0.36 * k, { r: [H, 0, 0] }), 0, 0.42 * k, 0), 0.4 + i * 0.1, 'z'), P(hex(), base, [0, 0.03, 0], [0.4 * k, 0.06, 0.4 * k]));
+    case 'ethereal': return G(P(cone(6), mat(B, { rough: 0.3, opacity: 0.85 }), [0, 0.2 * k, 0], [0.12 * k, 0.4 * k, 0.12 * k], { r: [Math.PI, 0, 0] }),
+      bob(at(P(sph(10, 8), M.teamGlow(A, 2.6), [0, 0, 0], 0.16 * k), 0, 0.52 * k, 0), 0.03, 1 + i * 0.2),
+      spin(at(P(torus(0.04, 24), mat(A, { emissive: A, glow: 1.2, opacity: 0.8 }), [0, 0, 0], 0.32 * k, { r: [H, 0, 0] }), 0, 0.52 * k, 0), 0.6, 'y'));
+    case 'lumen': return G(P(cyl(6, 0.4), base, [0, 0.16 * k, 0], [0.05 * k, 0.32 * k, 0.05 * k]),
+      ...[[0, 0.38, 0, 0.18], [0.14, 0.26, 0.06, 0.11], [-0.12, 0.24, -0.08, 0.1]].map(([x, y, z, r], j) => pulse(P(sph(8, 6), M.teamGlow(A, 2.8), [x * k, y * k, z * k], r * k), 0.7 + j * 0.3)));
+    case 'nomad': return G(P(cone(6), mat(A, { rough: 0.85 }), [0, 0.16 * k, 0], [0.4 * k, 0.32 * k, 0.4 * k]),
+      P(cyl(8), mat('#9a9a9a', { metal: 0.5 }), [0.24 * k, 0.18 * k, 0.12 * k], [0.1 * k, 0.36 * k, 0.1 * k]), P(sph(8, 6), mat('#b0b0b0', { metal: 0.5 }), [0.24 * k, 0.38 * k, 0.12 * k], 0.1 * k));
+    case 'warren': return G(P(sph(8, 6), base, [0, 0.08 * k, 0], [0.46 * k, 0.3 * k, 0.46 * k]), P(sph(6, 4), mat('#141010'), [0.18 * k, 0.07 * k, 0], [0.12 * k, 0.12 * k, 0.12 * k]),
+      ...[0, 1, 2].map(j => P(oct(), glow, [Math.cos(j * 2.2) * 0.2 * k, 0.2 * k, Math.sin(j * 2.2) * 0.2 * k], 0.06 * k)));
+    case 'titan': return G(...[[0, 0], [0.22, 0.1], [-0.2, 0.08]].map(([x, z], j) => P(rbox(0.04), mat(B, { rough: 0.85 }), [x * k, (j ? 0.2 : 0.32) * k, z * k], [0.12 * k, (j ? 0.4 : 0.64) * k, 0.12 * k])),
+      P(rbox(0.04), mat(B, { rough: 0.85 }), [0, 0.6 * k, 0.05 * k], [0.56 * k, 0.08 * k, 0.12 * k]), P(rbox(0.02), glow, [0, 0.42 * k, 0.07 * k], [0.06 * k, 0.06 * k, 0.01]));
+  }
+}
+/** A civilization's city on one hex: a landmark, a ring of its own structures, and (capitals) a statue of one of its people. */
+export function alienCityModel(fid: string, capital: boolean, seed: number): THREE.Group {
+  const S = CITY_STYLE[fid] ?? { style: 'machine', base: '#555', accent: FACTION_MAP[fid]?.color ?? '#fff' };
+  const g = G(P(hex(), mat(S.base, { rough: 0.9 }), [0, 0.02, 0], [1.55, 0.04, 1.55]));
+  g.add(cityPiece(S.style, S.base, S.accent, true, 0));
+  const n = capital ? 7 : 4;
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * Math.PI * 2 + (seed % 7) * 0.3, rr = 0.48 + ((seed + i * 13) % 5) * 0.03;
+    const p = cityPiece(S.style, S.base, S.accent, false, i + 1);
+    p.scale.setScalar(0.75 + ((seed + i * 7) % 4) * 0.1);
+    g.add(at(p, Math.cos(a) * rr, 0, Math.sin(a) * rr, -a));
+  }
+  if (capital && ALIENS[`a_${fid}_inf`]) {   // a statue of one of their people on a plinth beside the landmark
+    const statue = staticModel(ALIENS, `a_${fid}_inf`, 1.1); statue.scale.setScalar(0.55); statue.position.set(0.28, 0.08, 0.28);
+    statue.traverse(o => { const m = o as THREE.Mesh; if (m.isMesh) m.material = mat(S.accent, { metal: 0.6, rough: 0.35 }); });
+    g.add(P(cyl(8), mat(S.base, { rough: 0.6 }), [0.28, 0.04, 0.28], [0.16, 0.08, 0.16]), statue);
+  }
+  return g;
+}
