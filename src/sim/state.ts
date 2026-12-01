@@ -56,6 +56,10 @@ export interface Settlement {
   integrity: number;      // 0-100; captured/destroyed at 0
   founded: number;
   stats: SettlementStats;
+  /** Settlements linked by working supply routes share one stockpile object; this marks which pool it is. */
+  poolId?: number;
+  /** Energy ratio of the whole pooled network last turn (power is shared too). */
+  poolEnergy?: number;
 }
 
 export interface SettlementStats {

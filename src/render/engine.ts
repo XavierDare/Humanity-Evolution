@@ -1125,10 +1125,25 @@ export class Engine {
         // each soldier keeps his own step: bob, lean into the march, sway the rifle; breathe at rest
         for (const tr of troopers) {
           const q = t + tr.userData.trooper.phase;
-          tr.position.y = Math.abs(Math.sin(q * 8.5)) * 0.03 * mv;
-          tr.rotation.z = -0.1 * mv + Math.sin(q * 8.5) * 0.03 * mv;
-          tr.rotation.x = Math.sin(q * 4.25) * 0.05 * mv;
-          tr.scale.y = 1 + Math.sin(q * 1.9) * 0.01 * (1 - mv);
+          const stride = Math.sin(q * 5.5);                         // one full step cycle per ~1.1 s
+          tr.position.y = Math.abs(Math.cos(q * 5.5)) * 0.012 * mv;  // body rises over each planted foot
+          tr.rotation.z = -0.06 * mv;                                // lean into the march
+          tr.scale.y = 1 + Math.sin(q * 1.9) * 0.008 * (1 - mv);     // breathing at rest
+          const B = tr.userData.bones as Record<string, THREE.Bone> | undefined;
+          if (!B) continue;
+          // legs: thighs swing opposite each other, knees bend as the leg comes forward, feet stay level
+          B.thighL.rotation.z = stride * 0.5 * mv;
+          B.thighR.rotation.z = -stride * 0.5 * mv;
+          const kneeL = (0.12 + 0.7 * Math.max(0, Math.cos(q * 5.5 + 0.6))) * mv, kneeR = (0.12 + 0.7 * Math.max(0, -Math.cos(q * 5.5 + 0.6))) * mv;
+          B.shinL.rotation.z = -kneeL; B.shinR.rotation.z = -kneeR;
+          B.footL.rotation.z = kneeL - stride * 0.5 * mv; B.footR.rotation.z = kneeR + stride * 0.5 * mv;
+          // arms keep the rifle up but bob with the stride; torso counter-twists; head steadies
+          B.upperR.rotation.z = Math.sin(q * 11) * 0.04 * mv; B.upperL.rotation.z = -Math.sin(q * 11) * 0.04 * mv;
+          B.foreR.rotation.z = Math.sin(q * 11 + 0.5) * 0.03 * mv;
+          B.spine.rotation.y = stride * 0.1 * mv; B.head.rotation.y = -stride * 0.08 * mv;
+          B.hips.rotation.y = -stride * 0.08 * mv;
+          // idle: weight shift and a glance around
+          if (mv < 0.5) { B.spine.rotation.z = Math.sin(q * 0.7) * 0.03 * (1 - mv); B.head.rotation.y += Math.sin(q * 0.43) * 0.25 * (1 - mv); }
         }
       } else if (uv.cat === 'infantry') {
         h.position.y = Math.abs(Math.sin(ph * 9)) * 0.045 * mv + Math.sin(ph * 1.8) * 0.004 * (1 - mv);

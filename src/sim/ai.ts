@@ -59,8 +59,10 @@ function surfaceAI(s: GameState, u: Unit) {
       if (TERRAIN[tileAt(getSurface(uni(s), l.body), o.loc.c, o.loc.r).t].water !== (d.cat === 'water') && !d.amphib) continue;
       const myP = attackPower(s, u, od.shield), theirP = defensePower(s, o) * 0.7 + attackPower(s, o, d.shield) * 0.5;
       const odds = myP / Math.max(0.1, theirP);
-      if (odds < 0.6 * (1 / brain.aggression) && od.role !== 'transport') continue;
-      let score = 10 - dist + odds * 2;
+      // only hopeless fights are refused; humans are the main quarry, other monsters and bands are second choice
+      const human = o.owner === 'player';
+      if (odds < (human ? 0.3 : 0.55) / brain.aggression && od.role !== 'transport') continue;
+      let score = 10 - dist + Math.min(odds, 2) * 2 + (human ? 5 : -2);
       if (brain.prefersCargo && od.role === 'transport') score += 6 + cargoTotal(o.cargo) / 20;
       targets.push({ u: o, h: { c: o.loc.c, r: o.loc.r }, score });
     }

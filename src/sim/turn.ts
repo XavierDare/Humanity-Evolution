@@ -8,7 +8,7 @@ import {
   type GameState, type Settlement,
 } from './state';
 import { getSurface } from '../world/gen';
-import { tickSettlement, newSettlement, footprint, improvementSpots } from './economy';
+import { tickSettlement, newSettlement, footprint, improvementSpots, poolNetworks, settlePools } from './economy';
 import { aiTurn, populateWorld, turretFire } from './ai';
 import { tickRoutes, continueFtlConvoys } from './logistics';
 import { advanceSpace, autoExplore, continueOrders, emit, moveCost, spawnUnit } from './units';
@@ -144,7 +144,9 @@ function upkeep(s: GameState) {
   for (const u of [...s.units]) if (u.loc.k === 'transit' || u.loc.k === 'ftl') advanceSpace(s, u);
   continueFtlConvoys(s);
   tickRoutes(s);
+  poolNetworks(s);
   for (const st of [...s.settlements]) tickSettlement(s, st);
+  settlePools(s);
   turretFire(s);
   tickResearch(s);
   // orbital surveys

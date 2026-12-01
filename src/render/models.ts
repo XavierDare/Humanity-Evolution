@@ -199,20 +199,25 @@ function soldierGeometries() {
   if (soldierGeo) return soldierGeo;
   const b64 = (s: string) => Uint8Array.from(atob(s), ch => ch.charCodeAt(0));
   const pos = new Int16Array(b64(SOLDIER.positions).buffer), col = b64(SOLDIER.colors), idx = new Uint16Array(b64(SOLDIER.indices).buffer);
+  const si = b64(SOLDIER.skinIndex), sw = b64(SOLDIER.skinWeight);
   // vertex colours were sampled from sRGB textures: convert to linear for lighting
   const lin = (v: number) => { const c = v / 255; return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4); };
   soldierGeo = SOLDIER.parts.map(p => {
-    const f = new Float32Array(p.vn * 3), c = new Float32Array(p.vn * 3);
+    const f = new Float32Array(p.vn * 3), c = new Float32Array(p.vn * 3), ki = new Uint16Array(p.vn * 4), kw = new Float32Array(p.vn * 4);
     for (let i = 0; i < p.vn * 3; i++) { f[i] = pos[p.v0 * 3 + i] * SOLDIER.scale; c[i] = lin(col[p.v0 * 3 + i]); }
+    for (let i = 0; i < p.vn * 4; i++) { ki[i] = si[p.v0 * 4 + i]; kw[i] = sw[p.v0 * 4 + i] / 255; }
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(f, 3));
     g.setAttribute('color', new THREE.BufferAttribute(c, 3));
+    g.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(ki, 4));
+    g.setAttribute('skinWeight', new THREE.BufferAttribute(kw, 4));
     g.setIndex(new THREE.BufferAttribute(idx.slice(p.i0, p.i0 + p.in), 1));
     g.computeVertexNormals();
     return { tag: p.tag, geo: g };
   });
   return soldierGeo;
 }
+/** One soldier: skinned meshes on his own 15-bone skeleton, so the engine can swing his legs and arms. */
 function trooper(team: string, x: number, z: number, yaw: number, phase: number) {
   let mats = soldierMats.get(team);
   if (!mats) {
@@ -223,10 +228,24 @@ function trooper(team: string, x: number, z: number, yaw: number, phase: number)
     soldierMats.set(team, mats);
   }
   const g = new THREE.Group();
-  // no self-shadowing: at this size the shadow map texels are bigger than the soldier and would black him out
-  for (const p of soldierGeometries()) { const m = new THREE.Mesh(p.geo, mats[p.tag]); m.castShadow = true; m.receiveShadow = false; g.add(m); }
+  const bones = SOLDIER.bones.map(b => { const bone = new THREE.Bone(); bone.name = b.name; return bone; });
+  SOLDIER.bones.forEach((b, i) => {
+    const pp = b.parent >= 0 ? SOLDIER.bones[b.parent].pos : [0, 0, 0];
+    bones[i].position.set(b.pos[0] - pp[0], b.pos[1] - pp[1], b.pos[2] - pp[2]);
+    if (b.parent >= 0) bones[b.parent].add(bones[i]);
+  });
+  g.add(bones[0]);
+  g.updateMatrixWorld(true);
+  const skeleton = new THREE.Skeleton(bones);
+  for (const p of soldierGeometries()) {
+    const m = new THREE.SkinnedMesh(p.geo, mats[p.tag]);
+    // no self-shadowing: at this size the shadow map texels are bigger than the soldier and would black him out
+    m.castShadow = true; m.receiveShadow = false; m.frustumCulled = false;
+    g.add(m); m.bind(skeleton);
+  }
   g.position.set(x, 0, z); g.rotation.y = yaw;
   g.userData.trooper = { phase };
+  g.userData.bones = Object.fromEntries(bones.map(b => [b.name, b]));
   return g;
 }
 /** A squad of five in a loose wedge, point man ahead. */

@@ -117,8 +117,9 @@ export class RouteDialog {
         <label>× <input type="number" min="1" max="10" value="${d.n}" data-f="n"></label></div>
         <p class="small">${esc(a.name)} builds and runs the vehicles: ${costTxt || 'free'}${afford ? '' : ' <span class="bad">(not enough stored)</span>'}.
         The convoy drives itself and shows on the map. Raiders and beasts can ambush it: clear their camps, guard the road with troops and research convoy armor. A destroyed convoy is rebuilt automatically when ${esc(a.name)} can afford it.</p>` : ''}
-      ${ok ? `<h3>Outbound cargo <button class="btn sm" data-a="add" data-dir="out">+ add</button></h3>${this.rows(d.out, 'out', foreignTo, false)}
-      <h3>Return cargo <button class="btn sm" data-a="add" data-dir="back">+ add</button></h3>${this.rows(d.back, 'back', false, foreignTo)}` : ''}
+      ${ok && foreignTo ? `<h3>Sell to them <button class="btn sm" data-a="add" data-dir="out">+ add</button></h3>${this.rows(d.out, 'out', foreignTo, false)}
+      <h3>Buy from them <button class="btn sm" data-a="add" data-dir="back">+ add</button></h3>${this.rows(d.back, 'back', false, foreignTo)}` : ''}
+      ${ok && !foreignTo ? '<p class="small">Once the convoy is on the road, both settlements share one stockpile and power grid: no cargo lists to manage. Keep the convoy alive and the link holds.</p>' : ''}
       <div class="err bad"></div>
       <div class="row end"><button class="btn" data-a="cancel">Cancel</button><button class="btn gold" data-a="ok"${ok ? '' : ' disabled'}>${edit ? 'Save' : 'Establish route'}</button></div></div></div>`;
   }

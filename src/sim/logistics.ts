@@ -8,7 +8,7 @@ import {
   add, canAfford, getMods, log, pay, settlementById, uni, unitById,
   type GameState, type ManifestItem, type Route, type RouteKind, type Settlement, type Unit,
 } from './state';
-import { hasFacility } from './economy';
+import { hasFacility, poolNetworks } from './economy';
 import { killUnit, moveCost, orderJump, orderTransit, spawnUnit, walk } from './units';
 
 export const PRICES: Record<Res, number> = {
@@ -95,6 +95,7 @@ export function createRoute(s: GameState, fromId: number, toId: number, opts: { 
   };
   convoy.route = r.id;
   s.routes.push(r);
+  poolNetworks(s);
   loadAt(s, r, convoy, a, b, r.out);
   log(s, `New ${kind} route: ${r.name} (${n}× ${UNIT_MAP[opts.transport].name}).`);
   return r;
@@ -114,6 +115,7 @@ export function deleteRoute(s: GameState, id: number) {
     killUnit(s, c);
   }
   s.routes = s.routes.filter(x => x.id !== id);
+  poolNetworks(s);
 }
 
 /** Replace a lost convoy (or add vehicles to a running one), paid by the origin. */
@@ -127,6 +129,7 @@ export function reassignConvoy(s: GameState, r: Route, n: number): string | null
   if (existing) { existing.count += n; r.n = existing.count; return null; }
   const c = spawnUnit(s, r.transport, 'player', homeLoc(from), { count: n, route: r.id, mp: 0 });
   r.convoy = c.id; r.phase = 'out'; r.n = n; r.down = 0;
+  poolNetworks(s);
   return null;
 }
 
@@ -136,6 +139,14 @@ function amountAt(st: Settlement, r: Res) { return r === 'colonists' ? st.pop : 
 function loadAt(s: GameState, route: Route, c: Unit, origin: Settlement, dest: Settlement, manifest: ManifestItem[]) {
   let cap = Math.floor(c.count * (UNIT_MAP[c.type].cargo ?? 0) * getMods(s).cargoMult);
   const m = getMods(s);
+  if (!isForeign(origin) && !isForeign(dest)) {
+    // our own network shares one stockpile: the convoy simply carries a slice of it (which is what raiders can steal)
+    const pool = Object.entries(origin.stock).filter(([r, v]) => r !== 'colonists' && (v ?? 0) > 5) as [Res, number][];
+    const total = pool.reduce((a, [, v]) => a + v, 0);
+    if (total <= 0) return;
+    for (const [r, v] of pool) { const amt = Math.floor(Math.min(v * 0.5, cap * v / total)); if (amt > 0) { origin.stock[r] = v - amt; add(c.cargo, r, amt); } }
+    return;
+  }
   for (const it of manifest) {
     if (cap <= 0) break;
     const space = it.res === 'colonists' ? COLONIST_SPACE : 1;

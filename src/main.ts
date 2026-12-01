@@ -10,7 +10,7 @@ import { type LogEntry, isHostile, migrate, settlementAt, settlementById, uni, u
 import { newGame, endTurn, startResearch, researchable, hqOf, OWNER_NAME, OBJECTIVES } from './sim/turn';
 import { attackHex, autoExplore, canFoundAt, clearOrders, foundSettlement, killUnit, moveCost, orderJump, orderTransit, pathTo, queueMove, reachableHexes, spaceAttack, unitLabel } from './sim/units';
 import { findPath } from './world/hex';
-import { cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
+import { poolNetworks, cancelQueue, engineerBusy, enqueueUnit, foundStation, placeBuilding, startImprovement, validHexes } from './sim/economy';
 import { deleteRoute, reassignConvoy } from './sim/logistics';
 import { declareWar, sendEnvoy, signAccord } from './sim/diplomacy';
 import { isExplored, unitVisible } from './sim/fog';
@@ -37,7 +37,7 @@ const popups: PopupData[] = [];
 let logCursor = s.turn === 1 ? 0 : s.log.length;
 
 function load(): GameState | null {
-  try { const raw = localStorage.getItem(SAVE_KEY); return raw ? migrate(JSON.parse(raw)) : null; } catch { return null; }
+  try { const raw = localStorage.getItem(SAVE_KEY); const g = raw ? migrate(JSON.parse(raw)) : null; if (g) poolNetworks(g); return g; } catch { return null; }
 }
 function save(quiet = false) {
   try { localStorage.setItem(SAVE_KEY, JSON.stringify(s)); if (!quiet) toast('Game saved.'); } catch { if (!quiet) toast('Could not save: browser storage is unavailable.', false); }
@@ -447,7 +447,7 @@ document.addEventListener('click', e => {
     }
     case 'newroute': screen = null; dialog.open(arg ? { to: Number(arg) } : id ? { from: Number(id) } : {}); return;
     case 'editroute': dialog.open({ edit: Number(id) }); return;
-    case 'toggleroute': { const r = s.routes.find(x => x.id === Number(id)); if (r) r.active = !r.active; break; }
+    case 'toggleroute': { const r = s.routes.find(x => x.id === Number(id)); if (r) { r.active = !r.active; poolNetworks(s); } break; }
     case 'delroute': askConfirm('Delete this route? Its cargo returns home and half the vehicles\' value is recovered.', 'Delete route', () => deleteRoute(s, Number(id))); return;
     case 'refill': { const r = s.routes.find(x => x.id === Number(id))!; res(reassignConvoy(s, r, r.n), 'New convoy on the road.'); break; }
     case 'envoy': res(sendEnvoy(s, id), 'Envoy dispatched.'); break;

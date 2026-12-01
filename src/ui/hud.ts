@@ -36,22 +36,39 @@ const btn = (act: string, label: string, o: { id?: string | number; arg?: string
 const hpColor = (hp: number) => (hp > 6 ? '#8fd16a' : hp > 3 ? '#ffc04d' : '#ff6b5e');
 const mine = (s: GameState) => s.settlements.filter(x => x.owner === 'player');
 
+// ------------------------------------------------------------ supply networks
+/** Each distinct stockpile (a pooled network, or a lone settlement) once, with a readable label. */
+export function networks(s: GameState) {
+  const out: { stock: Stock; members: Settlement[]; label: string; net: (r: Res) => number }[] = [];
+  for (const st of mine(s)) {
+    const n = out.find(x => x.stock === st.stock);
+    if (n) n.members.push(st); else out.push({ stock: st.stock, members: [st], label: '', net: () => 0 });
+  }
+  for (const n of out) {
+    const hq = n.members.find(x => x.id === s.hq) ?? n.members[0];
+    n.label = n.members.length > 1 ? `${hq.name} network (${n.members.length})` : hq.name;
+    n.net = (r: Res) => n.members.reduce((a, x) => a + (x.stats.net[r] ?? 0), 0);
+  }
+  return out;
+}
+
 // ------------------------------------------------------------ top bar
 export function topBar(s: GameState) {
   const sts = mine(s);
+  const nets = networks(s);
   const show: Res[] = ['food', 'water', 'scrap', 'alloys', 'rare', 'components', 'salvage', 'fuel', 'exotics'];
   const items = show.map(r => {
-    const total = sts.reduce((a, x) => a + (x.stock[r] ?? 0), 0);
+    const total = nets.reduce((a, n) => a + (n.stock[r] ?? 0), 0);
     const net = sts.reduce((a, x) => a + (x.stats.net[r] ?? 0), 0);
-    const rows = sts.filter(x => (x.stock[r] ?? 0) > 0.5 || Math.abs(x.stats.net[r] ?? 0) > 0.05)
-      .map(x => `<div class="kv"><span>${esc(x.name)}</span><span>${fmt(x.stock[r] ?? 0)} <span class="${dcls(x.stats.net[r] ?? 0)}">${sgn(x.stats.net[r] ?? 0)}</span></span></div>`).join('');
-    return `<div class="rv"${tip(`<h4>${RES_INFO[r].name}</h4><div class="dim small">Each settlement keeps its own stockpile. Move goods with supply routes.</div>${rows || '<div class="dim">None stored</div>'}`)}>${resIco(r)}<b>${fmt(total)}</b><i class="${dcls(net)}">${sgn(net)}</i></div>`;
+    const rows = nets.filter(n => (n.stock[r] ?? 0) > 0.5 || Math.abs(n.net(r)) > 0.05)
+      .map(n => `<div class="kv"><span>${esc(n.label)}</span><span>${fmt(n.stock[r] ?? 0)} <span class="${dcls(n.net(r))}">${sgn(n.net(r))}</span></span></div>`).join('');
+    return `<div class="rv"${tip(`<h4>${RES_INFO[r].name}</h4><div class="dim small">Settlements linked by supply routes share one stockpile. Unlinked settlements keep their own.</div>${rows || '<div class="dim">None stored</div>'}`)}>${resIco(r)}<b>${fmt(total)}</b><i class="${dcls(net)}">${sgn(net)}</i></div>`;
   });
   const eNet = sts.reduce((a, x) => a + x.stats.energyProd - x.stats.energyCons, 0);
   const pop = totalPop(s), housing = sts.reduce((a, x) => a + x.stats.housing, 0);
   const rr = researchRate(s);
   const credit = pop * 0.2;
-  items.push(`<div class="rv"${tip('<h4>Energy surplus</h4>Power is local to each settlement. A shortage slows every building there.' + sts.map(x => `<div class="kv"><span>${esc(x.name)}</span><span class="${x.stats.energyRatio < 1 ? 'bad' : ''}">${fmt(x.stats.energyProd, 1)} / ${fmt(x.stats.energyCons, 1)}</span></div>`).join(''))}><span style="color:#ffd166">${icon('energy', '', 16)}</span><b class="${eNet < 0 ? 'bad' : ''}">${sgn(eNet)}</b></div>`);
+  items.push(`<div class="rv"${tip('<h4>Energy surplus</h4>Power is shared across each supply network. A shortage slows every building on it.' + sts.map(x => `<div class="kv"><span>${esc(x.name)}</span><span class="${x.stats.energyRatio < 1 ? 'bad' : ''}">${fmt(x.stats.energyProd, 1)} / ${fmt(x.stats.energyCons, 1)}</span></div>`).join(''))}><span style="color:#ffd166">${icon('energy', '', 16)}</span><b class="${eNet < 0 ? 'bad' : ''}">${sgn(eNet)}</b></div>`);
   items.push(`<div class="rv"${tip(`<h4>Research</h4>${fmt(rr, 1)} points per turn from labs and command centres.`)}><span style="color:#7fc8ff">${icon('research', '', 16)}</span><b>${fmt(rr, 1)}</b></div>`);
   items.push(`<div class="rv"${tip('<h4>Credits</h4>Used for envoys and buying from xeno traders. Earned from population and trade.')}><span style="color:#f4d995">${icon('credits', '', 16)}</span><b>${fmt(s.credits)}</b><i class="good">+${fmt(credit, 1)}</i></div>`);
   items.push(`<div class="rv"${tip(`<h4>Population</h4>${fmt(pop, 1)}k people in ${sts.length} settlements, housing for ${fmt(housing)}k.`)}><span style="color:#e6edf3">${icon('pop', '', 16)}</span><b>${fmt(pop, 1)}k</b><i class="dim">/${fmt(housing)}</i></div>`);
@@ -353,7 +370,7 @@ export function cityDrawer(s: GameState, st: Settlement, tab: string) {
     body += `<div class="cat">Structures ${st.orbital ? `(${st.buildings.length}/${maxModules(st)} modules)` : `(radius ${st.radius})`}</div>` + [...groups].map(([t, g]) => `<div class="q">${esc(BUILDING_MAP[t].name)} ×${g.n}${g.b ? ` <span class="warn small">${g.b} under construction</span>` : ''}</div>`).join('');
   }
   return `<div class="head">${icon(st.orbital ? 'station' : 'city', '', 14)} ${st.orbital ? 'Station' : 'Settlement'} management<span class="sp"></span><button class="btn sm" data-act="closecity">${icon('close', '', 12)}</button></div>
-    <div class="banner"><div class="pop">${Math.round(st.pop)}</div><div><h2>${st.id === s.hq ? '★ ' : ''}${esc(st.name)}</h2><div class="small dim">Housing ${fmt(st.stats.housing)} · Integrity ${Math.round(st.integrity)}% · Docks ${docksUsed(s, st)}/${st.stats.docks}${st.stats.starving ? ' · <span class="bad">STARVING</span>' : ''}</div></div></div>
+    <div class="banner"><div class="pop">${Math.round(st.pop)}</div><div><h2>${st.id === s.hq ? '★ ' : ''}${esc(st.name)}</h2><div class="small dim">Housing ${fmt(st.stats.housing)} · Integrity ${Math.round(st.integrity)}% · Docks ${docksUsed(s, st)}/${st.stats.docks}${st.stats.starving ? ' · <span class="bad">STARVING</span>' : ''}</div>${(() => { const n = networks(s).find(x => x.stock === st.stock); return n && n.members.length > 1 ? `<div class="small" style="color:#5fd3e6">Shares the ${esc(n.label)} stockpile</div>` : ''; })()}</div></div>
     <div class="yields">${yields}</div>
     <div class="tabs">${[['build', 'Buildings'], ['units', 'Units'], ['info', 'Stockpile']].map(([k, l]) => `<div class="tab${tab === k ? ' on' : ''}" data-act="citytab" data-id="${k}">${l}</div>`).join('')}</div>
     <div class="drawer-body">${body}</div>`;
@@ -421,16 +438,20 @@ function techTree(s: GameState) {
 }
 
 function logistics(s: GameState) {
-  if (!s.routes.length) return '<p class="dim">No supply routes yet. Every settlement keeps its own stockpile: nothing moves unless a convoy carries it. Click <b>New route</b>.</p>';
-  return `<table class="tbl"><tr><th>Route</th><th>Type</th><th>Convoy</th><th>Outbound</th><th>Return</th><th>Aboard</th><th>Record</th><th></th></tr>${s.routes.map(r => {
+  const nets = networks(s);
+  const netHtml = `<div class="cat">Supply networks</div><p class="dim small">Settlements linked by a supply route with its convoy on the road share one stockpile and one power grid. If raiders destroy a convoy, that link is cut until the convoy is rebuilt.</p>
+    <table class="tbl"><tr><th>Network</th><th>Settlements</th><th>Storage</th></tr>${nets.map(n => `<tr><td><b>${esc(n.label)}</b></td><td>${n.members.map(x => esc(x.name)).join(', ')}</td><td>${fmt(n.members.reduce((a, x) => a + x.stats.storage, 0))}</td></tr>`).join('')}</table>`;
+  if (!s.routes.length) return netHtml + '<p class="dim">No supply routes yet. Link a new outpost to your capital with <b>New route</b> to share resources.</p>';
+  return netHtml + `<div class="cat" style="margin-top:12px">Routes</div><table class="tbl"><tr><th>Route</th><th>Type</th><th>Convoy</th><th>Trade</th><th>Carrying</th><th>Record</th><th></th></tr>${s.routes.map(r => {
     const c = unitById(s, r.convoy);
-    const man = (l: typeof r.out) => l.map(m => `<span class="cost">${resIco(m.res, 13)}≤${m.target}</span>`).join('') || '<span class="dim">—</span>';
+    const man = (l: typeof r.out) => l.map(m => `<span class="cost">${resIco(m.res, 13)}${m.target}</span>`).join('') || '<span class="dim">—</span>';
+    const foreign = settlementById(s, r.to)?.owner !== 'player';
     return `<tr><td><b>${esc(r.name)}</b>${r.active ? '' : ' <span class="warn small">paused</span>'}</td><td>${r.kind}</td>
       <td>${c ? `${c.count}× ${esc(UNIT_MAP[r.transport].name)} <span class="dim">(${r.phase === 'out' ? 'outbound' : 'returning'})</span>` : `<span class="bad">destroyed</span> <span class="dim small">rebuilt when affordable</span> ${btn('refill', 'Rebuild now', { id: r.id, cls: 'sm' })}`}</td>
-      <td>${man(r.out)}</td><td>${man(r.back)}</td>
+      <td>${foreign ? `sell ${man(r.out)} buy ${man(r.back)}` : '<span class="dim">shared pool</span>'}</td>
       <td>${c ? Object.entries(c.cargo).filter(([, v]) => v).map(([k, v]) => `<span class="cost">${resIco(k as Res, 13)}${fmt(v as number)}</span>`).join('') || '<span class="dim">empty</span>' : ''}</td>
       <td class="small">${r.stats.trips} trips · ${fmt(r.stats.delivered)} delivered${r.stats.stolen ? ` · <span class="bad">${fmt(r.stats.stolen)} stolen</span>` : ''}${r.stats.lost ? ` · <span class="bad">${r.stats.lost} lost</span>` : ''}</td>
-      <td style="white-space:nowrap">${btn('findconvoy', 'Find', { id: r.id, cls: 'sm', dis: c ? null : 'No convoy' })}${btn('editroute', 'Edit', { id: r.id, cls: 'sm' })}${btn('toggleroute', r.active ? 'Pause' : 'Resume', { id: r.id, cls: 'sm' })}${btn('delroute', icon('close', '', 12), { id: r.id, cls: 'sm red' })}</td></tr>`;
+      <td style="white-space:nowrap">${btn('findconvoy', 'Find', { id: r.id, cls: 'sm', dis: c ? null : 'No convoy' })}${foreign ? btn('editroute', 'Edit', { id: r.id, cls: 'sm' }) : ''}${btn('toggleroute', r.active ? 'Pause' : 'Resume', { id: r.id, cls: 'sm' })}${btn('delroute', icon('close', '', 12), { id: r.id, cls: 'sm red' })}</td></tr>`;
   }).join('')}</table>`;
 }
 

@@ -258,6 +258,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
   eProd *= mm('energyMult');
   stats.energyProd = eProd; stats.energyCons = eCons;
   stats.energyRatio = eCons > 0 ? Math.min(1, eProd / eCons) : 1;
+  if (st.poolEnergy !== undefined && st.owner === 'player') stats.energyRatio = st.poolEnergy;   // shared grid
   for (const b of active) {
     const d = BUILDING_MAP[b.type];
     if (d.energy > 0 && !d.research && !d.outputs) continue;
@@ -307,8 +308,7 @@ export function tickSettlement(s: GameState, st: Settlement) {
   }
   for (const r of Object.keys(st.stock) as Res[]) {
     const v = st.stock[r] ?? 0;
-    if (v > stats.storage) st.stock[r] = stats.storage;
-    if (v < 0) st.stock[r] = 0;
+    if (v < 0) st.stock[r] = 0;   // storage caps are applied per pool in settlePools
   }
   stats.net = net;
   st.stats = stats;
@@ -391,3 +391,58 @@ export function foundStation(s: GameState, st: Settlement, name: string): string
 }
 
 export const isExploredHex = isExplored;
+
+// ------------------------------------------------------------ pooled supply networks
+/** Player settlements that share this settlement's stockpile. */
+export const poolOf = (s: GameState, st: Settlement) => s.settlements.filter(x => x.stock === st.stock);
+
+/**
+ * Settlements connected by an active supply route whose convoy is on the road form one network and share a single
+ * stockpile (the same object). Call after routes change, after loading, and every turn. When a link breaks (convoy
+ * destroyed, route paused or deleted) the pool is split by each member's share of the network's storage.
+ */
+export function poolNetworks(s: GameState) {
+  const mine = s.settlements.filter(x => x.owner === 'player');
+  const up = new Map<number, number>(mine.map(x => [x.id, x.id]));
+  const find = (a: number): number => { while (up.get(a) !== a) a = up.get(a)!; return a; };
+  for (const r of s.routes) {
+    if (!r.active || r.convoy == null || !up.has(r.from) || !up.has(r.to)) continue;
+    const a = find(r.from), b = find(r.to); if (a !== b) up.set(Math.max(a, b), Math.min(a, b));
+  }
+  // existing pools: members that were sharing (same object, or same poolId after a save/load round trip)
+  const groups = new Map<string, { stock: Stock; members: Settlement[] }>();
+  for (const x of mine) {
+    const key = x.poolId != null ? `p${x.poolId}` : `s${x.id}`;
+    const g = groups.get(key);
+    if (g) g.members.push(x); else groups.set(key, { stock: x.stock, members: [x] });
+  }
+  const cap = (x: Settlement) => Math.max(100, x.stats.storage || 100);
+  const comps = new Map<number, Settlement[]>();
+  for (const x of mine) { const r = find(x.id); (comps.get(r) ?? comps.set(r, []).get(r)!).push(x); }
+  const fresh = new Map<number, Stock>();
+  for (const [root] of comps) fresh.set(root, {});
+  for (const g of groups.values()) {
+    const total = g.members.reduce((a, x) => a + cap(x), 0);
+    const byComp = new Map<number, number>();
+    for (const x of g.members) byComp.set(find(x.id), (byComp.get(find(x.id)) ?? 0) + cap(x));
+    for (const [root, w] of byComp) for (const [r, v] of Object.entries(g.stock) as [Res, number][]) add(fresh.get(root)!, r, v * w / total);
+  }
+  for (const [root, members] of comps) for (const x of members) { x.stock = fresh.get(root)!; x.poolId = members.length > 1 ? root : undefined; }
+}
+
+/** After production: cap each pool at the network's combined storage and share power across the network. */
+export function settlePools(s: GameState) {
+  const seen = new Set<Stock>();
+  for (const st of s.settlements) {
+    if (st.owner !== 'player' || seen.has(st.stock)) continue;
+    seen.add(st.stock);
+    const members = poolOf(s, st);
+    const storage = members.reduce((a, x) => a + x.stats.storage, 0);
+    for (const r of Object.keys(st.stock) as Res[]) st.stock[r] = Math.max(0, Math.min(storage, st.stock[r] ?? 0));
+    const prod = members.reduce((a, x) => a + x.stats.energyProd, 0), cons = members.reduce((a, x) => a + x.stats.energyCons, 0);
+    const ratio = cons > 0 ? Math.min(1, prod / cons) : 1;
+    for (const x of members) x.poolEnergy = members.length > 1 ? ratio : undefined;
+  }
+  // non-player settlements keep their own caps
+  for (const st of s.settlements) if (st.owner !== 'player') for (const r of Object.keys(st.stock) as Res[]) st.stock[r] = Math.max(0, Math.min(st.stats.storage, st.stock[r] ?? 0));
+}

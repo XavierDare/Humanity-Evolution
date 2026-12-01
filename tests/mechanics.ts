@@ -34,11 +34,15 @@ ok(`outpost founded at ${site.c},${site.r}`);
 
 // 2. ground route: the origin pays for the trucks, which then drive themselves
 hq.stock.alloys = 400; hq.stock.food = 400; hq.stock.scrap = 400;
-const scrapBefore = hq.stock.scrap;
-const r = createRoute(s, hq.id, outpost.id, { transport: 'hauler', n: 2, out: [{ res: 'alloys', target: 100, reserve: 50 }], back: [] });
+const scrapBefore = (hq.stock.scrap ?? 0) + (outpost.stock.scrap ?? 0);
+assert.notEqual(hq.stock, outpost.stock, 'separate stockpiles before linking');
+const r = createRoute(s, hq.id, outpost.id, { transport: 'hauler', n: 2, out: [], back: [] });
 assert.ok(typeof r !== 'string', String(r));
-assert.equal(scrapBefore - hq.stock.scrap!, 40, 'two haulers cost 40 scrap');
-assert.ok(s.units.some(u => u.route === (r as any).id), 'convoy unit on the map');
+const cv0 = s.units.find(u => u.route === (r as any).id)!;
+assert.ok(cv0, 'convoy unit on the map');
+assert.equal(hq.stock, outpost.stock, 'linked settlements share one stockpile');
+assert.ok(Math.abs(scrapBefore - 40 - ((hq.stock.scrap ?? 0) + (cv0.cargo.scrap ?? 0))) < 1, 'two haulers cost 40 scrap from the pool');
+ok('supply route links capital and outpost into one pooled stockpile');
 turns(s, 12);
 assert.ok((r as any).stats.trips >= 1 || (r as any).stats.delivered > 0, 'convoy should deliver');
 ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stats.delivered)} delivered, ${(r as any).stats.stolen} stolen`);
@@ -47,9 +51,13 @@ ok(`ground convoy: ${(r as any).stats.trips} trips, ${Math.round((r as any).stat
 {
   const cv = s.units.find(u => u.route === (r as any).id)!;
   s.units = s.units.filter(u => u !== cv); (r as any).convoy = null;
-  turns(s, 3);
+  turns(s, 1);
+  assert.notEqual(hq.stock, outpost.stock, 'losing the convoy splits the network');
+  hq.stock.scrap = 400; hq.stock.alloys = 400;
+  turns(s, 2);
   assert.ok(s.units.some(u => u.route === (r as any).id), 'convoy rebuilt');
-  ok('destroyed convoy rebuilt automatically by its settlement');
+  assert.equal(hq.stock, outpost.stock, 'rebuilt convoy re-links the network');
+  ok('destroyed convoy splits the network, rebuilt convoy re-links it');
 }
 
 // 2c. city buildings need no hex; specials do; improvements need an engineer on site
