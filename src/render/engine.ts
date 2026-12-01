@@ -1043,7 +1043,14 @@ export class Engine {
         else this.pendingSegs.push({ unit: e.unit, seg: { phase, pts } });
       }
       if (e.k === 'heal') { const u = this.s.units.find(x => x.id === e.unit); if (u && unitVisible(this.s, u)) this.fxQueue.push({ phase, e }); continue; }
-      if (e.k === 'crash') { if (this.view.kind === 'surface' && this.view.id === e.body) this.satCrash(e.c, e.r); continue; }
+      if (e.k === 'crash') {
+        if (this.view.kind === 'surface' && this.view.id === e.body) {
+          this.satCrash(e.c, e.r);
+          const sp = this.placeSound(this.hexPos(e.body, e));
+          audio.play(e.bombard ? 'bombard' : 'satcrash', { pan: sp.pan, vol: Math.max(0.35, sp.vol), minGap: 0.6 });
+        }
+        continue;
+      }
       if (e.k === 'battle' || e.k === 'shot') {
         this.fxQueue.push({ phase, e });
         for (const id of e.k === 'battle' ? e.killed : e.killed ? [e.target] : []) this.pendingDeath.add(id);

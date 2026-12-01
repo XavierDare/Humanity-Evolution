@@ -62,7 +62,7 @@ export function bombard(s: GameState, u: Unit, h: Hex): string | null {
   }
   const st = settlementAt(s, body, h.c, h.r);
   if (st && isHostile(s, u.owner, st.owner)) st.integrity = Math.max(1, st.integrity - Math.round(power * 0.6));
-  emit({ k: 'crash', body, c: h.c, r: h.r });
+  emit({ k: 'crash', body, c: h.c, r: h.r, bombard: true });
   const b = uni(s).bodies[body];
   void hexesInRange;
   if (u.owner === 'player') log(s, `☄ ${unitLabel(s, u)} bombarded ${st && isHostile(s, u.owner, st.owner) ? st.name : `a target on ${b.name}`}: ${hits} unit${hits === 1 ? '' : 's'} hit${kills ? `, ${kills} destroyed` : ''}${st && isHostile(s, u.owner, st.owner) ? `, integrity ${Math.round(st.integrity)}%` : ''}.`, 'combat', { body, c: h.c, r: h.r });

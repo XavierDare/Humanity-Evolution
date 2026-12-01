@@ -64,7 +64,8 @@ const STORE = 'humanity-evolution-sound';
 export type SfxName =
   | 'click' | 'select' | 'move' | 'error' | 'endturn' | 'newturn' | 'build' | 'complete' | 'research' | 'unitready'
   | 'popup' | 'alert' | 'victory' | 'found' | 'queue' | 'shot-kinetic' | 'shot-energy' | 'shot-heavy' | 'missile'
-  | 'impact' | 'explosion' | 'melee' | 'roar' | 'turret' | 'jump' | 'launch';
+  | 'impact' | 'explosion' | 'melee' | 'roar' | 'turret' | 'jump' | 'launch'
+  | 'bombard' | 'satcrash' | 'spacebattle' | 'treaty' | 'proposal' | 'war' | 'landing';
 
 export class Audio {
   ctx: AudioContext | null = null;
@@ -376,6 +377,55 @@ export class Audio {
         o.frequency.linearRampToValueAtTime(name === 'roar' ? 70 : 80, t + 0.6);
         const lfo = this.ctx!.createOscillator(); lfo.frequency.value = 28; const lg = this.ctx!.createGain(); lg.gain.value = 25; lfo.connect(lg); lg.connect(o.frequency); lfo.start(t); lfo.stop(t + 1);
         const n = this.noiseSrc(); n.connect(this.filter('bandpass', 1200, 1, E(0.005, 0.05, 0.12, 0.2))); n.start(t); n.stop(t + 0.25);
+        break;
+      }
+      case 'bombard': {   // shells whistling down from orbit, then a deep layered blast
+        const w = this.osc('sine', 2200, t, 1.1, E(0.05, 0.6, 0.3, 0.07)); w.frequency.exponentialRampToValueAtTime(260, t + 1.0);
+        const t2 = t + 1.0, g = this.envGain(out, t2, 0.002, 0.12, 1.8, 0.9); this.send(g, 0.6);
+        const n = this.noiseSrc(true); const f = this.filter('lowpass', 1800, 0.7, g); f.frequency.setValueAtTime(1800, t2); f.frequency.exponentialRampToValueAtTime(90, t2 + 1.6); n.connect(f); n.start(t2); n.stop(t2 + 2);
+        const o = this.osc('sine', 55, t2, 1.4, this.envGain(out, t2, 0.002, 0.05, 1.2, 0.8)); o.frequency.exponentialRampToValueAtTime(24, t2 + 1.2);
+        this.kick(t2 + 0.25, out, 0.5);
+        break;
+      }
+      case 'satcrash': {  // re-entry roar rising to an impact
+        const n = this.noiseSrc(true); const f = this.filter('bandpass', 300, 0.9, this.envGain(out, t, 1.2, 0.4, 0.2, 0.35)); f.frequency.setValueAtTime(300, t); f.frequency.exponentialRampToValueAtTime(2600, t + 1.6); n.connect(f); n.start(t); n.stop(t + 1.9);
+        const t2 = t + 1.7, g = this.envGain(out, t2, 0.002, 0.1, 1.2, 0.7); this.send(g, 0.5);
+        const b = this.noiseSrc(true); b.connect(this.filter('lowpass', 1400, 0.7, g)); b.start(t2); b.stop(t2 + 1.4);
+        this.osc('sine', 62, t2, 1, this.envGain(out, t2, 0.002, 0.04, 0.9, 0.6)).frequency.exponentialRampToValueAtTime(28, t2 + 0.9);
+        const c = this.noiseSrc(); c.connect(this.filter('highpass', 3000, 1, this.envGain(out, t2, 0.001, 0.05, 0.6, 0.2))); c.start(t2); c.stop(t2 + 0.7);   // scattering debris
+        break;
+      }
+      case 'spacebattle': {  // distant beam fire and muffled detonations
+        for (let i = 0; i < 6; i++) {
+          const ti = t + i * 0.22 + Math.random() * 0.1, g = this.envGain(out, ti, 0.002, 0.02, 0.18, 0.07); this.send(g, 0.8);
+          this.osc('sawtooth', rnd(1600, 2600), ti, 0.2, this.filter('lowpass', 3000, 2, g)).frequency.exponentialRampToValueAtTime(rnd(200, 400), ti + 0.18);
+        }
+        for (let i = 0; i < 3; i++) {
+          const ti = t + 0.3 + i * 0.45, g = this.envGain(out, ti, 0.01, 0.1, 0.9, 0.35); this.send(g, 1.2);
+          const n = this.noiseSrc(true); n.connect(this.filter('lowpass', 500, 0.7, g)); n.start(ti); n.stop(ti + 1);
+        }
+        break;
+      }
+      case 'treaty': {  // warm chord with a bell on top: an agreement signed
+        const g = E(0.08, 0.6, 1.8, 0.07); this.send(g, 1.2);
+        [0, 4, 7].forEach(sv => this.osc('triangle', mtof(55 + sv), t, 2.2, this.filter('lowpass', 1600, 0.7, g)));
+        [12, 16, 19, 24].forEach((sv, i) => this.bellTo(mtof(67 + sv - 12), t + 0.25 + i * 0.12, this.envGain(out, t + 0.25 + i * 0.12, 0.002, 0, 1.2, 0.05)));
+        break;
+      }
+      case 'proposal': {  // a question: two soft tones rising, then a third left hanging
+        const g = E(0.03, 0.2, 1, 0.06); this.send(g, 1);
+        this.osc('sine', mtof(64), t, 0.5, g); this.osc('sine', mtof(69), t + 0.18, 0.5, g); this.osc('sine', mtof(71), t + 0.36, 0.9, g);
+        break;
+      }
+      case 'war': {  // low brass stab and war drums
+        const g = E(0.02, 0.4, 1.1, 0.14); this.send(g, 0.7);
+        [0, 6, 12].forEach(sv => this.osc('sawtooth', mtof(38 + sv), t, 1.6, this.filter('lowpass', 700, 2, g)));
+        for (let i = 0; i < 3; i++) this.kick(t + 0.45 + i * 0.28, out, 0.7);
+        break;
+      }
+      case 'landing': {  // dropships: rising thrust then heavy touchdown
+        const n = this.noiseSrc(); const f = this.filter('bandpass', 400, 1, this.envGain(out, t, 0.4, 0.4, 0.3, 0.25)); f.frequency.setValueAtTime(1600, t); f.frequency.exponentialRampToValueAtTime(260, t + 1.1); n.connect(f); n.start(t); n.stop(t + 1.3);
+        this.kick(t + 1.1, out, 0.8); this.kick(t + 1.3, out, 0.6);
         break;
       }
       case 'jump': {

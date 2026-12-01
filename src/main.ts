@@ -568,8 +568,13 @@ function scanLog() {
     else if (/ completed\.$/.test(t)) chime('complete');
     else if (/ ready\.$/.test(t)) chime('unitready');
     else if (t.startsWith('★') && t.includes('founded')) chime('found');
+    else if (t.startsWith('🚀 Space battle')) chime('spacebattle');
+    else if (t.includes('troops have landed')) chime('landing');
+    else if (/war fleet|We are at war|declared war on us/.test(t)) chime('war');
+    else if (/^(📜|🤝|☮)/.test(t)) chime('treaty');
+    else if (/bombarded .* from orbit/.test(t) && engine.view.kind !== 'surface') chime('bombard');
     else if (t.startsWith('⚠') || t.startsWith('☠')) chime('alert');
-    if (t.startsWith('Turn 1.') && logCursor < 3) popups.push({ kind: 'intro', title: 'The Long Night', text: esc(t) + '<br><br><span class="dim">Scout the wasteland, find salvage and water, and keep your people alive. Press the help button on the left for the controls.</span>' });
+    if (t.startsWith('Turn 1.') && logCursor < 3) popups.push({ kind: 'intro', title: 'The Long Night', text: esc(t) + '<br><br><span class="dim">Scout the wasteland, find salvage and water, and keep your people alive. Press F1 (or the ? button on the left) for the Civilopedia.</span>' });
     const fc = /First contact with the (.+?) \(/.exec(t);
     if (fc) { const f = FACTIONS.find(x => x.name === fc[1]); if (f) popups.push({ kind: 'contact', title: 'First Contact', faction: f.id, text: `<b style="color:${f.color}">${esc(f.name)}</b>, ${esc(f.species.toLowerCase())}.<br><br>${esc(f.desc)}<br><br><span class="dim">Their technology: <b>${esc(f.tech.name)}</b>. ${esc(f.tech.desc)}</span>` }); }
     const ob = /Objective complete: (.+)\.$/.exec(t);
@@ -615,7 +620,7 @@ function showPopup() {
   if (popupShown === popups[0]) return;
   popupShown = popups[0];
   el.innerHTML = popupHtml(popups[0]); el.classList.add('show');
-  audio.play(popups[0].kind === 'victory' ? 'victory' : popups[0].kind === 'raid' ? 'alert' : 'popup');
+  audio.play(popups[0].kind === 'victory' ? 'victory' : popups[0].kind === 'raid' ? 'alert' : popups[0].kind === 'proposal' ? 'proposal' : 'popup');
   const cv = el.querySelector('canvas') as HTMLCanvasElement | null; if (cv) paintPopupArt(cv);
 }
 

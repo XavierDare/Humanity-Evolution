@@ -21,7 +21,7 @@ export type SimEvent =
   | { k: 'spawn'; unit: number }
   | { k: 'shot'; body: string; from: Hex; to: Hex; target: number; dmg: number; killed: boolean; heavy: boolean }
   | { k: 'heal'; unit: number; amount: number }
-  | { k: 'crash'; body: string; c: number; r: number };
+  | { k: 'crash'; body: string; c: number; r: number; /** shelling from orbit rather than a falling satellite */ bombard?: boolean };
 export const EVENTS: SimEvent[] = [];
 export const emit = (e: SimEvent) => { EVENTS.push(e); if (EVENTS.length > 3000) EVENTS.splice(0, 1000); };
 
