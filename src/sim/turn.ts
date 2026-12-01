@@ -4,7 +4,7 @@ import { BUILDING_MAP } from '../data/buildings';
 import { UNIT_MAP } from '../data/units';
 import { FACTIONS, FACTION_MAP } from '../data/factions';
 import {
-  add, baseState, canAfford, hasTech, log, paceOf, pay, settlementById, uni,
+  add, baseState, canAfford, getMods, hasTech, log, paceOf, pay, settlementById, uni,
   type GameOptions, type GameState, type Settlement,
 } from './state';
 import { getSurface } from '../world/gen';
@@ -16,9 +16,10 @@ import { hexesInRange } from '../world/hex';
 import { refreshExplored } from './fog';
 import { checkContacts, tickDiplomacy, discoverSystem } from './diplomacy';
 import { initFallout, tickFallout } from './fallout';
+import { addSites, gainXp, initProgression, onTechDone, tickEvents, type LeaderSetup } from './progression';
 
 // ------------------------------------------------------------ new game
-export function newGame(seed = (Date.now() % 2147483647) || 7, options: GameOptions = { difficulty: 'normal', pace: 'standard' }): GameState {
+export function newGame(seed = (Date.now() % 2147483647) || 7, options: GameOptions = { difficulty: 'normal', pace: 'standard' }, leader?: LeaderSetup): GameState {
   const s = baseState(seed);
   s.options = { ...options };
   const U = uni(s);
@@ -38,6 +39,7 @@ export function newGame(seed = (Date.now() % 2147483647) || 7, options: GameOpti
   spawnUnit(s, 'settler', 'player', { k: 'surf', body: 'sol:terra', c: hq.c, r: hq.r }, { mp: UNIT_MAP.settler.mp, acted: false });
   for (const t of ['recon', 'recon', 'marines', 'marines', 'engineer']) sp(t);
   populateWorld(s);
+  initProgression(s, leader);
   initFallout(s);
   refreshExplored(s);
   for (const st of s.settlements) tickSettlement(s, st);
@@ -48,7 +50,7 @@ export function newGame(seed = (Date.now() % 2147483647) || 7, options: GameOpti
 // ------------------------------------------------------------ research
 export function researchable(s: GameState, id: string) {
   const t = TECH_MAP[id];
-  return !!t && !t.faction && !hasTech(s, id) && t.prereqs.every(p => hasTech(s, p));
+  return !!t && !t.faction && (!t.artifact || !!s.artifacts?.includes(t.artifact)) && !hasTech(s, id) && t.prereqs.every(p => hasTech(s, p));
 }
 /** The capital, or undefined before the founding convoy has settled. */
 export function hqOf(s: GameState): Settlement | undefined { return settlementById(s, s.hq) ?? s.settlements.find(x => x.owner === 'player'); }
@@ -62,7 +64,7 @@ export function startResearch(s: GameState, id: string): string | null {
   if (t.resCost && !canAfford(hq.stock, t.resCost)) return `${hq.name} (HQ) lacks the materials this research consumes`;
   if (s.research.current) { const c = TECH_MAP[s.research.current]; if (c.resCost) for (const [r, v] of Object.entries(c.resCost)) add(hq.stock, r as any, v as number); }
   if (t.resCost) pay(hq.stock, t.resCost);
-  s.research.current = id; s.research.progress = 0;
+  s.research.current = id; s.research.progress = (s.research as any).bank ?? 0; (s.research as any).bank = 0;   // banked points from expeditions and events
   s.research.queue = s.research.queue.filter(q => q !== id);
   return null;
 }
@@ -76,6 +78,7 @@ function tickResearch(s: GameState) {
   if (s.research.progress >= t.cost) {
     s.research.done.push(cur); s.research.current = null; s.research.progress = 0;
     log(s, `🔬 Research complete: ${t.name}. ${t.desc}`, 'good');
+    onTechDone(s, cur);
     if (cur === 'p_ftl') { discoverSystem(s, 'sol'); for (const n of uni(s).systems.sol.lanes) if (!s.knownSystems.includes(n)) s.knownSystems.push(n);
       log(s, 'The Fold Drive works. Sensors detect neighbouring stars. Build a Fold Drive Yard on a station and send Fold Scouts.', 'story'); }
     if (cur === 'p_thrusters') log(s, 'For the first time since the Fall, a human ship can reach orbit. Build a Launch Complex.', 'story');
@@ -83,40 +86,70 @@ function tickResearch(s: GameState) {
 }
 
 // ------------------------------------------------------------ objectives
-export interface Objective { title: string; text: string; hint: string; done: (s: GameState) => boolean; reward?: Stock }
+export interface Objective { title: string; text: string; hint: string; story: string; done: (s: GameState) => boolean; reward?: Stock }
 const playerSettlements = (s: GameState) => s.settlements.filter(x => x.owner === 'player');
 const exploredCount = (s: GameState, body: string) => (s.explored[body] ?? '').split('').filter(x => x === '1').length;
 export const OBJECTIVES: Objective[] = [
-  { title: 'Hold the Line', text: 'Keep your people fed and grow to 15k survivors.', hint: 'Build Solar Arrays and a Scrap Recycler. Food and water come from Hydroponics and Reclaimers.',
+  { title: 'A Place to Stand', text: 'Found the capital.', hint: 'Move the Settler Convoy to a good site (water, ruins to scavenge, defensible ground) and press F.',
+    story: 'The convoy halts. Engineers crack the seals of an old bunker complex and twelve thousand people walk underground for the first time in weeks. Whatever comes next, it starts here.',
+    done: s => playerSettlements(s).length >= 1, reward: { scrap: 40 } },
+  { title: 'First Light', text: 'Complete a research project.', hint: 'Open the Technology screen (T) and pick something cheap in Survival & Industry.',
+    story: 'The lab\'s first breakthrough is small, but it is ours. For the first time since the Fall, humanity is learning again instead of only forgetting.',
+    done: s => s.research.done.some(t => !t.startsWith('f_')), reward: { alloys: 25 } },
+  { title: 'Into the Ash', text: 'Excavate an expedition site with a scout.', hint: 'Expedition sites are the glowing beacons on the map. Move a Recon Team onto one and choose Excavate.',
+    story: 'The scouts come back dusty and grinning, packs full of what the old world left behind. Out there in the ash are answers, and more beacons are blinking on the map.',
+    done: s => (s.expeditions ?? 0) > 0, reward: { food: 30, water: 30 } },
+  { title: 'Hold the Line', text: 'Grow to 15k survivors.', hint: 'Housing (Hab Blocks), food (Hydroponics) and water (Reclaimers) let the population grow.',
+    story: 'Children are being born in the bunker again. The census passes fifteen thousand, and the old songs are sung in the mess hall that night.',
     done: s => playerSettlements(s).reduce((a, x) => a + x.pop, 0) >= 15, reward: { alloys: 40 } },
-  { title: 'Eyes on the Wasteland', text: 'Explore 150 hexes of Terra.', hint: 'Recon Teams and Scout Rovers see far. Hills and mountains extend sight.',
+  { title: 'Eyes on the Wasteland', text: 'Explore 150 hexes of Terra.', hint: 'Recon Teams and Scout Rovers see far, and can auto-explore (E). Hills and mountains extend sight.',
+    story: 'The map room wall fills with charts: dead cities, glassed craters, rivers running again. Terra is wounded, not dead.',
     done: s => exploredCount(s, 'sol:terra') >= 150, reward: { scrap: 60 } },
-  { title: 'Beyond the Blast Doors', text: 'Found a second settlement and complete a supply run to it.', hint: 'Drive the Settler Convoy to a good site and found an outpost. Then Logistics → New Route.',
+  { title: 'Beyond the Blast Doors', text: 'Found a second settlement and complete a supply run to it.', hint: 'Train a Settler Convoy, found an outpost, then Logistics → New Route.',
+    story: 'A truck rolls through the outpost gate loaded with food from the capital. Two settlements, one people: humanity is spreading again.',
     done: s => playerSettlements(s).length >= 2 && s.routes.some(r => r.stats.trips > 0), reward: { alloys: 50 } },
-  { title: 'Graveyard of Gods', text: 'Collect 30 Alien Salvage at your HQ.', hint: 'Clear the drones at a crash site, found an outpost there, have an Engineer build a Salvage Yard on the wreck and route the salvage home.',
+  { title: 'A Path Forward', text: 'Commit humanity to a path: enact your first doctrine.', hint: 'Path points come from research, events and expeditions. Open the Leader screen and enact a doctrine.',
+    story: 'The council has decided what humanity will become. Not everyone agrees, but everyone will live with the choice.',
+    done: s => !!s.paths?.chosen, reward: { components: 10 } },
+  { title: 'Graveyard of Gods', text: 'Collect 30 Alien Salvage at your HQ.', hint: 'Clear the drones at a crash site, have an Engineer build a Salvage Yard on the wreck and route the salvage home.',
+    story: 'The salvage bay is full of alien hull plates and coils of unknown metal. The engineers can barely sleep.',
     done: s => (hqOf(s)?.stock.salvage ?? 0) >= 30 || hasTech(s, 'x_analysis') },
-  { title: 'Know Your Enemy', text: 'Research Xeno-Material Analysis.', hint: 'Research tab → Alien Reverse-Engineering.', done: s => hasTech(s, 'x_analysis'), reward: { components: 10 } },
-  { title: 'Touch the Sky', text: 'Research Sub-Light Thrusters.', hint: 'Xeno-Analysis Labs speed this up enormously.', done: s => hasTech(s, 'p_thrusters') },
+  { title: 'Know Your Enemy', text: 'Research Xeno-Material Analysis.', hint: 'Technology → Alien Reverse-Engineering.',
+    story: 'We understand how their alloys are made. The Vharr are not gods after all, just better engineers. For now.',
+    done: s => hasTech(s, 'x_analysis'), reward: { components: 10 } },
+  { title: 'Touch the Sky', text: 'Research Sub-Light Thrusters.', hint: 'Xeno-Analysis Labs speed this up enormously.',
+    story: 'The test rig lifts off the pad on a column of blue fire and keeps climbing. The sky is ours to take back.',
+    done: s => hasTech(s, 'p_thrusters') },
   { title: 'Eyes Above', text: 'Map another world from orbit with a Survey Probe.', hint: 'Build a Launch Complex, then a Survey Probe. Fly it to a world and leave it in orbit for a turn.',
+    story: 'The probe beams back a whole world, mapped pole to pole, with ruins and resources no human has ever seen.',
     done: s => s.surveyed.some(b => b !== 'sol:terra') },
   { title: 'Haven', text: 'Found an orbital station.', hint: 'Research Orbital Construction; stock the Launch Complex settlement with materials, then "Found Station".',
+    story: 'Haven Station turns slowly above the clouds. From its windows, the scars on Terra look almost healed.',
     done: s => playerSettlements(s).some(x => x.orbital) },
   { title: 'Children of Sol', text: 'Found a settlement on another world.', hint: 'Colony Landers settle mapped worlds. Luna and Mars are close.',
+    story: 'Bootprints on new dust. Humanity is no longer a single-planet species, and no single bombardment can end us.',
     done: s => playerSettlements(s).some(x => !x.orbital && x.body !== 'sol:terra') },
-  { title: 'Fold Space', text: 'Research the Fold Drive.', hint: 'Exotic matter comes from the Mothership anomaly on Terra and from anomalies elsewhere.', done: s => hasTech(s, 'p_ftl') },
+  { title: 'Fold Space', text: 'Research the Fold Drive.', hint: 'Exotic matter comes from the Mothership anomaly on Terra and from anomalies elsewhere.',
+    story: 'Space bends around the test sphere, then lets it go a light-year away. The stars are suddenly very close.',
+    done: s => hasTech(s, 'p_ftl') },
   { title: 'We Are Not Alone', text: 'Make contact with 3 xeno factions.', hint: 'Fold Scouts chart systems and contact their inhabitants.',
+    story: 'Three alien voices on the comms, three different futures. Some will be friends. Some will not.',
     done: s => Object.values(s.factions).filter(f => f.contacted).length >= 3 },
-  { title: 'Borrowed Fire', text: 'Acquire 3 xeno technologies.', hint: 'Study (Observation Post near their capital), Trade, Diplomacy, or Conquest.',
+  { title: 'Borrowed Fire', text: 'Acquire 3 xeno technologies.', hint: 'Trade for them with an Accord, take them by conquest, or make a beaten enemy your vassal.',
+    story: 'Alien science runs through our factories now. Whatever humanity becomes, it will not be what it was.',
     done: s => s.research.done.filter(t => t.startsWith('f_')).length >= 3 },
-  { title: 'Destiny', text: 'Win: conquer the Vharr Throne, sign 5 star-faring Accords, or restore Terra.', hint: 'Three paths to victory.', done: s => !!s.victory },
+  { title: 'Destiny', text: 'Win: conquer the Vharr Throne, sign 5 star-faring Accords, or restore Terra.', hint: 'Three paths to victory.',
+    story: 'It is done.', done: s => !!s.victory },
 ];
 
+/** One objective per turn at most, so each gets its own moment. */
 function checkObjectives(s: GameState) {
-  while (s.objective < OBJECTIVES.length && OBJECTIVES[s.objective].done(s)) {
+  if (s.objective < OBJECTIVES.length && OBJECTIVES[s.objective].done(s)) {
     const o = OBJECTIVES[s.objective];
     log(s, `✔ Objective complete: ${o.title}.`, 'good');
     if (o.reward) { const hq = hqOf(s); if (hq) for (const [r, v] of Object.entries(o.reward)) add(hq.stock, r as any, v as number); }
     s.objective++;
+    gainXp(s, 25);
   }
 }
 
@@ -155,7 +188,7 @@ function upkeep(s: GameState) {
     if (u.owner !== 'player' || u.loc.k !== 'orbit' || !UNIT_MAP[u.type].survey) continue;
     const b = uni(s).bodies[u.loc.body];
     if (!b.w || s.surveyed.includes(b.id)) continue;
-    if (u.surveyed === b.id) { s.surveyed.push(b.id); log(s, `🛰 ${b.name} mapped from orbit. Its whole surface is now charted.`, 'good'); }
+    if (u.surveyed === b.id) { s.surveyed.push(b.id); addSites(s, b.id, 3); log(s, `🛰 ${b.name} mapped from orbit. Its whole surface is now charted, with 3 expedition sites for scouts to excavate.`, 'good'); }
     else u.surveyed = b.id;
   }
   for (const u of s.units) if (u.owner === 'player' && (u.loc.k === 'orbit' || u.loc.k === 'transit')) { const sys = uni(s).bodies[u.loc.k === 'orbit' ? u.loc.body : u.loc.to].system; if (!s.exploredSystems.includes(sys)) discoverSystem(s, sys); }
@@ -170,7 +203,7 @@ function upkeep(s: GameState) {
   for (const u of s.units) {
     if (u.owner !== 'player') continue;
     const inCity = u.loc.k === 'surf' && s.settlements.some(x => x.owner === 'player' && !x.orbital && x.body === (u.loc as any).body && x.c === (u.loc as any).c && x.r === (u.loc as any).r);
-    if (!u.acted || inCity) u.hp = Math.min(10, u.hp + (inCity ? 3 : 1));
+    if (!u.acted || inCity) u.hp = Math.min(10, u.hp + (inCity ? 3 : 1) + getMods(s).regen);
     u.mp = UNIT_MAP[u.type].mp; u.acted = false;
     if (u.route != null) { u.mp = 0; continue; }
     if (u.loc.k !== 'surf') continue;
@@ -180,6 +213,7 @@ function upkeep(s: GameState) {
   }
   refreshExplored(s);
   checkObjectives(s);
+  tickEvents(s);
   if (pop < 0.5 && !s.settlements.some(x => x.owner === 'player' && x.pop > 0) && !s.units.some(u => u.owner === 'player' && UNIT_MAP[u.type].role === 'colony')) { s.defeat = true; log(s, 'The last human settlement has gone silent.', 'bad'); }
   const starAccords = FACTIONS.filter(f => f.starfaring && s.factions[f.id].status === 'accord').length;
   if (starAccords >= 5 && !s.victory) s.victory = 'concord';

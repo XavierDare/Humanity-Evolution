@@ -216,6 +216,7 @@ export function canTrain(s: GameState, st: Settlement, unitId: string): string |
   const u = UNIT_MAP[unitId];
   if (!u.human) return 'Not buildable';
   if (u.tech && !hasTech(s, u.tech)) return 'Requires research';
+  if (u.doctrine && !s.paths?.doctrines.includes(u.doctrine)) return 'Requires a path doctrine';
   if (u.routeOnly) return 'Supply vehicles are bought by supply routes';
   if (u.facility === 'none') return st.orbital ? 'Surface settlements only' : null;
   if (!hasFacility(st, u.facility)) return `Needs a ${({ barracks: 'Barracks', vehiclebay: 'Vehicle Bay', naval: 'Naval Dock', launch: 'Launch Complex', orbitalyard: 'Orbital Shipyard', foldyard: 'Fold Drive Yard' } as Record<string, string>)[u.facility] ?? u.facility}`;

@@ -17,8 +17,9 @@ import { HEX_SIZE, hexToWorld, hexesInRange as hexesInRangeW, type Hex } from '.
 import { mulberry, hashStr } from '../world/rng';
 import { uni, type GameState, type Unit } from '../sim/state';
 import { EVENTS, type SimEvent } from '../sim/units';
+import { pathStyle } from '../sim/progression';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
-import { buildingModel, civilianModel, deadTree, featureProp, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
+import { applyBuildingLook, applyUnitLook, buildingModel, civilianModel, deadTree, featureProp, siteModel, forkliftModel, mat, ruinGeometries, unitModel, worldGeometries } from './models';
 import { glowTexture, planetTexture, starfield } from './textures';
 import { icon } from '../ui/icons';
 import { findPath, neighbors } from '../world/hex';
@@ -600,7 +601,7 @@ export class Engine {
   private refreshTiles() {
     const s = this.s, U = this.U, bodyId = this.view.id;
     const surf = getSurface(U, bodyId);
-    const sig = (s.explored[bodyId] ?? '') + '|' + s.surveyed.includes(bodyId) + '|' + s.turn + '|' + s.units.length + '|' + s.cleared.length;
+    const sig = (s.explored[bodyId] ?? '') + '|' + s.surveyed.includes(bodyId) + '|' + s.turn + '|' + s.units.length + '|' + s.cleared.length + '|' + (s.sites?.length ?? 0);
     if (sig === this.fogSig) return;
     this.fogSig = sig;
     const im = this.tileMesh!, cap = this.capMesh!, water = this.waterMesh!;
@@ -684,6 +685,18 @@ export class Engine {
     scatter('mountain', peaks, kind === 'ice' ? '#ffffff' : '#c8b8a8', 1.25);
     scatter('hillrock', hills, rockTint);
     for (let v = 0; v < 3; v++) scatter('rock' + v, stones.filter((_, i) => i % 3 === v), rockTint);
+    // expedition sites: an excavation among old ruins, marked by a golden beacon
+    for (const site of s.sites ?? []) {
+      if (site.body !== bodyId || !isExplored(s, bodyId, site.c, site.r)) continue;
+      const p = this.hexPos(bodyId, site), g = new THREE.Group();
+      const ruin = siteModel(); ruin.position.set(0, 0, 0); g.add(ruin);
+      const beam = new THREE.Mesh(new THREE.CylinderGeometry(0.05, 0.14, 2.2, 8, 1, true), new THREE.MeshBasicMaterial({ color: '#ffd166', transparent: true, opacity: 0.35, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide }));
+      beam.position.y = 1.1; g.add(beam);
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.42, 0.03, 6, 28), mat('#ffd166', { emissive: '#ffd166', glow: 2 }));
+      ring.rotation.x = Math.PI / 2; ring.position.y = 0.04; ring.userData.pulse = { speed: 1.3 }; g.add(ring);
+      g.position.copy(p); g.userData.site = true;
+      this.decorations.add(g);
+    }
     // the owner's ruined buildings: mostly the concrete block, the (heavier) wooden shack on one ruin in five
     const ruinMat = new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, side: THREE.DoubleSide, color: new THREE.Color(1.3, 1.25, 1.2) });
     const hash = (p: THREE.Vector3) => ((p.x * 12.9898 + p.z * 78.233) % 1 + 1) % 1;
@@ -751,7 +764,7 @@ export class Engine {
   private refreshBuildings() {
     const s = this.s, bodyId = this.view.id;
     const list = s.settlements.filter(x => !x.orbital && x.body === bodyId);
-    const sig = JSON.stringify(list.map(x => [x.id, x.owner, x.radius, Math.round(x.pop), x.queue.length, x.buildings.map(b => [b.type, b.c, b.r, b.left > 0])])) + this.fogSig.length + this.lens;
+    const sig = JSON.stringify(list.map(x => [x.id, x.owner, x.radius, Math.round(x.pop), x.queue.length, x.buildings.map(b => [b.type, b.c, b.r, b.left > 0])])) + this.fogSig.length + this.lens + JSON.stringify(pathStyle(s));
     if (sig === this.buildSig) return;
     this.buildSig = sig;
     for (const o of [...this.root.children]) if (o.userData.building || o.userData.footprint) this.root.remove(o);
@@ -781,7 +794,7 @@ export class Engine {
         const def = BUILDING_MAP[bl.type];
         const kind = bkind(bl.type);
         if (bl.type === 'road') { add(this.roadModel(bl.c, bl.r, roadKeys, !!bl.left)); continue; }
-        const model = buildingModel(def.model, color);
+        const model = st.owner === 'player' ? applyBuildingLook(buildingModel(def.model, color), pathStyle(s), bl.c * 31 + bl.r * 7 + slot) : buildingModel(def.model, color);
         if (kind === 'city') {
           // everything that is part of the city shares its tile: the centre structure in the middle, the rest packed around it
           if (def.buildable === false) { model.scale.setScalar(0.62); model.position.set(centre.x, cy, centre.z); }
@@ -930,12 +943,13 @@ export class Engine {
       if (!pos) continue;
       seen.add(u.id);
       const d = UNIT_MAP[u.type];
-      const key = `${u.type}|${u.owner}|${u.count}|${this.view.kind}|${u.refit ?? ''}`;
+      const look = u.owner === 'player' && d.human ? pathStyle(s) : { path: null, tier: 0 };
+      const key = `${u.type}|${u.owner}|${u.count}|${this.view.kind}|${u.refit ?? ''}|${look.path}${look.tier}`;
       let uv = this.unitVis.get(u.id);
       if (uv && uv.key !== key) { this.unitLayer.remove(uv.obj); uv = undefined; this.unitVis.delete(u.id); }
       if (!uv) {
         const obj = new THREE.Group();
-        const model = unitModel(d.model + (u.refit === 'energy' ? '_e' : ''), OWNER_COLOR(u.owner));
+        const model = applyUnitLook(unitModel(d.model + (u.refit === 'energy' ? '_e' : ''), OWNER_COLOR(u.owner)), look, d.cat === 'infantry' && !d.robot);
         const copies = Math.min(3, u.count);
         const models: THREE.Object3D[] = [];
         for (let i = 0; i < copies; i++) {

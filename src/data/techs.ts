@@ -1,7 +1,8 @@
 import type { Mods, Stock } from './types';
 import { RESEARCH_PACE } from './balance';
+import { ARTIFACTS } from './progression';
 
-export type Branch = 'survival' | 'military' | 'xenotech' | 'propulsion' | 'weapons' | 'energy' | 'logistics' | 'colonization' | 'xeno';
+export type Branch = 'survival' | 'military' | 'xenotech' | 'propulsion' | 'weapons' | 'energy' | 'logistics' | 'colonization' | 'xeno' | 'artifact';
 
 export const BRANCH_INFO: Record<Branch, { name: string; color: string }> = {
   survival:     { name: 'Survival & Industry', color: '#8fd16a' },
@@ -13,6 +14,7 @@ export const BRANCH_INFO: Record<Branch, { name: string; color: string }> = {
   logistics:    { name: 'Logistics', color: '#5fb8ff' },
   colonization: { name: 'Colonization', color: '#d58cff' },
   xeno:         { name: 'Xeno Technologies', color: '#ff5fd2' },
+  artifact:     { name: 'Artifacts', color: '#f0c674' },
 };
 
 export interface TechDef {
@@ -26,6 +28,8 @@ export interface TechDef {
   mods?: Partial<Mods>;  // additive deltas
   /** Faction-exclusive: cannot be researched, only acquired from the faction. */
   faction?: string;
+  /** Artifact technology: researchable only once an expedition has recovered this artifact. */
+  artifact?: string;
 }
 
 export const TECHS: TechDef[] = [
@@ -138,5 +142,7 @@ export const TECHS: TechDef[] = [
   { id: 'c_exo', name: 'Exo-Colony Protocols', branch: 'colonization', cost: 500, prereqs: ['p_ftl'], desc: 'Unlocks Fold Colony Ships to settle other star systems.' },
 ];
 
+// artifacts recovered on expeditions become research projects of their own
+for (const a of ARTIFACTS) TECHS.push({ id: 'a_' + a.id, name: a.tech.name, branch: 'artifact', cost: a.tech.cost, prereqs: [], desc: `${a.tech.desc} (from the ${a.name})`, mods: a.tech.mods, artifact: a.id });
 for (const t of TECHS) t.cost = Math.round(t.cost * RESEARCH_PACE);   // slower research (data/balance.ts)
 export const TECH_MAP: Record<string, TechDef> = Object.fromEntries(TECHS.map(t => [t.id, t]));

@@ -3,8 +3,10 @@
 import { DIFFICULTY, PACE, type Difficulty, type Pace } from '../sim/state';
 import { icon } from './icons';
 import { CREDITS } from './credits';
+import { BACKGROUNDS, LEADER_COLORS, PORTRAITS, TRAITS } from '../data/progression';
+import type { LeaderSetup } from '../sim/progression';
 
-export type MenuPage = 'main' | 'new' | 'settings' | 'credits';
+export type MenuPage = 'main' | 'new' | 'leader' | 'settings' | 'credits';
 export interface MenuState {
   page: MenuPage;
   difficulty: Difficulty;
@@ -14,6 +16,7 @@ export interface MenuState {
   save: string | null;
   /** a game is running behind the menu (opened from inside the game) */
   inGame: boolean;
+  leader: LeaderSetup;
 }
 
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
@@ -29,7 +32,22 @@ export function menuHtml(m: MenuState, settingsBody: string) {
       <div class="mm-cat">Game pace <small>how long building, training and research take</small></div>${pick('pace', m.pace, PACE)}
       <div class="mm-cat">World seed <small>leave empty for a random world, or type a number to replay one</small></div>
       <input id="mm-seed" class="mm-input" inputmode="numeric" placeholder="random" value="${esc(m.seed)}">
-      <div class="mm-row">${btnM('menu-back', 'Back')}${btnM('menu-start', `${icon('newgame', '', 18)} Start`, 'gold big')}</div></div>`;
+      <div class="mm-row">${btnM('menu-back', 'Back')}${btnM('menu-leader', `Next: your leader ${icon('next', '', 16)}`, 'gold big')}</div></div>`;
+  }
+  if (m.page === 'leader') {
+    const L = m.leader;
+    const card = (act: string, id: string, on: boolean, name: string, desc: string) => `<button class="mm-opt${on ? ' on' : ''}" data-act="${act}" data-id="${id}"><b>${esc(name)}</b><span>${esc(desc)}</span></button>`;
+    return `<div class="mm-panel mm-wide">${title}
+      <h2>Your leader</h2>
+      <div class="ld-top"><div class="ld-portrait" style="--c:${L.color}">${icon(L.portrait, '', 54)}</div>
+        <div class="ld-id"><div class="mm-cat" style="margin-top:0">Name</div><input id="ld-name" class="mm-input" maxlength="28" value="${esc(L.name)}">
+          <div class="ld-pick">${PORTRAITS.map(p => `<button class="ld-ico${p === L.portrait ? ' on' : ''}" data-act="menu-portrait" data-id="${p}">${icon(p, '', 22)}</button>`).join('')}
+          ${LEADER_COLORS.map(c => `<button class="ld-col${c === L.color ? ' on' : ''}" style="--c:${c}" data-act="menu-color" data-id="${c}"></button>`).join('')}</div></div></div>
+      <div class="mm-cat">Background <small>who your leader was before the Fall: one strong bonus</small></div>
+      <div class="mm-opts">${BACKGROUNDS.map(b => card('menu-bg', b.id, L.background === b.id, b.name, b.desc)).join('')}</div>
+      <div class="mm-cat">Traits <small>pick two (${L.traits.length}/2): most cut both ways. More perks unlock as your leader gains experience.</small></div>
+      <div class="mm-opts">${TRAITS.map(t => card('menu-trait', t.id, L.traits.includes(t.id), t.name, t.desc)).join('')}</div>
+      <div class="mm-row">${btnM('menu-new', 'Back')}${btnM('menu-start', `${icon('newgame', '', 18)} Start`, 'gold big', L.traits.length === 2 ? null : 'Pick two traits')}</div></div>`;
   }
   if (m.page === 'credits') {
     return `<div class="mm-panel">${title}<h2>Credits</h2>

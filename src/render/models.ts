@@ -665,6 +665,11 @@ function worldBuilding(key: string): THREE.Group | null {
   }
   return null;
 }
+/** An expedition site: weathered ruins half-buried in the ash (the 'site' model when baked, else rocks and junk). */
+export function siteModel(): THREE.Group {
+  if (WORLD.site) return G(worldModel('site', '#d8c8b0'));
+  return G(at3(worldModel('rock1', '#a89078'), -0.15, 0, 0.05, 0.7, 0.8), at3(worldModel('junkpile', '#b8a890'), 0.15, 0, -0.05, 2, 0.6));
+}
 /** Deposit markers, raider camps, nests and wrecks on the map (features of a hex). */
 export function featureProp(f: string): THREE.Group | null {
   switch (f) {
@@ -917,4 +922,60 @@ export function buildingModel(key: string, accent: string): THREE.Group {
     case 'tether': return G(P(cyl(6), mat('#cfefff', { emissive: '#4a7a9a', glow: 1.5 }), [0, -6, 0], [0.05, 12, 0.05]), ...[1, 3, 5].map(i => blink(P(sph(6, 4), mat(PAL.teal, { emissive: PAL.teal, glow: 3 }), [0, -i * 2, 0], 0.08), 1, i * 0.2)));
     default: return G(P(rbox(), M.hull2(), [0, 0.2, 0], [0.5, 0.4, 0.5]));
   }
+}
+
+// ------------------------------------------------------------ humanity's path: how our units and settlements look
+export type PathLook = { path: 'purity' | 'hybrid' | 'xeno' | null; tier: number };
+const LOOK: Record<string, { tint: string; emissive: string; glow: number; metal: number }> = {
+  purity: { tint: '#a8c0e0', emissive: '#10243c', glow: 0.25, metal: 0.45 },
+  hybrid: { tint: '#b8f0dc', emissive: '#14a884', glow: 0.55, metal: 0.1 },
+  xeno: { tint: '#c4a0f0', emissive: '#6a1aa8', glow: 0.6, metal: 0.2 },
+};
+const lookMats = new Map<string, THREE.Material>();
+function lookMaterial(m: THREE.Material, path: string, strength: number) {
+  const k = m.uuid + path + strength;
+  let out = lookMats.get(k);
+  if (!out) {
+    const L = LOOK[path], c = (m as THREE.MeshStandardMaterial).clone();
+    c.color = c.color.clone().lerp(new THREE.Color(L.tint).multiplyScalar(c.color.r + c.color.g + c.color.b > 2 ? 1.4 : 1), 0.55 * strength);
+    c.emissive = new THREE.Color(L.emissive); c.emissiveIntensity = L.glow * strength;
+    c.metalness = Math.min(1, (c.metalness ?? 0) + L.metal * strength);
+    lookMats.set(k, c); out = c;
+  }
+  return out;
+}
+/**
+ * Restyle one of our unit models for the path humanity has taken. Tier 1: soldiers change colour (steel, teal veins,
+ * violet chitin); tier 2: vehicles follow; tier 3: Transcendence replaces our soldiers with xeno warriors.
+ */
+export function applyUnitLook(model: THREE.Group, look: PathLook, infantry: boolean) {
+  if (!look.path || look.tier < 1 || (!infantry && look.tier < 2)) return model;
+  if (look.path === 'xeno' && look.tier >= 3 && infantry) {
+    const troopers: THREE.Object3D[] = [];
+    model.traverse(o => { if (o.userData.trooper && o.userData.bones) troopers.push(o); });
+    for (const t of troopers) {
+      const x = sf('xinf', 0.85); x.position.copy(t.position); x.rotation.copy(t.rotation);
+      x.userData.trooper = { phase: t.userData.trooper.phase, xeno: true };
+      t.parent?.add(x); t.parent?.remove(t);
+    }
+  }
+  const strength = Math.min(1, 0.55 + 0.2 * look.tier);
+  model.traverse(o => { const mesh = o as THREE.Mesh; if (mesh.isMesh && mesh.material && !(mesh.material as THREE.Material).transparent) mesh.material = lookMaterial(mesh.material as THREE.Material, look.path!, strength); });
+  return model;
+}
+/** Settlements follow from tier 2: steel plating, living tissue glow, or crystal growths and egg clusters. */
+export function applyBuildingLook(model: THREE.Group, look: PathLook, seed: number) {
+  if (!look.path || look.tier < 2) return model;
+  model.traverse(o => { const mesh = o as THREE.Mesh; if (mesh.isMesh && mesh.material && !(mesh.material as THREE.Material).transparent) mesh.material = lookMaterial(mesh.material as THREE.Material, look.path!, 0.7); });
+  if (look.path === 'xeno') {
+    const box = new THREE.Box3().setFromObject(model), size = box.getSize(new THREE.Vector3()), sc = Math.max(size.x, size.z);
+    const r = (k: number) => ((Math.sin(seed * 12.9898 + k * 78.233) * 43758.5453) % 1 + 1) % 1;
+    for (let k = 0; k < 3; k++) {
+      const growth = k === 1 ? worldModel('egg', '#9a4ab0', 1.2, '#3a0a5a') : worldModel('crystal', '#d090ff', 1.5, '#7a2ad0');
+      growth.scale.multiplyScalar(sc * (0.5 + r(k) * 0.4) / model.scale.x);
+      growth.position.set((r(k + 3) - 0.5) * size.x / model.scale.x, 0, (r(k + 6) - 0.5) * size.z / model.scale.x);
+      model.add(growth);
+    }
+  }
+  return model;
 }

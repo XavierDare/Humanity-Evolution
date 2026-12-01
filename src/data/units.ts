@@ -40,6 +40,8 @@ export interface UnitDef {
   radProof?: boolean;
   /** attack reach in hexes (default 1). Targets further than 1 hex cannot shoot back unless they reach as far. */
   range?: number;
+  /** path-exclusive unit: needs this doctrine enacted (data/progression DOCTRINES) */
+  doctrine?: string;
   /** troop carrier: how many infantry squads ride inside */
   troops?: number;
 }
@@ -85,6 +87,13 @@ export const UNITS: UnitDef[] = [
     cost: { alloys: 40, components: 5, fuel: 10 }, turns: 3, facility: 'vehiclebay', tech: 'm_aviation', mp: 6, sight: 3, atk: 8, nrg: 0, def: 4, shield: 0, amphib: true, model: 'heli', human: true, radProof: true, upkeep: { fuel: 0.5 } },
   { id: 'drones', name: 'Combat Drone Swarm', cat: 'land', role: 'combat', desc: 'A pack of armed quadruped drones. Cheap, quick, radiation-proof; runs on power.',
     cost: { alloys: 25, components: 8 }, turns: 2, facility: 'vehiclebay', tech: 'r_drones', mp: 5, sight: 3, atk: 5, nrg: 0, def: 3, shield: 0, model: 'quadbots', human: true, robot: true, radProof: true, power: 1 },
+  // ---- path-exclusive units (unlocked by a tier-2 doctrine)
+  { id: 'sentinel', name: 'Ascendancy Sentinel', cat: 'land', role: 'combat', desc: 'Terran Ascendancy war walker: steel, discipline and a rotary cannon. Human-crewed, rad-sealed.',
+    cost: { alloys: 90, components: 30 }, turns: 3, facility: 'vehiclebay', doctrine: 'p2', mp: 2, sight: 3, atk: 14, nrg: 0, def: 15, shield: 0.1, model: 'mech', human: true, radProof: true, upkeep: { scrap: 0.4 } },
+  { id: 'symbiont', name: 'Symbiont Rangers', cat: 'infantry', role: 'combat', desc: 'Spliced hybrid rangers: fast, fallout-proof, and their wounds close on their own.',
+    cost: { food: 30, salvage: 12, alloys: 15 }, turns: 2, facility: 'barracks', doctrine: 'h2', mp: 3, sight: 3, atk: 7, nrg: 1, def: 6, shield: 0, model: 'infantry', human: true, radProof: true, upkeep: { food: 0.4 } },
+  { id: 'ravager', name: 'Xeno Ravager', cat: 'infantry', role: 'combat', desc: 'What a converted soldier becomes: a scaled, clawed hunter that tears through lines.',
+    cost: { salvage: 30, rare: 10, food: 20 }, turns: 2, facility: 'barracks', doctrine: 'x2', mp: 3, sight: 2, atk: 12, nrg: 0, def: 8, shield: 0, model: 'beast', human: true, radProof: true, upkeep: { food: 0.3 } },
   { id: 'mech', name: 'Battle Mech', cat: 'land', role: 'combat', desc: 'A two-legged armored walker with a rotary cannon and missile pods. The strongest ground unit humanity can field.',
     cost: { alloys: 120, components: 40, rare: 10 }, turns: 4, facility: 'vehiclebay', tech: 'r_mech', mp: 2, sight: 3, atk: 16, nrg: 2, def: 14, shield: 0.1, model: 'mech', human: true, robot: true, radProof: true, power: 4 },
 

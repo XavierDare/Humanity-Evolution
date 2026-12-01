@@ -138,7 +138,7 @@ function spaceAI(s: GameState, u: Unit) {
 function countNear(s: GameState, owner: Owner, body: string, h: Hex, rad: number) {
   return s.units.filter(u => u.owner === owner && u.loc.k === 'surf' && u.loc.body === body && hexDist(u.loc, h) <= rad).length;
 }
-function freeHexNear(s: GameState, type: string, owner: Owner, body: string, h: Hex): Hex | null {
+export function freeHexNear(s: GameState, type: string, owner: Owner, body: string, h: Hex): Hex | null {
   const b = uni(s).bodies[body];
   const tmp = { id: -1, type, owner, loc: { k: 'surf', body, c: h.c, r: h.r } } as any;
   for (const x of [h, ...hexesInRange(h, 2, b.w, b.h)]) if (isFinite(moveCost(s, tmp, body, x.c, x.r)) && !s.units.some(o => o.loc.k === 'surf' && o.loc.body === body && o.loc.c === x.c && o.loc.r === x.r && o.owner !== owner)) return x;

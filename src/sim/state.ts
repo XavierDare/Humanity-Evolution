@@ -1,5 +1,6 @@
 import type { Mods, Res, Stock } from '../data/types';
 import { BASE_MODS } from '../data/types';
+import { BACKGROUNDS, DOCTRINE_MAP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
 import { TECH_MAP } from '../data/techs';
 import { FACTIONS } from '../data/factions';
 import { BUILDINGS } from '../data/buildings';
@@ -123,9 +124,25 @@ export const paceOf = (s: GameState) => PACE[s.options?.pace ?? 'standard'].mult
 /** Turns for something with this base duration at the game's pace. */
 export const paceTurns = (s: GameState, base: number) => Math.max(1, Math.round(base * paceOf(s)));
 
+export interface Leader { name: string; portrait: string; color: string; background: string; traits: string[]; perks: string[]; xp: number; level: number; /** perks offered at a level-up, awaiting a choice */ offer?: string[] }
+export interface PathState { purity: number; hybrid: number; xeno: number; /** the path humanity committed to by enacting a doctrine */ chosen: 'purity' | 'hybrid' | 'xeno' | null; doctrines: string[] }
+export interface Site { id: number; body: string; c: number; r: number }
+
 export interface GameState {
   /** chosen on the new-game screen */
   options?: GameOptions;
+  leader?: Leader;
+  paths?: PathState;
+  /** artifacts recovered by expeditions (ids from data/progression) */
+  artifacts?: string[];
+  /** unexcavated expedition sites */
+  sites?: Site[];
+  /** random event waiting for the player's choice, and the turn the next one may fire */
+  pendingEvent?: string | null;
+  nextEvent?: number;
+  eventsSeen?: string[];
+  /** expedition sites excavated so far */
+  expeditions?: number;
   version: 3;
   seed: number;
   turn: number;
@@ -175,17 +192,26 @@ export const hasTech = (s: GameState, id: string) => s.research.done.includes(id
 
 let modsCache: { key: string; mods: Mods } | null = null;
 export function getMods(s: GameState): Mods {
-  const key = s.research.done.join(',');
+  const L = s.leader, P = s.paths;
+  const key = s.research.done.join(',') + '|' + (L ? L.background + L.traits.join() + L.perks.join() : '') + '|' + (P ? [pathLevel(P.purity), pathLevel(P.hybrid), pathLevel(P.xeno), P.doctrines.join()].join() : '');
   if (modsCache && modsCache.key === key) return modsCache.mods;
   const m: Mods = { ...BASE_MODS };
-  for (const id of s.research.done) {
-    const t = TECH_MAP[id];
-    if (!t?.mods) continue;
-    for (const [k, v] of Object.entries(t.mods)) (m as any)[k] += v as number;
+  const addMods = (mods?: Partial<Mods>, times = 1) => { if (mods) for (const [k, v] of Object.entries(mods)) (m as any)[k] += (v as number) * times; };
+  for (const id of s.research.done) addMods(TECH_MAP[id]?.mods);
+  if (L) {
+    addMods(BACKGROUNDS.find(b => b.id === L.background)?.mods);
+    for (const t of L.traits) addMods(TRAITS.find(x => x.id === t)?.mods);
+    for (const p of L.perks) addMods(PERKS.find(x => x.id === p)?.mods);
+  }
+  if (P) {
+    for (const id of ['purity', 'hybrid', 'xeno'] as const) addMods(PATHS[id].perLevel, pathLevel(P[id]));
+    for (const d of P.doctrines) addMods(DOCTRINE_MAP[d]?.mods);
   }
   modsCache = { key, mods: m };
   return m;
 }
+/** Path level (0-5) for a number of path points. */
+export const pathLevel = (pts: number) => PATH_LEVELS.filter(t => pts >= t).length;
 
 export function canAfford(stock: Stock, cost: Stock, mult = 1) {
   for (const [r, v] of Object.entries(cost)) if ((stock[r as Res] ?? 0) + 1e-9 < (v as number) * mult) return false;

@@ -22,6 +22,8 @@ import {
 } from './ui/hud';
 import { icon } from './ui/icons';
 import { menuHtml, type MenuPage, type MenuState } from './ui/menu';
+import { EVENT_MAP, PATHS, PERKS, type EventEffect } from './data/progression';
+import { DEFAULT_LEADER, eventChoiceError, resolveEvent, choosePerk, enactDoctrine, ensureProgression, excavate, excavateError } from './sim/progression';
 import { RouteDialog } from './ui/routeDialog';
 import { audio, type Env } from './audio/audio';
 import { falloutAt } from './sim/fallout';
@@ -30,7 +32,7 @@ import { FACTION_MAP as FMAP } from './data/factions';
 const SAVE_KEY = 'humanity-evolution-save';
 let s: GameState = load() ?? newGame();
 /** main menu state (null = closed); it opens at start-up over a world rendering behind it */
-let menu: MenuState | null = { page: 'main', difficulty: 'normal', pace: 'standard', seed: '', save: saveSummary(), inGame: false };
+let menu: MenuState | null = { page: 'main', difficulty: 'normal', pace: 'standard', seed: '', save: saveSummary(), inGame: false, leader: { ...DEFAULT_LEADER } };
 let menuSig = '';
 let sel: Sel = null;
 let screen: string | null = null;
@@ -43,7 +45,7 @@ const popups: PopupData[] = [];
 let logCursor = s.turn === 1 ? 0 : s.log.length;
 
 function load(): GameState | null {
-  try { const raw = localStorage.getItem(SAVE_KEY); const g = raw ? migrate(JSON.parse(raw)) : null; if (g) poolNetworks(g); return g; } catch { return null; }
+  try { const raw = localStorage.getItem(SAVE_KEY); const g = raw ? migrate(JSON.parse(raw)) : null; if (g) { poolNetworks(g); ensureProgression(g); } return g; } catch { return null; }
 }
 // ------------------------------------------------------------ phone layout
 const LAYOUT_KEY = 'humanity-evolution-layout';
@@ -55,15 +57,17 @@ function layoutPref(): 'auto' | 'desktop' | 'phone' {
 function isPhone() {
   const p = layoutPref(); if (p !== 'auto') return p === 'phone';
   const touch = window.matchMedia?.('(pointer: coarse)').matches || 'ontouchstart' in window;
-  return touch && Math.min(window.innerWidth, window.innerHeight) < 620 || window.innerWidth < 700;
+  return touch && Math.min(window.innerWidth, window.innerHeight) < 620 || Math.min(window.innerWidth, window.innerHeight) < 500;
 }
 function applyLayout() {
   const on = isPhone();
   document.body.classList.toggle('phone', on);
+  document.body.classList.toggle('portrait', window.innerHeight > window.innerWidth);
   engine?.setTouchMode(on);
 }
 let queueMode = false;
 window.addEventListener('resize', () => applyLayout());
+window.addEventListener('orientationchange', () => setTimeout(applyLayout, 200));
 
 /** One line describing the saved game for the menu, or null. */
 function saveSummary(): string | null {
@@ -86,16 +90,23 @@ function renderMenu() {
   el.innerHTML = menuHtml(menu, settings);
   el.classList.add('show');
 }
-function openMenu(page: MenuPage = 'main') { menu = { page, difficulty: s.options?.difficulty ?? 'normal', pace: s.options?.pace ?? 'standard', seed: '', save: saveSummary(), inGame: true }; renderMenu(); }
+function openMenu(page: MenuPage = 'main') { menu = { page, difficulty: s.options?.difficulty ?? 'normal', pace: s.options?.pace ?? 'standard', seed: '', save: saveSummary(), inGame: true, leader: { ...DEFAULT_LEADER, traits: [...DEFAULT_LEADER.traits] } }; renderMenu(); }
 function beginGame(g: GameState, fresh: boolean) {
   s = g; sel = null; cityId = null; screen = null; placing = null; landing = null; popups.length = 0;
   logCursor = fresh ? 0 : s.log.length;
   menu = null; renderMenu(); goHome(); refresh();
 }
+/** The name box is re-rendered with the page: read it before every re-render. */
+function keepLeaderName() { const el = $('ld-name') as HTMLInputElement | null; if (el && menu) menu.leader.name = el.value; }
 function handleMenu(a: string, id: string) {
   if (!menu) return;
   switch (a) {
-    case 'menu-new': menu.page = 'new'; break;
+    case 'menu-new': keepLeaderName(); menu.page = 'new'; break;
+    case 'menu-leader': menu.seed = ($('mm-seed') as HTMLInputElement | null)?.value.trim() ?? menu.seed; menu.page = 'leader'; break;
+    case 'menu-portrait': keepLeaderName(); menu.leader.portrait = id; break;
+    case 'menu-color': keepLeaderName(); menu.leader.color = id; break;
+    case 'menu-bg': keepLeaderName(); menu.leader.background = id; break;
+    case 'menu-trait': { keepLeaderName(); const t = menu.leader.traits; menu.leader.traits = t.includes(id) ? t.filter(x => x !== id) : [...t, id].slice(-2); break; }
     case 'menu-settings': menu.page = 'settings'; break;
     case 'menu-credits': menu.page = 'credits'; break;
     case 'menu-back': menu.page = 'main'; break;
@@ -105,9 +116,10 @@ function handleMenu(a: string, id: string) {
     case 'menu-resume': menu = null; break;
     case 'menu-save': save(); menu.save = saveSummary(); break;
     case 'menu-start': {
-      const raw = ($('mm-seed') as HTMLInputElement | null)?.value.trim() ?? '';
+      keepLeaderName();
+      const raw = menu.seed;
       const seed = raw ? (Math.abs(parseInt(raw, 10)) || [...raw].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 2147483647, 7)) : undefined;
-      beginGame(newGame(seed, { difficulty: menu.difficulty, pace: menu.pace }), true);
+      beginGame(newGame(seed, { difficulty: menu.difficulty, pace: menu.pace }, menu.leader), true);
       toast(`New game: ${DIFFICULTY[s.options!.difficulty].name} difficulty, ${PACE[s.options!.pace].name} pace.`);
       return;
     }
@@ -135,7 +147,8 @@ appRoot.innerHTML = `
   <div id="endturn"></div>
   <div id="phase"></div><div id="modebar"></div>
   <div id="screen"><div class="frame" id="scrframe"></div></div>
-  <div id="notes"></div><div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div><div id="menu"></div>`;
+  <div id="notes"></div><div id="popup"></div><div id="modal"></div><div id="confirm"></div><div id="tip"></div><div id="toasts"></div><div id="menu"></div>
+  <div id="rotate"><div class="ph"></div><p>Turn your phone sideways</p><span>Humanity Evolution plays in landscape on phones.</span><button class="btn sm" data-act="rotateok">Play upright anyway</button></div>`;
 const $ = (id: string) => document.getElementById(id)!;
 const engine = new Engine($('viewport'), $('labels'));
 const dialog = new RouteDialog(() => s, msg => { toast(msg); refresh(); });
@@ -477,12 +490,24 @@ function showNote(l: LogEntry) {
 setInterval(pumpNotes, 120);
 
 // ------------------------------------------------------------ popups
+/** One line summing up what an event choice does, for its button. */
+function effectText(f: EventEffect) {
+  const parts: string[] = [];
+  for (const [r, v] of Object.entries(f.res ?? {})) parts.push(`${(v as number) > 0 ? '+' : ''}${v} ${r}`);
+  if (f.research) parts.push(`+${f.research} research`);
+  if (f.pop) parts.push(`${f.pop > 0 ? '+' : ''}${f.pop}k people`);
+  for (const [p, v] of Object.entries(f.aff ?? {})) parts.push(`+${v} ${PATHS[p as keyof typeof PATHS].short}`);
+  if (f.unit) parts.push(`+1 ${UNIT_MAP[f.unit].name}`);
+  if (f.hostile) parts.push('hostiles attack');
+  if (f.xp) parts.push(`+${f.xp} leader XP`);
+  return esc(parts.join(' · '));
+}
 function scanLog() {
   for (; logCursor < s.log.length; logCursor++) {
     const t = s.log[logCursor].text;
     const chime = (n: Parameters<typeof audio.play>[0]) => audio.play(n, { minGap: 1.2 });
     // big story beats get a full pop-up card; everything else a notification that fades
-    const bigCard = t.startsWith('Turn 1.') || /First contact with|Objective complete:|Vharr warships have folded|Xeno technology acquired/.test(t);
+    const bigCard = t.startsWith('Turn 1.') || /First contact with|Objective complete:|Vharr warships have folded|Xeno technology acquired|Expedition:|Humanity commits to|Doctrine enacted/.test(t);
     if (!bigCard) { noteQueue.push(s.log[logCursor]); if (noteQueue.length > 12) noteQueue.splice(0, noteQueue.length - 12); }
     if (t.includes('Research complete')) chime('research');
     else if (/ completed\.$/.test(t)) chime('complete');
@@ -493,10 +518,32 @@ function scanLog() {
     const fc = /First contact with the (.+?) \(/.exec(t);
     if (fc) { const f = FACTIONS.find(x => x.name === fc[1]); if (f) popups.push({ kind: 'contact', title: 'First Contact', faction: f.id, text: `<b style="color:${f.color}">${esc(f.name)}</b>, ${esc(f.species.toLowerCase())}.<br><br>${esc(f.desc)}<br><br><span class="dim">Their technology: <b>${esc(f.tech.name)}</b>. ${esc(f.tech.desc)}</span>` }); }
     const ob = /Objective complete: (.+)\.$/.exec(t);
-    if (ob) { const next = OBJECTIVES[s.objective]; popups.push({ kind: 'objective', title: 'Objective Complete', text: `<b class="gold">${esc(ob[1])}</b> achieved.${next ? `<br><br>Next: <b>${esc(next.title)}</b>. ${esc(next.text)}<br><span class="dim">${esc(next.hint)}</span>` : ''}` }); }
+    if (ob) {
+      // each objective has its own story beat and reward; the next goal is shown as a separate card below
+      const done = OBJECTIVES.find(o => o.title === ob[1]), idx = done ? OBJECTIVES.indexOf(done) : -1, next = OBJECTIVES[idx + 1];
+      const reward = done?.reward ? Object.entries(done.reward).map(([r, v]) => `${v} ${r}`).join(', ') : '';
+      popups.push({ kind: 'objective', art: ['intro', 'tech', 'objective', 'contact'][idx % 4], title: ob[1], text: `<p style="margin-top:0">${esc(done?.story ?? '')}</p>
+        <div class="pop-reward">${icon('star', '', 14)} Objective ${idx + 1} of ${OBJECTIVES.length} complete${reward ? ` · Reward: <b>${esc(reward)}</b>` : ''} · Leader +25 XP</div>
+        ${next ? `<div class="pop-next"><span class="k">Next objective</span><b>${esc(next.title)}</b><div>${esc(next.text)}</div><div class="dim small">${esc(next.hint)}</div></div>` : ''}` });
+    }
+    const ex = /Expedition: (.+?) (found|recovered|hauled|walked)(.*)$/.exec(t);
+    if (ex) popups.push({ kind: 'expedition', art: t.includes('ambush') ? 'raid' : 'tech', title: t.includes('found the') && t.includes('researched') ? 'Artifact Recovered' : 'Expedition Report', text: `Our ${esc(ex[1])} ${esc(ex[2] + ex[3])}` });
+    const pc = /Humanity commits to (.+?)\. (.+)$/.exec(t);
+    if (pc) popups.push({ kind: 'path', art: 'contact', title: pc[1], text: `${esc(pc[2])}<br><br><span class="dim">Our soldiers, vehicles and settlements will change as more doctrines of this path are enacted.</span>` });
+    const dc = /Doctrine enacted: (.+?)\. (.+)$/.exec(t);
+    if (dc && !pc) popups.push({ kind: 'path', art: 'tech', title: dc[1], text: esc(dc[2]) });
     if (t.includes('Vharr warships have folded into Sol')) popups.push({ kind: 'raid', title: 'Vharr Raid', text: `${esc(cleanMsg(t))}<br><br><span class="dim">Corvettes and station gun batteries can drive them off. Raiders withdraw after a few turns.</span>` });
     const xt = /Xeno technology acquired through (.+?): (.+?)! (.+)$/.exec(t);
     if (xt) popups.push({ kind: 'tech', title: 'Xeno Technology', text: `Through ${esc(xt[1])}, our scientists have mastered <b class="gold">${esc(xt[2])}</b>.<br><br>${esc(xt[3])}` });
+  }
+  // decisions waiting for the player: random events and the leader's perk choice
+  if (s.pendingEvent && !popups.some(p => p.kind === 'event')) {
+    const e = EVENT_MAP[s.pendingEvent];
+    if (e) popups.push({ kind: 'event', art: e.art, title: e.title, text: esc(e.text), choices: e.choices.map((c, i) => ({ label: c.label, sub: effectText(c.effect), act: 'evchoice', id: String(i), dis: eventChoiceError(s, i) })) });
+  }
+  if (s.leader?.offer?.length && !popups.some(p => p.kind === 'perk')) {
+    popups.push({ kind: 'perk', art: 'objective', title: `${s.leader.name}: level ${s.leader.level}`, text: 'Experience has taught your leader something new. Choose a perk.',
+      choices: s.leader.offer.map(id => { const p = PERKS.find(x => x.id === id)!; return { label: p.name, sub: esc(p.desc), act: 'perkpop', id }; }) });
   }
   if (s.victory && !(s as any)._vshown) { (s as any)._vshown = true; popups.push({ kind: 'victory', title: 'Victory', text: `<b class="gold">${esc(({ liberation: 'Liberation', concord: 'The Grand Concord', restoration: 'Terra Reborn' } as Record<string, string>)[s.victory])}</b>. Humanity endures, and will be remembered among the stars.` }); }
   if (s.defeat && !(s as any)._dshown) { (s as any)._dshown = true; popups.push({ kind: 'defeat', title: 'Silence', text: 'The last human settlement has gone silent.' }); }
@@ -519,6 +566,7 @@ document.addEventListener('click', e => {
   const a = el.dataset.act!, id = el.dataset.id ?? '', arg = el.dataset.arg ?? '';
   if (!a) return;
   if (a === 'menu-open') { openMenu(); return; }
+  if (a === 'rotateok') { document.body.classList.add('rotate-ok'); return; }
   if (a.startsWith('menu-')) { audio.play('click'); handleMenu(a, id); return; }
   if (menu && !$('menu').contains(el)) return;
   const res = (err: string | null | undefined, ok?: string) => { if (err) toast(err, false); else if (ok) toast(ok); };
@@ -551,6 +599,9 @@ document.addEventListener('click', e => {
     case 'explore': toggleExplore(un()); break;
     case 'board': { const u = un(), c = unitById(s, Number(arg)); if (c) res(boardCarrier(s, u, c), `${unitLabel(s, u)} boarded the ${UNIT_MAP[c.type].name}.`); break; }
     case 'raze': res(razeLair(s, un())); break;
+    case 'excavate': { const u = un(); const err = excavateError(s, u); if (err) { toast(err, false); break; } excavate(s, u); audio.play('complete'); break; }
+    case 'perk': res(choosePerk(s, id), 'Perk gained.'); break;
+    case 'doctrine': res(enactDoctrine(s, id)); audio.play('research'); break;
     case 'queuemode': queueMode = !queueMode; setQueueMode(queueMode); toast(queueMode ? 'Waypoint mode: each tap adds a waypoint.' : 'Waypoint mode off.'); break;
     case 'unload': { const c = un(); res(unloadCarrier(s, c), 'Troops deployed.'); break; }
     case 'refit': res(refitUnit(s, un()), 'Squad refit with M13 Gauss rifles.'); break;
@@ -604,6 +655,8 @@ document.addEventListener('click', e => {
     case 'viewsurf': setView({ kind: 'surface', id: arg }); return;
     case 'viewsys': setView({ kind: 'system', id: arg }); return;
     case 'popok': popups.shift(); popupShown = null; break;
+    case 'evchoice': { const err = resolveEvent(s, Number(id)); if (err) { toast(err, false); break; } popups.shift(); popupShown = null; break; }
+    case 'perkpop': { const err = choosePerk(s, id); if (err) { toast(err, false); break; } popups.shift(); popupShown = null; toast('Perk gained.'); break; }
     case 'popdiplo': popups.shift(); popupShown = null; screen = 'diplomacy'; break;
   }
   refresh();
@@ -654,6 +707,8 @@ window.addEventListener('keydown', e => {
   else if (k === 'l') { if (u && UNIT_MAP[u.type].role === 'colony' && u.loc.k === 'orbit') { setView({ kind: 'surface', id: u.loc.body }); landing = u.id; } else screen = screen === 'logistics' ? null : 'logistics'; }
   else if (k === 'p') screen = screen === 'diplomacy' ? null : 'diplomacy';
   else if (k === 'o') screen = screen === 'objectives' ? null : 'objectives';
+  else if (k === 'j') screen = screen === 'leader' ? null : 'leader';
+  else if (k === 'x' && u?.owner === 'player') { const err = excavateError(s, u); if (err) toast(err, false); else excavate(s, u); }
   else if (k === 'h' && u?.owner === 'player') { u.fortified = !u.fortified; if (u.fortified) { nextUnit(); return; } }
   else if (k === 'k' && u?.owner === 'player') { u.mp = 0; nextUnit(); return; }
   else if (k === 'f' && u?.owner === 'player' && u.loc.k === 'surf' && UNIT_MAP[u.type].role === 'colony') { const err = foundSettlement(s, u, u.loc.body, u.loc.c, u.loc.r, nextName()); if (err) toast(err, false); else return openCity(s.settlements[s.settlements.length - 1].id); }

@@ -6,7 +6,7 @@ import { BRANCH_INFO, TECHS, TECH_MAP, type TechDef } from '../data/techs';
 import { FACTIONS, FACTION_MAP } from '../data/factions';
 import { BODY_KIND_INFO, bodyDistance, getSurface, lanePath, tileAt } from '../world/gen';
 import { TERRAIN, FEATURE_INFO } from '../world/terrain';
-import { canAfford, getMods, hasTech, paceOf, paceTurns, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
+import { canAfford, getMods, hasTech, paceOf, paceTurns, pathLevel, settlementById, turnDate, uni, unitById, type GameState, type Settlement, type Unit } from '../sim/state';
 import { buildingUpkeep, canFoundStation, canImprove, canPlace, canTrain, cityCap, cityUsed, engineerBusy, footprint, improvementOwner, improvementSpots, maxModules, STATION_COST } from '../sim/economy';
 import { canFoundAt, colonyTechFor, ftlLegTurns, unitLabel } from '../sim/units';
 import { isExplored, tileVisible, unitVisible } from '../sim/fog';
@@ -19,6 +19,8 @@ import { audio } from '../audio/audio';
 import { falloutAt, radProtection } from '../sim/fallout';
 import { REFIT_COST, refitError, lairFor, razeError, boardError, carriersFor, passengers, unloadError } from '../sim/units';
 import { buildingPortrait, unitPortrait } from './portraits';
+import { BACKGROUNDS, DOCTRINES, LEADER_XP, PATHS, PATH_LEVELS, PERKS, TRAITS } from '../data/progression';
+import { doctrineError, excavateError, siteAt } from '../sim/progression';
 
 export const esc = (t: unknown) => String(t ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 export const fmt = (n: number | null | undefined, d = 0) => {
@@ -83,7 +85,7 @@ export function strip(s: GameState, screen: string | null) {
   const contacts = Object.values(s.factions).filter(f => f.contacted).length;
   const b = (id: string, ic: string, name: string, badge = '') => `<button class="btn${screen === id ? ' on' : ''}" data-act="screen" data-id="${id}"${tip(`<h4>${name}</h4>`)}>${icon(ic, '', 22)}${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
   return b('tech', 'tech', 'Technology (T)', !s.research.current && TECHS.some(t => researchable(s, t.id)) ? '!' : '') + b('logistics', 'logistics', 'Logistics (L)', s.routes.some(r => r.convoy == null) ? '!' : '')
-    + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
+    + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('leader', 'star', 'Leader &amp; path (J)', s.leader?.offer?.length ? '!' : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
     + '<div style="height:10px"></div>' + b('help', 'help', 'How to play') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="menu-open"${tip('<h4>Main menu</h4>New game, load, settings')}>${icon('menu', '', 20)}</button><button class="btn gold endbtn" data-act="prompt">${icon('next', '', 18)}<span>End</span></button>`;
 }
 
@@ -185,6 +187,7 @@ function unitPanel(s: GameState, u: Unit) {
         : u.mp > 0 ? 'Click a hex to move, a red hex to attack. Shift+click queues waypoints.' : 'No movement left this turn. Orders given now start next turn.');
       if (d.role === 'colony') actions += act('found', 'found', s.settlements.some(x => x.owner === 'player') ? 'Found outpost here' : 'Found the capital here (the survivors settle for good)', 'F', { id: u.id, cls: 'gold', dis: canFoundAt(s, l.body, l.c, l.r) });
       if (u.type === 'marines' && !u.refit && hasTech(s, 'w_laser')) actions += act('refit', 'energy', `Refit with M13 Gauss rifles: damage becomes energy (${Object.entries(REFIT_COST).map(([r, v]) => `${v} ${r}`).join(', ')}, inside a settlement)`, '', { id: u.id, cls: 'gold', dis: refitError(s, u) });
+      if (siteAt(s, l.body, l.c, l.r)) actions += act('excavate', 'search', 'Excavate this expedition site: research, artifacts, supplies... or an ambush (scouts only)', 'X', { id: u.id, cls: 'gold', dis: excavateError(s, u) });
       if (lairFor(s, u)) actions += act('raze', 'fire', 'Raze and pillage this lair: nothing spawns here again (raider camps yield their loot)', 'Z', { id: u.id, cls: 'red', dis: razeError(s, u) });
       for (const c of carriersFor(s, u)) actions += act('board', 'vehicle', `Board the ${UNIT_MAP[c.type].name} (${passengers(s, c).length}/${UNIT_MAP[c.type].troops} aboard)`, '', { id: u.id, arg: String(c.id), cls: 'gold', dis: boardError(s, u, c) });
       if (d.troops) {
@@ -410,10 +413,43 @@ export function screenHtml(s: GameState, id: string): string {
     case 'diplomacy': return head('diplomacy', 'Diplomacy') + `<div class="scr-body">${diplomacy(s)}</div>`;
     case 'objectives': return head('objective', 'Objectives') + `<div class="scr-body">${objectives(s)}</div>`;
     case 'log': return head('log', 'Event log') + `<div class="scr-body">${[...s.log].reverse().slice(0, 250).map(l => `<div class="logl l-${l.kind}"${l.at ? ` data-act="goto" data-arg="${esc(JSON.stringify(l.at))}" style="cursor:pointer"` : ''}><span class="t">T${l.turn}</span>${icon(l.kind === 'bad' ? 'warning' : l.kind === 'combat' ? 'attack' : l.kind === 'story' ? 'star' : l.kind === 'good' ? 'fortify' : 'log', '', 16)}<span>${esc(cleanMsg(l.text))}</span></div>`).join('')}</div>`;
+    case 'leader': return head('star', 'Leader &amp; humanity\'s path') + `<div class="scr-body">${leaderScreen(s)}</div>`;
     case 'audio': return head('sound', 'Sound') + `<div class="scr-body" style="max-width:640px">${soundPanel()}</div>`;
     case 'help': return head('help', 'How to play') + `<div class="scr-body" style="max-width:900px;font-size:16px">${HELP}</div>`;
   }
   return '';
+}
+
+// ------------------------------------------------------------ leader and paths
+function leaderScreen(s: GameState) {
+  const L = s.leader, P = s.paths;
+  if (!L || !P) return '';
+  const bg = BACKGROUNDS.find(b => b.id === L.background);
+  const next = LEADER_XP[L.level], prev = LEADER_XP[L.level - 1] ?? 0;
+  const xpBar = next ? `<div class="meter"><div style="width:${((L.xp - prev) / (next - prev)) * 100}%;background:var(--gold)"></div><span>${L.xp}/${next} XP</span></div>` : '<span class="good">Max level</span>';
+  const chip = (b: { name: string; desc: string } | undefined, cls = '') => b ? `<div class="ld-chip ${cls}"${tip(`<h4>${esc(b.name)}</h4>${esc(b.desc)}`)}><b>${esc(b.name)}</b><span>${esc(b.desc)}</span></div>` : '';
+  const offer = L.offer?.length ? `<div class="cat" style="margin-top:12px">Choose a perk (level ${L.level})</div><div class="mm-opts">${L.offer.map(id => { const p = PERKS.find(x => x.id === id)!; return `<button class="mm-opt" data-act="perk" data-id="${id}"><b>${esc(p.name)}</b><span>${esc(p.desc)}</span></button>`; }).join('')}</div>` : '';
+  const leader = `<div class="ld-sheet"><div class="ld-portrait" style="--c:${L.color}">${icon(L.portrait, '', 54)}</div>
+    <div style="flex:1"><h2 style="margin:0">${esc(L.name)}</h2><div class="dim">${esc(bg?.name ?? '')} · level ${L.level}</div><div style="max-width:380px;margin-top:6px">${xpBar}</div>
+    <div class="small dim" style="margin-top:4px">Experience comes from objectives, expeditions, events, research and battles won.</div></div></div>
+    <div class="cat">Background</div><div class="ld-chips">${chip(bg, 'gold')}</div>
+    <div class="cat">Traits</div><div class="ld-chips">${L.traits.map(t => chip(TRAITS.find(x => x.id === t))).join('')}</div>
+    <div class="cat">Perks</div><div class="ld-chips">${L.perks.length ? L.perks.map(p => chip(PERKS.find(x => x.id === p))).join('') : '<span class="dim small">None yet: the first perk comes at level 2.</span>'}</div>${offer}`;
+  const paths = (['purity', 'hybrid', 'xeno'] as const).map(id => {
+    const def = PATHS[id], lv = pathLevel(P[id]), nextPts = PATH_LEVELS[lv];
+    const docs = DOCTRINES.filter(d => d.path === id).map(d => {
+      const done = P.doctrines.includes(d.id), err = done ? null : doctrineError(s, d.id);
+      return `<div class="doc${done ? ' done' : ''}"><b>${d.tier}. ${esc(d.name)}</b><div class="small">${esc(d.desc)}</div><div class="small dim"><i>${esc(d.look)}</i></div>
+        ${done ? '<span class="good small">Enacted</span>' : `<div class="row" style="gap:6px;align-items:center">${btn('doctrine', 'Enact', { id: d.id, cls: 'sm gold', dis: err })}<span class="small">${costHtml(d.cost, hqOf(s)?.stock ?? {})}</span></div>`}</div>`;
+    }).join('');
+    const chosen = P.chosen === id, locked = !!P.chosen && !chosen;
+    return `<div class="path${chosen ? ' chosen' : ''}${locked ? ' locked' : ''}" style="--pc:${def.color}"><div class="path-h"><h3>${esc(def.name)}</h3><span class="lv">Level ${lv}</span></div>
+      <div class="small">${esc(def.desc)}</div>
+      <div class="meter" style="margin:8px 0"><div style="width:${nextPts ? (P[id] / nextPts) * 100 : 100}%;background:${def.color}"></div><span>${Math.floor(P[id])}${nextPts ? '/' + nextPts : ''} points</span></div>
+      <div class="small dim">${esc(def.levelDesc)}</div>${chosen ? '<div class="small good" style="margin-top:4px">Humanity\'s chosen path</div>' : locked ? '<div class="small dim" style="margin-top:4px">Closed: humanity chose another path (level bonuses still apply)</div>' : ''}
+      <div class="docs">${docs}</div></div>`;
+  }).join('');
+  return `<div class="ld-wrap"><div class="ld-left">${leader}</div><div class="ld-right"><p class="dim" style="margin-top:0">Path points come from research, events, expeditions, artifacts and your leader's traits. Levels give passive bonuses on every path. <b>Doctrines</b> are enacted, and the first one commits humanity to that path for good: our soldiers, vehicles and settlements change to match.</p><div class="paths">${paths}</div></div></div>`;
 }
 
 function depthOf(t: TechDef, memo: Map<string, number>): number {
@@ -488,6 +524,7 @@ function techTree(s: GameState) {
     const turns = rate > 0 ? Math.ceil(t.cost / rate) : '∞';
     // prerequisites from other categories are easy to miss in a filtered view: name them on the card
     const outside = t.prereqs.filter(p => TECH_MAP[p].branch !== t.branch && !hasTech(s, p));
+    if (t.artifact && !s.artifacts?.includes(t.artifact)) return `<div class="tcard locked" style="left:${x}px;top:${yy}px;--bc:${BRANCH_INFO[t.branch].color}"><b>Undiscovered artifact</b><div class="meta">${icon('search', '', 12)} Expeditions</div><div class="ds">Send scouts to excavate expedition sites to find it.</div></div>`;
     return `<div class="tcard ${done ? 'done' : isCur ? 'cur' : avail ? 'avail' : 'locked'}" style="left:${x}px;top:${yy}px;--bc:${BRANCH_INFO[t.branch].color}" ${done ? '' : `data-act="tech" data-id="${t.id}"`}${tip(`<h4>${esc(t.name)}</h4>${esc(t.desc)}${t.prereqs.length ? `<div class="dim small">Requires ${t.prereqs.map(p => esc(TECH_MAP[p].name)).join(', ')}</div>` : ''}`)}>
       <b>${esc(t.name)}</b><div class="meta">${icon('research', '', 12)}${t.cost}${done ? '' : ` · ${turns}t`}${t.resCost ? ' ' + costHtml(t.resCost, hqOf(s)?.stock ?? {}) : ''}</div><div class="ds">${outside.length ? `<span class="needs">Needs ${outside.map(p => esc(TECH_MAP[p].name)).join(', ')}</span>` : esc(t.desc)}</div>
       ${qi >= 0 ? `<span class="qn">${qi + 1}</span>` : ''}${isCur ? `<div class="pb" style="width:${(s.research.progress / t.cost) * 100}%"></div>` : ''}</div>`;
@@ -562,12 +599,14 @@ export function soundPanel() {
 }
 
 // ------------------------------------------------------------ popups
-export interface PopupData { title: string; text: string; kind: 'contact' | 'objective' | 'raid' | 'tech' | 'victory' | 'defeat' | 'intro'; faction?: string }
+export interface PopupData { title: string; text: string; kind: 'contact' | 'objective' | 'raid' | 'tech' | 'victory' | 'defeat' | 'intro' | 'event' | 'perk' | 'expedition' | 'path'; faction?: string;
+  /** decision cards: each button runs an action instead of Continue */
+  choices?: { label: string; sub?: string; act: string; id: string; dis?: string | null }[]; art?: string; color?: string }
 export function popupHtml(p: PopupData) {
   const f = p.faction ? FACTION_MAP[p.faction] : null;
   return `<div class="frame"><div class="head">${icon(p.kind === 'raid' || p.kind === 'defeat' ? 'warning' : p.kind === 'contact' ? 'diplomacy' : p.kind === 'tech' ? 'tech' : 'star', '', 16)} ${esc(p.title)}</div>
-    <div style="position:relative"><canvas class="pop-art" width="536" height="190" data-kind="${p.kind}" data-color="${f?.color ?? ''}"></canvas>${f ? `<div style="position:absolute;right:28px;top:20px">${emblem(f.id, f.color, 120)}</div>` : ''}</div>
-    <div class="pop-text">${p.text}</div><div class="pop-btns">${f ? btn('popdiplo', 'Open diplomacy', { cls: '' }) : ''}${btn('popok', p.kind === 'raid' ? 'To arms' : 'Continue', { cls: 'gold' })}</div></div>`;
+    <div style="position:relative"><canvas class="pop-art" width="536" height="190" data-kind="${p.art ?? p.kind}" data-color="${f?.color ?? p.color ?? ''}"></canvas>${f ? `<div style="position:absolute;right:28px;top:20px">${emblem(f.id, f.color, 120)}</div>` : ''}</div>
+    <div class="pop-text">${p.text}</div>${p.choices ? `<div class="pop-choices">${p.choices.map(c => `<button class="pop-choice" data-act="${c.act}" data-id="${esc(c.id)}"${c.dis ? ` disabled title="${esc(c.dis)}"` : ''}><b>${esc(c.label)}</b>${c.sub ? `<span>${c.sub}</span>` : ''}</button>`).join('')}</div>` : `<div class="pop-btns">${f ? btn('popdiplo', 'Open diplomacy', { cls: '' }) : ''}${btn('popok', p.kind === 'raid' ? 'To arms' : 'Continue', { cls: 'gold' })}</div>`}</div>`;
 }
 export function paintPopupArt(cv: HTMLCanvasElement) {
   const g = cv.getContext('2d'); if (!g) return;

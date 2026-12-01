@@ -43,6 +43,8 @@ export interface Mods {
   studyMult: number; storageMult: number; upkeepMult: number; sightBonus: number;
   /** Armor & robotics */
   infantryArmor: number; vehicleArmor: number; radProtectInf: number; radProtectVeh: number; robotMult: number;
+  /** Leader, paths and artifacts */
+  attackMult: number; defenseMult: number; regen: number; expeditionMult: number; affinityMult: number;
 }
 
 export const BASE_MODS: Mods = {
@@ -57,4 +59,5 @@ export const BASE_MODS: Mods = {
   growthMult: 1, patrolMult: 1, tradeMult: 1, diplomacyMult: 1, studyMult: 1,
   storageMult: 1, upkeepMult: 1, sightBonus: 0,
   infantryArmor: 0, vehicleArmor: 0, radProtectInf: 0, radProtectVeh: 0, robotMult: 1,
+  attackMult: 1, defenseMult: 1, regen: 0, expeditionMult: 1, affinityMult: 1,
 };

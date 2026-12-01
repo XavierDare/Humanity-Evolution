@@ -1,6 +1,8 @@
 // Headless checks of every major mechanic. Run: npx tsx tests/mechanics.ts
 import assert from 'node:assert/strict';
-import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw } from '../src/sim/turn';
+import { newGame as newGameRaw, endTurn, hqOf as hqOfRaw, researchable as researchableT } from '../src/sim/turn';
+import { addAffinity as addAffinityT, choosePerk as choosePerkT, enactDoctrine as enactDoctrineT, excavate as excavateT, excavateError as excavateErrorT, gainXp as gainXpT, resolveEvent as resolveEventT, tickEvents as tickEventsT } from '../src/sim/progression';
+import { getMods as getModsT } from '../src/sim/state';
 import { uni, unitsAt, type GameState, type Unit } from '../src/sim/state';
 import { razeError, razeLair, boardCarrier, boardError, unloadCarrier, passengers, killUnit, refitError, refitUnit, attackPower, foundSettlement, moveUnitTo, attackHex, spawnUnit, orderTransit, orderJump, canFoundAt, pathTo, queueMove, autoExplore, moveCost } from '../src/sim/units';
 import { autoImprove, placeBuilding, validHexes, foundStation, enqueueUnit, newSettlement, improvementSpots, startImprovement, canPlace } from '../src/sim/economy';
@@ -266,6 +268,47 @@ ok(`marines hit raider (raider HP ${s.units.includes(raider) ? raider.hp : 'dead
   g.turn = 59; for (let i = 0; i < 25; i++) endTurn(g);
   assert.ok(!g.units.some(u => u.owner === 'raiders' && u.home && u.home.c === camp.c && u.home.r === camp.r), 'no new raiders from a razed camp');
   ok(`raze: camp at ${camp.c},${camp.r} burned out, loot recovered, no more spawns`);
+}
+
+// 3c. leader, paths, expeditions, artifacts and events
+{
+  const g = newGameRaw(95, { difficulty: 'normal', pace: 'standard' }, { name: 'Ada Voss', portrait: 'research', color: '#8fd16a', background: 'scientist', traits: ['curious', 'xenophile'] });
+  assert.equal(g.leader?.name, 'Ada Voss');
+  assert.equal(g.paths?.hybrid, 6, 'xenophile seeds Symbiosis');
+  const base = getModsT(g).researchMult;
+  assert.ok(base >= 1.24, `scientist + curious research bonus (${base})`);
+  assert.ok((g.sites ?? []).length >= 5, 'expedition sites scattered');
+  const cv = g.units.find(u => u.type === 'settler')!, l = cv.loc as any;
+  foundSettlement(g, cv, 'sol:terra', l.c, l.r, 'Cheyenne Deep');
+  // one objective per turn: founding completes "A Place to Stand" only
+  endTurn(g); assert.equal(g.objective, 1, 'only the first objective completes this turn');
+  // leader levels up and is offered perks
+  gainXpT(g, 45); assert.ok(g.leader!.level >= 2 && g.leader!.offer?.length === 3, 'perks offered at level 2');
+  assert.equal(choosePerkT(g, g.leader!.offer![0]), null);
+  // expedition: a recon team excavates a site
+  const site = g.sites![0], rc = g.units.find(u => u.type === 'recon')!;
+  rc.loc = { k: 'surf', body: site.body, c: site.c, r: site.r }; rc.mp = 3; rc.acted = false;
+  const before = g.sites!.length;
+  assert.equal(excavateErrorT(g, rc), null);
+  excavateT(g, rc);
+  assert.equal(g.sites!.length, before - 1, 'site used up');
+  assert.equal(g.expeditions, 1);
+  // artifacts gate their research
+  g.artifacts = [];
+  assert.ok(!researchableT(g, 'a_datacore'), 'artifact research locked until found');
+  g.artifacts.push('datacore'); assert.ok(researchableT(g, 'a_datacore'), 'artifact research unlocked');
+  // path: enough Symbiosis for doctrine 1, which commits humanity
+  addAffinityT(g, { hybrid: 10 }); hqOf(g).stock.food = 500; hqOf(g).stock.salvage = 100;
+  assert.equal(enactDoctrineT(g, 'h1'), null);
+  assert.equal(g.paths!.chosen, 'hybrid');
+  assert.ok(enactDoctrineT(g, 'p1'), 'other paths are closed');
+  assert.ok(getModsT(g).regen >= 1, 'Splice Clinics heal');
+  // events: force one and resolve a choice
+  g.nextEvent = 0; g.turn = 20; tickEventsT(g);
+  assert.ok(g.pendingEvent, 'event fired');
+  assert.equal(resolveEventT(g, 0), null);
+  assert.equal(g.pendingEvent, null);
+  ok(`leader ${g.leader!.name} lvl ${g.leader!.level}, Symbiosis chosen, expedition + artifact + event handled`);
 }
 
 // 3b. ranged fire: a sniper team hits from 2 hexes and takes no return fire; a howitzer reaches 3

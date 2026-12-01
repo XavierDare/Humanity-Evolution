@@ -49,6 +49,7 @@ const P: Record<string, string> = {
   planet: '<circle cx="12" cy="12" r="6" fill="currentColor" fill-opacity=".3"/><path d="M3 15c3 2 15-1 18-7"/>',
   surface: '<path d="M12 2l8 4.5v9L12 20l-8-4.5v-9z" fill="currentColor" fill-opacity=".25"/><path d="M12 11l8-4.5M12 11v9M12 11 4 6.5"/>',
   endturn: '<path d="M5 12h12M12 6l6 6-6 6"/><path d="M20 4v16"/>',
+  search: '<circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l6 6"/><path d="M8 10.5h5M10.5 8v5"/>',
   warning: '<path d="M12 3l10 18H2z" fill="currentColor" fill-opacity=".3"/><path d="M12 10v5"/><circle cx="12" cy="18" r=".8" fill="currentColor"/>',
   fire: '<path d="M12 3c1 4 5 5 5 10a5 5 0 0 1-10 0c0-3 2-4 2-7 1.5 1 2 2.5 2 4 1-2 1-4 1-7z" fill="currentColor" fill-opacity=".3"/>',
   star: '<path d="M12 2l3 7h7l-5.5 4.5 2 7.5L12 16.5 5.5 21l2-7.5L2 9h7z" fill="currentColor" fill-opacity=".4"/>',

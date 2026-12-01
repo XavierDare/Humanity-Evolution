@@ -11,6 +11,7 @@ import {
 } from './state';
 import { isExplored, refreshExplored, tileVisible, unitVisible } from './fog';
 import { falloutHexes, radProtection } from './fallout';
+import { gainXp } from './progression';
 
 // ------------------------------------------------------------ events for the renderer (not saved)
 export type SimEvent =
@@ -263,12 +264,12 @@ export function attackPower(s: GameState, u: Unit, enemyShield: number) {
   const pierce = human ? Math.min(0.9, m.shieldPierce) : 0;
   if (u.refit === 'energy') {
     // M13 Gauss rifles: the squad's whole firepower is now energy, strong against shields
-    return (d.atk + d.nrg) * 1.15 * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield);
+    return (d.atk + d.nrg) * 1.15 * (human ? m.energyWeaponMult * m.attackMult : 1) * (0.6 + 0.6 * enemyShield);
   }
   const kin = d.atk * (human ? m.ballisticMult : 1) * (1 - enemyShield * 0.6 * (1 - pierce));
   const nrgOn = !human || m.energyWeapons > 0;
   const nrg = nrgOn ? d.nrg * (human ? m.energyWeaponMult : 1) * (0.6 + 0.6 * enemyShield) : 0;
-  return (kin + nrg) * (d.robot && human ? m.robotMult : 1);
+  return (kin + nrg) * (d.robot && human ? m.robotMult : 1) * (human ? m.attackMult : 1);
 }
 
 export function defensePower(s: GameState, u: Unit) {
@@ -282,7 +283,7 @@ export function defensePower(s: GameState, u: Unit) {
     if (structuresAt(s, u.loc.body, u.loc.c, u.loc.r)?.some(x => BUILDING_MAP[x.type].wall && x.owner === u.owner)) def *= 1.5;
   }
   if (human && u.route != null) def *= getMods(s).escortMult; // convoy armor research
-  if (human) { const m = getMods(s); def *= 1 + (d.cat === 'infantry' ? m.infantryArmor : d.cat === 'land' || d.cat === 'water' ? m.vehicleArmor : 0); }
+  if (human) { const m = getMods(s); def *= (1 + (d.cat === 'infantry' ? m.infantryArmor : d.cat === 'land' || d.cat === 'water' ? m.vehicleArmor : 0)) * m.defenseMult; }
   return def;
 }
 
@@ -323,6 +324,7 @@ export function battle(s: GameState, att: Unit, defenders: Unit[], dist = 1): { 
   }
   if (UNIT_MAP[def.type].role === 'transport' && dmgD > 0) stealCargo(s, att, def, Math.min(1, dmgD / 10 + (def.hp <= 0 ? 1 : 0)));
   for (const u of [def, att]) if (u.hp <= 0) { killed.push(u.id); killUnit(s, u); }
+  if (killed.includes(def.id) && att.owner === 'player') gainXp(s, 3);   // the leader learns from every victory
   emit({ k: 'battle', body: where.k === 'surf' ? where.body : null, c: where.k === 'surf' ? where.c : 0, r: where.k === 'surf' ? where.r : 0,
     orbit: where.k === 'orbit' ? where.body : null, attacker: att.id, defender: def.id, dmgA, dmgD, killed, attType: att.type, defType: def.type, defOwner: def.owner, attEnergy: usesEnergy(att), defEnergy: usesEnergy(def) });
   const an = unitLabel(s, att), dn = unitLabel(s, def);
