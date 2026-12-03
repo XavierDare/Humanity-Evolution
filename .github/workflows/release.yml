@@ -1,0 +1,45 @@
+# Builds the desktop installers on real Windows, macOS and Linux machines (Windows installers cannot be made in a
+# Linux container without Wine). Run it from the Actions tab (Run workflow), or push a tag like v0.3.0.
+# The installers appear as downloadable artifacts on the run's page. Nothing is code-signed: Windows SmartScreen
+# and macOS Gatekeeper will warn until signing certificates are added.
+name: Desktop builds
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        edition: [full, demo]
+    runs-on: ${{ matrix.os }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+      - run: npm ci
+      - run: npx tsx tests/mechanics.ts
+        if: matrix.os == 'ubuntu-latest' && matrix.edition == 'full'
+      - name: Build
+        shell: bash
+        run: |
+          case "${{ matrix.os }}" in
+            windows-*) p=win ;; macos-*) p=mac ;; *) p=linux ;;
+          esac
+          if [ "${{ matrix.edition }}" = demo ]; then npm run demo:$p -- --publish never; else npm run dist:$p -- --publish never; fi
+      - uses: actions/upload-artifact@v4
+        with:
+          name: humanity-evolution-${{ matrix.edition }}-${{ matrix.os }}
+          path: |
+            release/**/*.exe
+            release/**/*.zip
+            release/**/*.dmg
+            release/**/*.AppImage
+            release/**/*.tar.gz
+          if-no-files-found: error

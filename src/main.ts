@@ -22,6 +22,7 @@ import {
 } from './ui/hud';
 import { icon } from './ui/icons';
 import { setPedia } from './ui/pedia';
+import { DEMO, DEMO_TURNS, STORE_URL } from './edition';
 import { advanceTutorial, tutorialCard } from './ui/tutorial';
 import { buildReport, reportHtml, type Report } from './ui/summary';
 import { decide, decisionChoices, decisionText, decisionTitle, offerAmnesty, setCivic } from './sim/society';
@@ -786,8 +787,14 @@ let shiftHeld = false;
 window.addEventListener('keydown', e => { if (e.key === 'Shift') shiftHeld = true; });
 window.addEventListener('keyup', e => { if (e.key === 'Shift') shiftHeld = false; });
 
+/** The demo stops here: the game can still be saved (it carries over to the full game) and explored. */
+function demoEnd() {
+  popups.push({ kind: 'objective', title: 'End of the demo', text: `You have played the first ${DEMO_TURNS} turns of <b class="gold">Humanity Evolution</b>.<br><br>Save your game: it continues in the full version, with the rest of Sol, fold space, fifteen alien civilizations, civics, crises, megaprojects and three ways to win.<br><br><a href="${STORE_URL}" target="_blank" rel="noopener" class="gold">Get the full game</a>` });
+  refresh();
+}
 function doEndTurn() {
   if (engine.busy || s.victory || s.defeat || popups.length) return;
+  if (DEMO && s.turn >= DEMO_TURNS) { demoEnd(); return; }
   placing = null; landing = null;
   audio.play('endturn'); turnPending = true;
   const logFrom = s.log.length;

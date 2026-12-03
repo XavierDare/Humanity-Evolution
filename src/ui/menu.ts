@@ -2,6 +2,7 @@
 // continue / load the saved game, and settings (sound, interface layout).
 import { DIFFICULTY, PACE, type Difficulty, type Pace } from '../sim/state';
 import { icon } from './icons';
+import { DEMO, DEMO_TURNS, STORE_URL, VERSION } from '../edition';
 import { CREDITS } from './credits';
 import { BACKGROUNDS, LEADER_COLORS, PORTRAITS, TRAITS } from '../data/progression';
 import type { LeaderSetup } from '../sim/progression';
@@ -28,7 +29,7 @@ export interface MenuState {
 const esc = (t: string) => t.replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]!));
 
 export function menuHtml(m: MenuState, settingsBody: string) {
-  const title = `<div class="mm-title"><div class="mm-logo">${icon('star', '', 34)}</div><h1>Humanity Evolution</h1><p>From the ashes of Terra to the stars</p></div>`;
+  const title = `<div class="mm-title"><div class="mm-logo">${icon('star', '', 34)}</div><h1>Humanity Evolution</h1><p>${DEMO ? `Demo · the first ${DEMO_TURNS} turns · <a href="${STORE_URL}" target="_blank" rel="noopener">get the full game</a>` : 'From the ashes of Terra to the stars'}</p></div>`;
   if (m.page === 'new') {
     const pick = <K extends string>(kind: string, cur: K, opts: Record<K, { name: string; desc: string }>) =>
       `<div class="mm-opts">${(Object.keys(opts) as K[]).map(k => `<button class="mm-opt${k === cur ? ' on' : ''}" data-act="menu-${kind}" data-id="${k}"><b>${esc(opts[k].name)}</b><span>${esc(opts[k].desc)}</span></button>`).join('')}</div>`;
@@ -86,7 +87,7 @@ export function menuHtml(m: MenuState, settingsBody: string) {
       ${m.inGame ? btnM('menu-save', `${icon('save', '', 18)} Save game`, 'big') : ''}
       ${btnM('menu-settings', `${icon('settings', '', 18)} Settings`, 'big')}
     </div>
-    <p class="mm-foot">Turn-based strategy · saves stay in this browser · <a href="#" data-act="menu-credits">Credits</a></p></div>`;
+    <p class="mm-foot">Turn-based strategy · v${VERSION}${DEMO ? ' demo' : ''} · saves stay on this device · <a href="#" data-act="menu-credits">Credits</a></p></div>`;
 }
 
 function btnM(act: string, label: string, cls = '', dis: string | null = null, id = '') {
