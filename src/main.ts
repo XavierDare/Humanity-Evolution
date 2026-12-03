@@ -590,7 +590,7 @@ function scanLog() {
     else if (/^(📜|🤝|☮)/.test(t)) chime('treaty');
     else if (/bombarded .* from orbit/.test(t) && engine.view.kind !== 'surface') chime('bombard');
     else if (t.startsWith('⚠') || t.startsWith('☠')) chime('alert');
-    if (t.startsWith('Turn 1.') && logCursor < 3) popups.push({ kind: 'intro', title: 'The Long Night', text: esc(t) + '<br><br><span class="dim">Scout the wasteland, find salvage and water, and keep your people alive. Press F1 (or the ? button on the left) for the Civilopedia.</span>' });
+    if (t.startsWith('Turn 1.') && logCursor < 3) popups.push({ kind: 'intro', title: 'The Long Night', text: esc(t) + '<br><br><span class="dim">Scout the wasteland, find salvage and water, and keep your people alive. Press F1 (or the ? button on the left) for the Codex.</span>' });
     const fc = /First contact with the (.+?) \(/.exec(t);
     if (fc) { const f = FACTIONS.find(x => x.name === fc[1]); if (f) popups.push({ kind: 'contact', title: 'First Contact', faction: f.id, text: `<b style="color:${f.color}">${esc(f.name)}</b>, ${esc(f.species.toLowerCase())}.<br><br>${esc(f.desc)}<br><br><span class="dim">Their technology: <b>${esc(f.tech.name)}</b>. ${esc(f.tech.desc)}</span>` }); }
     const ob = /Objective complete: (.+)\.$/.exec(t);
@@ -836,7 +836,7 @@ window.addEventListener('keydown', e => {
 
 // ------------------------------------------------------------ render
 const cache: Record<string, string> = {};
-// ------------------------------------------------------------ Civilopedia search: filters the entry list in place
+// ------------------------------------------------------------ Codex search: filters the entry list in place
 let pediaQ = '';
 function applyPediaFilter() {
   const inp = document.getElementById('pedia-q') as HTMLInputElement | null; if (!inp) return;

@@ -1,4 +1,4 @@
-// Civilopedia: every unit, building, technology, civilization and terrain, plus articles on how each system works.
+// Codex: every unit, building, technology, civilization and terrain, plus articles on how each system works.
 // Left: search box, category tabs and the entry list (filtered in place by main.ts); right: the open article.
 import { UNITS, UNIT_MAP, type UnitDef } from '../data/units';
 import { BUILDINGS, BUILDING_MAP, type BuildingDef } from '../data/buildings';
@@ -136,7 +136,7 @@ export function pediaArticle(sel: string) {
   return '<p class="dim">Pick an entry on the left.</p>';
 }
 
-/** The whole Civilopedia screen body. `sel` is "category:id". */
+/** The whole Codex screen body. `sel` is "category:id". */
 export function pediaHtml(sel: string) {
   const cat = sel.split(':')[0] as PediaCat;
   const tabs = CATS.map(c => `<button class="pd-tab-btn${c.id === cat ? ' on' : ''}" data-act="pedia" data-id="${c.id}:${entries(c.id)[0].id}">${icon(c.ic, '', 14)} ${c.name}</button>`).join('');

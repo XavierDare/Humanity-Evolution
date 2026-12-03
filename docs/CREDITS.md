@@ -54,8 +54,8 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Ossuan Choir warriors, auxiliaries, walker crews and boat crews | [Blue/White Crystal Golem (Vivid Colors)](https://sketchfab.com/3d-models/bluewhite-crystal-golem-vivid-colors-04d33174021542788e398e284ae8a9a5) | [TheRealGlaucus](https://sketchfab.com/TheRealGlaucus) |
 | Choir Resonators (unique unit) | [Crystal deer](https://sketchfab.com/3d-models/crystal-deer-99ca940c1f574ea19b7d314f4a743fa7) | [Coffeek](https://sketchfab.com/coffe0wolf) |
 | Ossuan Choir cruisers and traders | [Organic Crystalline Starship](https://sketchfab.com/3d-models/organic-crystalline-starship-63c01f907296455c8bb357a3319af731) | [Huntaer87](https://sketchfab.com/huntaer87) |
-| Tal warriors, auxiliaries, walker crews and boat crews | [Four Armed Fella](https://sketchfab.com/3d-models/four-armed-fella-17033a34d7be401db1c8eb8f65444b1a) | [KallMor](https://sketchfab.com/kallmor) |
-| Tal cruisers and traders | [Rylek's Raiders: Predator class galleon](https://sketchfab.com/3d-models/ryleks-raiders-predator-class-galleon-82108cf3ea684fd789d4e579633103f1) | [Gwyvern](https://sketchfab.com/Gwyvern) |
+| Tal'Kesh Combine warriors, auxiliaries, walker crews and boat crews | [Four Armed Fella](https://sketchfab.com/3d-models/four-armed-fella-17033a34d7be401db1c8eb8f65444b1a) | [KallMor](https://sketchfab.com/kallmor) |
+| Tal'Kesh Combine cruisers and traders | [Rylek's Raiders: Predator class galleon](https://sketchfab.com/3d-models/ryleks-raiders-predator-class-galleon-82108cf3ea684fd789d4e579633103f1) | [Gwyvern](https://sketchfab.com/Gwyvern) |
 | Guild Blockade Runner (unique unit) | [Second Hand Star Fighter](https://sketchfab.com/3d-models/second-hand-star-fighter-303d3e5b8d544653bfde45189ca10c73) | [Tom](https://sketchfab.com/just_polygons) |
 | Drenn Brood warriors, auxiliaries, walker crews and boat crews | [Insectoid Monster Rig](https://sketchfab.com/3d-models/insectoid-monster-rig-01323e4b2563430f9da85cd255b6e176) | [DM-913](https://sketchfab.com/SuperKapoo913) |
 | Drenn Swarm (unique unit) | [Giant cockroach](https://sketchfab.com/3d-models/giant-cockroach-4b19ed8851f74c278eef835250a82896) | [Drillimpact](https://sketchfab.com/Drillimpact) |
@@ -69,15 +69,15 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Synthari Collective warriors, auxiliaries, walker crews and boat crews | [Robot](https://sketchfab.com/3d-models/robot-93c9ff1cac014cc382e8666c873cdd70) | [DJMaesen](https://sketchfab.com/bumstrum) |
 | Synthari Drone Host (unique unit) | [Battle Drone](https://sketchfab.com/3d-models/battle-drone-e104b7ce3d014152af703ac9d30e6eaa) | [Pharrel](https://sketchfab.com/Pharrel) |
 | Synthari Collective cruisers and traders | [I_Ship](https://sketchfab.com/3d-models/i-ship-b1a1f4ea2c624c8bb63787240c9bc26b) | [LaVADraGoN](https://sketchfab.com/lavadragon) |
-| Myrrh warriors, auxiliaries, walker crews and boat crews | [Treeman](https://sketchfab.com/3d-models/treeman-e3a094316a8c4820a94d271afffe497c) | [DJMaesen](https://sketchfab.com/bumstrum) |
+| Myrrh'ani Gardeners warriors, auxiliaries, walker crews and boat crews | [Treeman](https://sketchfab.com/3d-models/treeman-e3a094316a8c4820a94d271afffe497c) | [DJMaesen](https://sketchfab.com/bumstrum) |
 | Myrrh'ani Thornwalkers (unique unit) | [Tree Golem](https://sketchfab.com/3d-models/tree-golem-c6ef3afc14914f039e4a8b72d10f3d46) | [patromes](https://sketchfab.com/patromes) |
-| Ghul warriors, auxiliaries, walker crews and boat crews | [Golem Rigged](https://sketchfab.com/3d-models/golem-rigged-d10636462a4643898cf9b139b322d271) | [FourthGreen](https://sketchfab.com/FourthGreen) |
+| Ghul'tar warriors, auxiliaries, walker crews and boat crews | [Golem Rigged](https://sketchfab.com/3d-models/golem-rigged-d10636462a4643898cf9b139b322d271) | [FourthGreen](https://sketchfab.com/FourthGreen) |
 | Ghul'tar Tunnelers (unique unit) | [Heavy Rock Devil](https://sketchfab.com/3d-models/heavy-rock-devil-3c6205733f1446639166e624b9048cd9) | [PierreHuot](https://sketchfab.com/PierreHuot) |
 | Pelagi warriors, auxiliaries, walker crews and boat crews | [Space cephalopod](https://sketchfab.com/3d-models/space-cephalopod-ae8fefbd633c429998eb3c15ffeb8d4d) | [XennaDemonorph](https://sketchfab.com/demonorph) |
 | Pelagi Tide Riders (unique unit) | [Kraken v2](https://sketchfab.com/3d-models/kraken-v2-4691fa1b881b4d43936b706f18dba169) | [lawtrigg](https://sketchfab.com/lawtrigg) |
 | Quorr warriors, auxiliaries, walker crews and boat crews | [Golem](https://sketchfab.com/3d-models/golem-a1c5f722efec4ad9832ddb58d426cd48) | [Oleg Karpman](https://sketchfab.com/karpman.cg) |
 | Quorr Storm Callers (unique unit) | [Storm Golem](https://sketchfab.com/3d-models/storm-golem-2f330aae49df4ab9bbf3333fa9767a2a) | [DanielMarsh22](https://sketchfab.com/DanielMarsh22) |
-| Vey warriors, auxiliaries, walker crews and boat crews | [sci fi  desert creature](https://sketchfab.com/3d-models/sci-fi-desert-creature-a510e91d2f91430f9798f6ec78e7f85a) | [Javier Martín Hidalgo](https://sketchfab.com/Jj.Mmhh) |
+| Vey'ru Nomads warriors, auxiliaries, walker crews and boat crews | [sci fi  desert creature](https://sketchfab.com/3d-models/sci-fi-desert-creature-a510e91d2f91430f9798f6ec78e7f85a) | [Javier Martín Hidalgo](https://sketchfab.com/Jj.Mmhh) |
 | Vey'ru Slug Throwers (unique unit) | [Low-Poly Retro Sci-fi Tank](https://sketchfab.com/3d-models/low-poly-retro-sci-fi-tank-cc57c34389e54571af2f3e31baeafb01) | [martiangold](https://sketchfab.com/martiangold) |
 | Lumen Motes warriors, auxiliaries, walker crews and boat crews | [jellyfish](https://sketchfab.com/3d-models/jellyfish-d06a5a553fe641ab92f720527b2278f3) | [yanix](https://sketchfab.com/yanix) |
 | Lumen Mote Cloud (unique unit) | [Jellyfish](https://sketchfab.com/3d-models/jellyfish-1bb631ef54f04af3a022e6b79e718c0c) | [Paletta](https://sketchfab.com/paletta) |
@@ -85,5 +85,18 @@ All licensed under [CC BY 4.0](http://creativecommons.org/licenses/by/4.0/). Cha
 | Hruun Titan (unique unit) | [Cyclops Rig](https://sketchfab.com/3d-models/cyclops-rig-e5cc86878c314f5bae6d7268bb7541d9) | [DM-913](https://sketchfab.com/SuperKapoo913) |
 | Sere Archivists warriors, auxiliaries, walker crews and boat crews | [Sentinel Floating Robot](https://sketchfab.com/3d-models/sentinel-floating-robot-e0eb70fea0ef4f1f8eeaaa383b8be36f) | [tregg](https://sketchfab.com/tregg) |
 | Sere Archive Sentinel (unique unit) | [Ancient Derelict Unmanned Mobile Weapon (Boss)](https://sketchfab.com/3d-models/ancient-derelict-unmanned-mobile-weapon-boss-eb6a1dfe60b2459cb00a76665e6f2ff4) | [Vaportrash](https://sketchfab.com/vaportrash) |
+| Rover, gun-truck, technical, settler convoy, tank, hovercraft, howitzer (supplied pack) | [Low poly military vehicle collections](https://sketchfab.com/3d-models/low-poly-military-vehicle-collections-ef45ef1e004248ff962c4c847dc14375) | [Mixmamo.studio:   An effortless 3D collections.](https://sketchfab.com/mixmamo.studio) |
+| Battle Mech (supplied pack) | [mech model 2](https://sketchfab.com/3d-models/mech-model-2-6263bd8cd2bc4ec29b829ef649d67251) | [leoxx300](https://sketchfab.com/leoxx300) |
+| Trucks and haulers (supplied pack) | [LCT 3000 '95 - Low poly model](https://sketchfab.com/3d-models/lct-3000-95-low-poly-model-663a0953c038434a918cb85725c88ffa) | [Daniel Zhabotinsky](https://sketchfab.com/DanielZhabotinsky) |
+| Robot infantry (supplied pack) | [Biped robot](https://sketchfab.com/3d-models/biped-robot-801d2a245e4a4405a0c2152b35b5e486) | [Willy Decarpentrie](https://sketchfab.com/skudgee) |
+| Marine rifles (supplied pack) | [Bullpup Assault Rifle](https://sketchfab.com/3d-models/bullpup-assault-rifle-f46e4deb834c45de9c58474fc0d358c4) | [STALKER](https://sketchfab.com/STALKER72) |
+| Gauss rifles (supplied pack) | [Sci-fi rifle M13-Gaus](https://sketchfab.com/3d-models/sci-fi-rifle-m13-gaus-648847589fec4ecc9b91d7cdcc9c4d84) | [DigitalTales](https://sketchfab.com/irons) |
+| Civilians (supplied pack) | [PSX Base - Civilian pack](https://sketchfab.com/3d-models/psx-base-civilian-pack-0c6d0621d6c74f63badede2cb5313ef2) | [MrPrisma3D](https://sketchfab.com/dammbaby.mp) |
+| Dead trees (supplied pack) | [PSX Dead Tree Pack](https://sketchfab.com/3d-models/psx-dead-tree-pack-40510061c9814223b204f03941e4c589) | [FlunkedPunk](https://sketchfab.com/FlunkedPunk) |
+| Ruins (supplied pack) | [Old destroyed building (part 1)](https://sketchfab.com/3d-models/old-destroyed-building-part-1-e727e44c2650452695e714fe8462462d) | [YN14R](https://sketchfab.com/YN14R) |
+| Terrain texture (supplied pack) | [Mossy Ground | Tile Texture](https://sketchfab.com/3d-models/mossy-ground-tile-texture-e283320d2d4e4b2381a4da9e565dd106) | [CATholic](https://sketchfab.com/CATholic) |
+| Terrain texture (supplied pack) | [Rocky Ground | Tile Texture](https://sketchfab.com/3d-models/rocky-ground-tile-texture-b5c0217991a94bd7bad3597bedd0ce64) | [CATholic](https://sketchfab.com/CATholic) |
+| Terrain texture (supplied pack) | [Rock Gravel Ground Modules Scan](https://sketchfab.com/3d-models/rock-gravel-ground-modules-scan-cb86b13283fd4de4ba30dd33339bde64) | [Pers Scans](https://sketchfab.com/perz_scans) |
+| Terrain texture (supplied pack) | [Seamless PBR Texture Ground 02](https://sketchfab.com/3d-models/seamless-pbr-texture-ground-02-754d20611d4f4c4a9b5374bef37aebb6) | [-Arthur-](https://sketchfab.com/.arthur) |
 
-Other models, music and textures were supplied by the project owner.
+Packs marked "(supplied pack)" were supplied by the project owner and matched to their Sketchfab source by title (see docs/LICENSES.md). Other models, music and textures were supplied by the project owner.

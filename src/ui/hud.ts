@@ -94,7 +94,7 @@ export function strip(s: GameState, screen: string | null) {
   const b = (id: string, ic: string, name: string, badge = '') => `<button class="btn${screen === id ? ' on' : ''}" data-act="screen" data-id="${id}"${tip(`<h4>${name}</h4>`)}>${icon(ic, '', 22)}${badge ? `<span class="badge">${badge}</span>` : ''}</button>`;
   return b('tech', 'tech', 'Technology (T)', !s.research.current && TECHS.some(t => researchable(s, t.id)) ? '!' : '') + b('logistics', 'logistics', 'Logistics (L)', s.routes.some(r => r.convoy == null) ? '!' : '')
     + b('diplomacy', 'diplomacy', 'Diplomacy (P)', contacts ? String(contacts) : '') + b('leader', 'star', 'Leader &amp; path (J)', s.leader?.offer?.length ? '!' : '') + b('civics', 'city', 'Civics &amp; society (K)', s.decision || s.settlements.some(x => x.rebel) || s.settlements.some(x => x.owner === 'player' && (x.stability ?? 60) < 25) ? '!' : '') + b('objectives', 'objective', 'Objectives (O)') + b('log', 'log', 'Event Log')
-    + '<div style="height:10px"></div>' + b('help', 'help', 'Civilopedia (F1): how to play, units, buildings, techs') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="menu-open"${tip('<h4>Main menu</h4>New game, load, settings')}>${icon('menu', '', 20)}</button><button class="btn gold endbtn" data-act="prompt">${icon('next', '', 18)}<span>End</span></button>`;
+    + '<div style="height:10px"></div>' + b('help', 'help', 'Codex (F1): how to play, units, buildings, techs') + b('audio', audio.settings.muted ? 'mute' : 'sound', 'Sound (M mutes)') + `<button class="btn" data-act="save"${tip('<h4>Save game</h4>')}>${icon('save', '', 20)}</button><button class="btn" data-act="load"${tip('<h4>Load last save</h4>')}>${icon('load', '', 20)}</button><button class="btn" data-act="menu-open"${tip('<h4>Main menu</h4>New game, load, settings')}>${icon('menu', '', 20)}</button><button class="btn gold endbtn" data-act="prompt">${icon('next', '', 18)}<span>End</span></button>`;
 }
 
 function ring(frac: number, label: string, color = '#d9b46a') {
@@ -178,7 +178,7 @@ function unitPanel(s: GameState, u: Unit) {
     d.shield ? stat('integrity', `${Math.round(d.shield * 100)}%`, '<h4>Shields</h4>Reduces kinetic damage taken.', '#5fd3e6') : '',
     stat('move', own ? `${fmt(u.mp, 1)}/${d.mp}` : `${d.mp}`, '<h4>Movement</h4>', '#8fd16a'),
     stat('sight', `${d.sight}`, '<h4>Sight</h4>', '#c8d4e0'),
-    `<button class="btn sm pd-q" data-act="pedia" data-id="unit:${u.type}"${tip('<h4>Civilopedia</h4>Everything about this unit')}>${icon('help', '', 14)}</button>`,
+    `<button class="btn sm pd-q" data-act="pedia" data-id="unit:${u.type}"${tip('<h4>Codex</h4>Everything about this unit')}>${icon('help', '', 14)}</button>`,
     d.cargo ? stat('cargo', `${d.cargo * u.count}`, '<h4>Cargo capacity</h4>', '#f4d995') : '',
     own && upkeepText(d) ? stat('workers', upkeepText(d).replace(/ (food|water|scrap|fuel|power|components)/g, (_, w) => ' ' + w.slice(0, 4)), `<h4>Upkeep per turn</h4>${esc(upkeepText(d))}, paid by the capital's network. Shortages wear the unit down.`, '#f4d995') : '',
     d.sat ? stat('fuel', u.orbitSat ? `${u.orbitSat.fuel}/${u.orbitSat.max}` : `${maxFuel(s, d.sat)}`, `<h4>Station-keeping fuel</h4>Turns until the satellite falls. ${esc(SAT_INFO[d.sat].short)}, radius ${SAT_INFO[d.sat].radius}.`, u.orbitSat && u.orbitSat.fuel <= 3 ? '#ff6b5e' : '#ffb070') : '',
@@ -442,7 +442,7 @@ export function screenHtml(s: GameState, id: string): string {
     case 'leader': return head('star', 'Leader &amp; humanity\'s path') + `<div class="scr-body">${leaderScreen(s)}</div>`;
     case 'civics': return head('city', 'Civics &amp; society') + `<div class="scr-body">${civicsScreen(s)}</div>`;
     case 'audio': return head('sound', 'Sound') + `<div class="scr-body" style="max-width:640px">${soundPanel()}</div>`;
-    case 'help': return head('help', 'Civilopedia') + `<div class="scr-body pd-body">${pediaHtml(pediaSel)}</div>`;
+    case 'help': return head('help', 'Codex') + `<div class="scr-body pd-body">${pediaHtml(pediaSel)}</div>`;
   }
   return '';
 }

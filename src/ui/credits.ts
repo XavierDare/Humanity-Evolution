@@ -289,13 +289,13 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "author": "Huntaer87"
  },
  {
-  "use": "Tal warriors, auxiliaries, walker crews and boat crews",
+  "use": "Tal'Kesh Combine warriors, auxiliaries, walker crews and boat crews",
   "title": "Four Armed Fella",
   "url": "https://sketchfab.com/3d-models/four-armed-fella-17033a34d7be401db1c8eb8f65444b1a",
   "author": "KallMor"
  },
  {
-  "use": "Tal cruisers and traders",
+  "use": "Tal'Kesh Combine cruisers and traders",
   "title": "Rylek's Raiders: Predator class galleon",
   "url": "https://sketchfab.com/3d-models/ryleks-raiders-predator-class-galleon-82108cf3ea684fd789d4e579633103f1",
   "author": "Gwyvern"
@@ -379,7 +379,7 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "author": "LaVADraGoN"
  },
  {
-  "use": "Myrrh warriors, auxiliaries, walker crews and boat crews",
+  "use": "Myrrh'ani Gardeners warriors, auxiliaries, walker crews and boat crews",
   "title": "Treeman",
   "url": "https://sketchfab.com/3d-models/treeman-e3a094316a8c4820a94d271afffe497c",
   "author": "DJMaesen"
@@ -391,7 +391,7 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "author": "patromes"
  },
  {
-  "use": "Ghul warriors, auxiliaries, walker crews and boat crews",
+  "use": "Ghul'tar warriors, auxiliaries, walker crews and boat crews",
   "title": "Golem Rigged",
   "url": "https://sketchfab.com/3d-models/golem-rigged-d10636462a4643898cf9b139b322d271",
   "author": "FourthGreen"
@@ -427,7 +427,7 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "author": "DanielMarsh22"
  },
  {
-  "use": "Vey warriors, auxiliaries, walker crews and boat crews",
+  "use": "Vey'ru Nomads warriors, auxiliaries, walker crews and boat crews",
   "title": "sci fi  desert creature",
   "url": "https://sketchfab.com/3d-models/sci-fi-desert-creature-a510e91d2f91430f9798f6ec78e7f85a",
   "author": "Javier Martín Hidalgo"
@@ -473,5 +473,83 @@ export const CREDITS: { use: string; title: string; url: string; author: string 
   "title": "Ancient Derelict Unmanned Mobile Weapon (Boss)",
   "url": "https://sketchfab.com/3d-models/ancient-derelict-unmanned-mobile-weapon-boss-eb6a1dfe60b2459cb00a76665e6f2ff4",
   "author": "Vaportrash"
+ },
+ {
+  "use": "Rover, gun-truck, technical, settler convoy, tank, hovercraft, howitzer (supplied pack)",
+  "title": "Low poly military vehicle collections",
+  "url": "https://sketchfab.com/3d-models/low-poly-military-vehicle-collections-ef45ef1e004248ff962c4c847dc14375",
+  "author": "Mixmamo.studio:   An effortless 3D collections."
+ },
+ {
+  "use": "Battle Mech (supplied pack)",
+  "title": "mech model 2",
+  "url": "https://sketchfab.com/3d-models/mech-model-2-6263bd8cd2bc4ec29b829ef649d67251",
+  "author": "leoxx300"
+ },
+ {
+  "use": "Trucks and haulers (supplied pack)",
+  "title": "LCT 3000 '95 - Low poly model",
+  "url": "https://sketchfab.com/3d-models/lct-3000-95-low-poly-model-663a0953c038434a918cb85725c88ffa",
+  "author": "Daniel Zhabotinsky"
+ },
+ {
+  "use": "Robot infantry (supplied pack)",
+  "title": "Biped robot",
+  "url": "https://sketchfab.com/3d-models/biped-robot-801d2a245e4a4405a0c2152b35b5e486",
+  "author": "Willy Decarpentrie"
+ },
+ {
+  "use": "Marine rifles (supplied pack)",
+  "title": "Bullpup Assault Rifle",
+  "url": "https://sketchfab.com/3d-models/bullpup-assault-rifle-f46e4deb834c45de9c58474fc0d358c4",
+  "author": "STALKER"
+ },
+ {
+  "use": "Gauss rifles (supplied pack)",
+  "title": "Sci-fi rifle M13-Gaus",
+  "url": "https://sketchfab.com/3d-models/sci-fi-rifle-m13-gaus-648847589fec4ecc9b91d7cdcc9c4d84",
+  "author": "DigitalTales"
+ },
+ {
+  "use": "Civilians (supplied pack)",
+  "title": "PSX Base - Civilian pack",
+  "url": "https://sketchfab.com/3d-models/psx-base-civilian-pack-0c6d0621d6c74f63badede2cb5313ef2",
+  "author": "MrPrisma3D"
+ },
+ {
+  "use": "Dead trees (supplied pack)",
+  "title": "PSX Dead Tree Pack",
+  "url": "https://sketchfab.com/3d-models/psx-dead-tree-pack-40510061c9814223b204f03941e4c589",
+  "author": "FlunkedPunk"
+ },
+ {
+  "use": "Ruins (supplied pack)",
+  "title": "Old destroyed building (part 1)",
+  "url": "https://sketchfab.com/3d-models/old-destroyed-building-part-1-e727e44c2650452695e714fe8462462d",
+  "author": "YN14R"
+ },
+ {
+  "use": "Terrain texture (supplied pack)",
+  "title": "Mossy Ground | Tile Texture",
+  "url": "https://sketchfab.com/3d-models/mossy-ground-tile-texture-e283320d2d4e4b2381a4da9e565dd106",
+  "author": "CATholic"
+ },
+ {
+  "use": "Terrain texture (supplied pack)",
+  "title": "Rocky Ground | Tile Texture",
+  "url": "https://sketchfab.com/3d-models/rocky-ground-tile-texture-b5c0217991a94bd7bad3597bedd0ce64",
+  "author": "CATholic"
+ },
+ {
+  "use": "Terrain texture (supplied pack)",
+  "title": "Rock Gravel Ground Modules Scan",
+  "url": "https://sketchfab.com/3d-models/rock-gravel-ground-modules-scan-cb86b13283fd4de4ba30dd33339bde64",
+  "author": "Pers Scans"
+ },
+ {
+  "use": "Terrain texture (supplied pack)",
+  "title": "Seamless PBR Texture Ground 02",
+  "url": "https://sketchfab.com/3d-models/seamless-pbr-texture-ground-02-754d20611d4f4c4a9b5374bef37aebb6",
+  "author": "-Arthur-"
  }
 ];

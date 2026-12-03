@@ -21,8 +21,8 @@ export const STEPS: Step[] = [
     done: (_s, f) => f.tutorialTurns >= 2 },
   { title: 'Grow the city', text: 'In the city screen, add a <b>building</b> (farms, workshops, barracks). Each settlement has its own stockpile, power and workforce; supply routes later pool them together.',
     done: s => mine(s).some(x => x.buildings.length > 1), show: { label: 'Open the city', act: 'tutcity', id: '' } },
-  { title: 'Look things up', text: 'The <b>Civilopedia</b> (F1, or the ? button) explains every unit, building, technology, civilization and system. The <b>Objectives</b> card below suggests what to aim for next.',
-    done: (_s, f) => f.pediaSeen, show: { label: 'Open the Civilopedia', act: 'pedia', id: 'concept:basics' } },
+  { title: 'Look things up', text: 'The <b>Codex</b> (F1, or the ? button) explains every unit, building, technology, civilization and system. The <b>Objectives</b> card below suggests what to aim for next.',
+    done: (_s, f) => f.pediaSeen, show: { label: 'Open the Codex', act: 'pedia', id: 'concept:basics' } },
 ];
 
 /** Move to the next step once the current one is done (several can finish at once). */
